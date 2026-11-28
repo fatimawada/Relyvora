@@ -14,7 +14,13 @@ import {
 import { FlagIcon } from '@/components/flags/FlagIcon';
 
 export interface HeroCarouselSlide {
-  id: 'safe-dm-payments' | 'for-sellers' | 'delivery-confirmation' | 'our-markets';
+  id:
+    | 'safe-dm-payments'
+    | 'for-sellers'
+    | 'fast-dispatch'
+    | 'delivery-confirmation'
+    | 'bank-grade-protection'
+    | 'our-markets';
   pill: string;
   imageSrc: string;
   imageAlt: string;
@@ -31,7 +37,7 @@ export const HERO_CAROUSEL_SLIDES: readonly HeroCarouselSlide[] = [
     pill: 'Safe DM payments',
     imageSrc: '/hero/slide-1-safe-dm-payments.webp',
     imageAlt:
-      '3D sealed emerald and midnight parcel beside a smartphone showing a blank payment-held chat card with placeholder bars.',
+      'Macro sunlit studio close-up of a sleek matte-black smartphone resting on warm travertine stone displaying a glowing emerald shield graphic.',
     caption: 'Your money waits until delivery is confirmed.',
     linkLabel: 'How it works',
     linkHref: '/how-it-works',
@@ -43,20 +49,44 @@ export const HERO_CAROUSEL_SLIDES: readonly HeroCarouselSlide[] = [
     pill: 'For sellers',
     imageSrc: '/hero/slide-2-for-sellers.webp',
     imageAlt:
-      '3D merchant packing desk with a sealed parcel, a tape roll, and a lock badge reading Payment held.',
+      'Bright sunlit modern Nigerian boutique workspace with neatly folded emerald shopping bags, satin ribbon spools, and a sleek emerald tablet stand.',
     caption: 'Ship knowing the payment is held.',
     linkLabel: 'Create your seller account',
-    linkHref: 'https://ng.relyvora.com',
+    linkHref: 'https://relyvora.com',
     isExternal: true,
+    illustrativeCaption: 'Illustrative. AI-generated.',
+  },
+  {
+    id: 'fast-dispatch',
+    pill: 'Fast dispatch',
+    imageSrc: '/hero/slide-3-fast-dispatch.webp',
+    imageAlt:
+      'Sleek emerald-and-matte-black delivery scooter parked in warm golden sunlight along a clean modern Abuja and Lagos architectural avenue with a glowing emerald security beacon on its insulated carrier case.',
+    caption: 'Dispatch orders with committed payment already locked.',
+    linkLabel: 'How it works',
+    linkHref: '/how-it-works',
+    isExternal: false,
     illustrativeCaption: 'Illustrative. AI-generated.',
   },
   {
     id: 'delivery-confirmation',
     pill: 'Delivery confirmation',
-    imageSrc: '/hero/slide-3-delivery-confirmation.webp',
+    imageSrc: '/hero/slide-4-delivery-confirmation.webp',
     imageAlt:
-      '3D sealed parcel with six empty release-code slots and no digits.',
+      'Bright sunlit close-up of a sealed kraft-and-emerald parcel with a matte-slate padlock and six blank recessed slots.',
     caption: 'Six digits, shared only after you check the order.',
+    linkLabel: 'Trust and safety',
+    linkHref: '/trust-and-safety',
+    isExternal: false,
+    illustrativeCaption: 'Illustrative. AI-generated.',
+  },
+  {
+    id: 'bank-grade-protection',
+    pill: 'Bank-grade protection',
+    imageSrc: '/hero/slide-5-bank-grade-protection.webp',
+    imageAlt:
+      'Macro architectural render of a brushed-emerald and anodized-slate geometric vault lock catching natural sunlight against crisp white travertine stone.',
+    caption: 'Funds held safely with our regulated banking partner.',
     linkLabel: 'Trust and safety',
     linkHref: '/trust-and-safety',
     isExternal: false,
@@ -65,9 +95,9 @@ export const HERO_CAROUSEL_SLIDES: readonly HeroCarouselSlide[] = [
   {
     id: 'our-markets',
     pill: 'Our markets',
-    imageSrc: '/hero/slide-4-our-markets.webp',
+    imageSrc: '/hero/slide-6-our-markets.webp',
     imageAlt:
-      '3D regional flag and map render with Nigeria marked Live and Ghana, Kenya and South Africa marked Coming soon.',
+      'Bright editorial architectural landmark collage pairing stylized landmarks of Lagos, Accra, Nairobi, and Johannesburg connected by a crisp emerald arc against a bright sky.',
     caption: 'Starting in Nigeria. Ghana, Kenya and South Africa coming soon.',
     linkLabel: 'See markets',
     linkHref: '/markets',
@@ -126,7 +156,6 @@ export function HeroCarousel() {
     setIsPaused((prev) => {
       const next = !prev;
       if (!next) {
-        // If user explicitly clicks Play, allow autoplay again
         setStoppedByArrowInteraction(false);
       }
       return next;
@@ -167,7 +196,7 @@ export function HeroCarousel() {
           }
         }}
         onKeyDown={handleKeyDown}
-        className="relative w-full aspect-square rounded-[28px] sm:rounded-[32px] overflow-hidden border border-border bg-[#071229] shadow-xl select-none"
+        className="relative w-full aspect-square rounded-[28px] sm:rounded-[32px] overflow-hidden border border-border bg-[#F5EFE4] dark:bg-[#071229] shadow-xl select-none"
       >
         {/* Decorative thin emerald ribbon line along the top edge (motif, no letter R or logo) */}
         <div
@@ -175,7 +204,7 @@ export function HeroCarousel() {
           aria-hidden="true"
         />
 
-        {/* Slide Images & Live HTML Overlays (Slide 1 is static HTML in the DOM immediately) */}
+        {/* Slide Images & Live HTML Overlays (Slide 1 is static HTML with fetchPriority="high"; Slides 2-6 load lazily) */}
         {HERO_CAROUSEL_SLIDES.map((slide, idx) => {
           const isCurrent = idx === activeIndex;
           return (
@@ -187,57 +216,33 @@ export function HeroCarousel() {
                 isCurrent ? 'opacity-100 z-10' : 'opacity-0 z-0 pointer-events-none'
               }`}
             >
-              {/* Pre-rendered static WebP image (zero faces/people/text inside the image file) */}
+              {/* Pre-rendered 1120px static WebP image (<80 KB each, zero faces/people/text inside image) */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={slide.imageSrc}
                 alt={slide.imageAlt}
-                width={560}
-                height={560}
+                width={1120}
+                height={1120}
                 loading={idx === 0 ? 'eager' : 'lazy'}
                 fetchPriority={idx === 0 ? 'high' : 'auto'}
                 decoding="async"
                 className="w-full h-full object-cover"
               />
 
-              {/* Subtle gradient vignette so top pill, arrows, and bottom-right dark caption card always pass WCAG AA contrast */}
+              {/* Subtle bottom vignette so slide indicator dots and bottom-right dark caption card always pass contrast while keeping sunlit upper scene bright */}
               <div
-                className="absolute inset-0 bg-gradient-to-t from-[#071229]/85 via-[#071229]/20 to-[#071229]/45 pointer-events-none"
+                className="absolute inset-0 bg-gradient-to-t from-[#071229]/60 via-transparent to-transparent pointer-events-none"
                 aria-hidden="true"
               />
 
-              {/* Live HTML Overlays per slide (all readable text is live HTML over the image) */}
-              {slide.id === 'safe-dm-payments' && (
-                <div
-                  className="absolute top-16 right-4 sm:right-6 z-10 pointer-events-none"
-                  aria-hidden="true"
-                >
-                  {/* Blank payment-held chat card overlay with placeholder bars (never readable message text) */}
-                  <div className="w-40 sm:w-44 rounded-2xl bg-[#0A1B3D]/90 backdrop-blur-md border border-[#5BE3AB]/30 p-3 space-y-2 shadow-lg">
-                    <div className="flex items-center justify-between">
-                      <span className="h-2 w-14 rounded-full bg-[#5BE3AB]/70 block" />
-                      <span className="h-2 w-2 rounded-full bg-[#0FA36B] block" />
-                    </div>
-                    <div className="p-2 rounded-xl bg-[#0E2147] border border-white/10 space-y-1.5">
-                      <span className="h-2 w-full rounded-full bg-white/30 block" />
-                      <span className="h-2 w-4/5 rounded-full bg-white/25 block" />
-                      <span className="h-2 w-3/5 rounded-full bg-[#5BE3AB]/50 block" />
-                    </div>
-                    <div className="grid grid-cols-2 gap-1.5 pt-0.5">
-                      <span className="h-4 rounded-md bg-[#0FA36B]/40 border border-[#5BE3AB]/40 block" />
-                      <span className="h-4 rounded-md bg-white/10 block" />
-                    </div>
-                  </div>
-                </div>
-              )}
-
+              {/* Live HTML Overlays per slide (zero duplicate background graphics) */}
               {slide.id === 'for-sellers' && (
                 <div
                   className="absolute top-16 right-4 sm:right-6 z-10 pointer-events-none"
                   aria-hidden="true"
                 >
                   {/* Live HTML lock badge reading "Payment held" */}
-                  <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#0A1B3D]/90 backdrop-blur-md border border-[#5BE3AB]/40 text-white text-xs font-semibold shadow-lg">
+                  <div className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-[#071229] border border-[#5BE3AB]/45 text-white text-xs font-semibold shadow-xl">
                     <Lock className="w-3.5 h-3.5 text-[#5BE3AB] shrink-0" aria-hidden="true" />
                     <span>Payment held</span>
                   </div>
@@ -249,14 +254,14 @@ export function HeroCarousel() {
                   className="absolute top-16 right-4 sm:right-6 z-10 pointer-events-none"
                   aria-hidden="true"
                 >
-                  {/* Live HTML six empty release-code slots, no digits */}
-                  <div className="rounded-2xl bg-[#0A1B3D]/90 backdrop-blur-md border border-[#5BE3AB]/35 p-2.5 shadow-lg">
+                  {/* Clean live HTML six empty release-code slots overlay (no duplicate slots in background image) */}
+                  <div className="rounded-2xl bg-[#071229] border border-[#5BE3AB]/45 p-2.5 shadow-xl">
                     <div className="grid grid-cols-6 gap-1.5">
                       {Array.from({ length: 6 }).map((_, slotIdx) => (
                         <span
                           key={slotIdx}
-                          data-testid={`hero-slide3-empty-slot-${slotIdx + 1}`}
-                          className="w-5 h-6 sm:w-6 sm:h-7 rounded-md bg-[#071229]/90 border border-[#5BE3AB]/50 block"
+                          data-testid={`hero-slide4-empty-slot-${slotIdx + 1}`}
+                          className="w-5 h-6 sm:w-6 sm:h-7 rounded-md bg-[#0E2147] border border-[#5BE3AB]/60 block"
                         />
                       ))}
                     </div>
@@ -269,35 +274,35 @@ export function HeroCarousel() {
                   className="absolute top-16 right-4 sm:right-6 z-10 pointer-events-none"
                   aria-hidden="true"
                 >
-                  {/* Live HTML regional status badges: ONLY Nigeria (Live) + Ghana, Kenya, South Africa (Coming soon) */}
-                  <div className="w-48 sm:w-52 rounded-2xl bg-[#0A1B3D]/92 backdrop-blur-md border border-[#5BE3AB]/30 p-2.5 space-y-1.5 shadow-lg text-[11px]">
-                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0B6E55]/40 border border-[#5BE3AB]/40 text-white font-semibold">
+                  {/* Clean HTML/CSS country status card overlay on top of the landmark collage */}
+                  <div className="w-48 sm:w-52 rounded-2xl bg-[#071229] border border-[#5BE3AB]/40 p-2.5 space-y-1.5 shadow-xl text-[11px]">
+                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0B6E55]/55 border border-[#5BE3AB]/50 text-white font-semibold">
                       <span className="inline-flex items-center gap-1.5">
                         <FlagIcon country="NG" size={14} />
                         <span>Nigeria</span>
                       </span>
                       <span className="text-[#5BE3AB]">Live</span>
                     </div>
-                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/5 text-white/85">
+                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0E2147] text-white">
                       <span className="inline-flex items-center gap-1.5">
                         <FlagIcon country="GH" size={14} />
                         <span>Ghana</span>
                       </span>
-                      <span className="text-[10px] text-white/70">Coming soon</span>
+                      <span className="text-[10px] text-[#B4C2DA]">Coming soon</span>
                     </div>
-                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/5 text-white/85">
+                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0E2147] text-white">
                       <span className="inline-flex items-center gap-1.5">
                         <FlagIcon country="KE" size={14} />
                         <span>Kenya</span>
                       </span>
-                      <span className="text-[10px] text-white/70">Coming soon</span>
+                      <span className="text-[10px] text-[#B4C2DA]">Coming soon</span>
                     </div>
-                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-white/5 text-white/85">
+                    <div className="flex items-center justify-between px-2 py-1 rounded-lg bg-[#0E2147] text-white">
                       <span className="inline-flex items-center gap-1.5">
                         <FlagIcon country="ZA" size={14} />
                         <span>South Africa</span>
                       </span>
-                      <span className="text-[10px] text-white/70">Coming soon</span>
+                      <span className="text-[10px] text-[#B4C2DA]">Coming soon</span>
                     </div>
                   </div>
                 </div>
@@ -311,7 +316,7 @@ export function HeroCarousel() {
           {/* Top-left category pill + 3-block brand motif */}
           <div
             data-testid="hero-active-pill"
-            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#0A1B3D]/90 backdrop-blur-md border border-white/15 text-white text-xs sm:text-[13px] font-semibold shadow-md"
+            className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-[#071229] border border-[#5BE3AB]/40 text-white text-xs sm:text-[13px] font-semibold shadow-lg"
           >
             {/* Three-block decorative motif (never letter R) */}
             <span className="inline-flex items-end gap-0.5" aria-hidden="true">
@@ -329,7 +334,7 @@ export function HeroCarousel() {
             aria-label={effectivelyPaused ? 'Play slide autoplay' : 'Pause slide autoplay'}
             aria-pressed={effectivelyPaused}
             data-testid="hero-carousel-pause"
-            className="w-9 h-9 rounded-full bg-[#0A1B3D]/90 hover:bg-[#0A1B3D] backdrop-blur-md border border-white/20 text-white inline-flex items-center justify-center transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
+            className="w-9 h-9 rounded-full bg-[#071229] hover:bg-[#0E2147] border border-[#5BE3AB]/40 text-white inline-flex items-center justify-center shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
           >
             {effectivelyPaused ? (
               <Play className="w-4 h-4 text-[#5BE3AB]" aria-hidden="true" />
@@ -345,7 +350,7 @@ export function HeroCarousel() {
           onClick={handlePrev}
           aria-label="Previous slide"
           data-testid="hero-carousel-prev"
-          className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#0A1B3D]/85 hover:bg-[#0A1B3D] backdrop-blur-md border border-white/20 text-white inline-flex items-center justify-center shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
+          className="absolute left-3 sm:left-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#071229] hover:bg-[#0E2147] border border-[#5BE3AB]/40 text-white inline-flex items-center justify-center shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
         >
           <ChevronLeft className="w-5 h-5" aria-hidden="true" />
         </button>
@@ -355,14 +360,14 @@ export function HeroCarousel() {
           onClick={handleNext}
           aria-label="Next slide"
           data-testid="hero-carousel-next"
-          className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#0A1B3D]/85 hover:bg-[#0A1B3D] backdrop-blur-md border border-white/20 text-white inline-flex items-center justify-center shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
+          className="absolute right-3 sm:right-4 top-1/2 -translate-y-1/2 z-20 w-10 h-10 sm:w-11 sm:h-11 rounded-full bg-[#071229] hover:bg-[#0E2147] border border-[#5BE3AB]/40 text-white inline-flex items-center justify-center shadow-lg transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
         >
           <ChevronRight className="w-5 h-5" aria-hidden="true" />
         </button>
 
         {/* Bottom Bar: Slide Dots on Bottom-Left + Dark Caption Card on Bottom-Right */}
         <div className="absolute bottom-4 sm:bottom-5 inset-x-4 sm:inset-x-5 z-20 flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-          {/* Slide progress indicators */}
+          {/* Slide progress indicators (6 dots) */}
           <div className="flex items-center gap-1.5" role="group" aria-label="Slide indicators">
             {HERO_CAROUSEL_SLIDES.map((s, idx) => {
               const isCurrent = idx === activeIndex;
@@ -381,7 +386,7 @@ export function HeroCarousel() {
                 >
                   <span
                     className={`block h-1.5 rounded-full transition-all duration-300 ${
-                      isCurrent ? 'w-6 bg-[#5BE3AB]' : 'w-2 bg-white/40 hover:bg-white/70'
+                      isCurrent ? 'w-6 bg-[#5BE3AB]' : 'w-2 bg-white/50 hover:bg-white/80'
                     }`}
                   />
                 </button>

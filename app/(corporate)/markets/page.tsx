@@ -35,6 +35,28 @@ export default function MarketsPage() {
         </p>
       </div>
 
+      {/* Sunlit Regional Flags Header Visual */}
+      <figure
+        data-testid="markets-page-flags-visual"
+        className="space-y-2"
+      >
+        <div className="overflow-hidden rounded-3xl border border-border bg-[#CDEBFB] shadow-xs">
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/markets/african-markets-flags-sunlit.webp"
+            alt="Upward-looking view of the flags of Nigeria, Ghana, Kenya, and South Africa flying against a sunlit sky."
+            width={1200}
+            height={640}
+            loading="eager"
+            decoding="async"
+            className="w-full h-auto max-h-[380px] object-cover block"
+          />
+        </div>
+        <figcaption className="text-xs text-muted px-1">
+          Illustrative. AI-generated.
+        </figcaption>
+      </figure>
+
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 card-perspective">
         {/* Nigeria */}
         <div className="p-8 sm:p-10 rounded-3xl border border-border bg-surface card-lift space-y-6 flex flex-col justify-between">

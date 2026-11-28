@@ -119,10 +119,12 @@ export default function HomePage() {
               </a>
             </div>
 
-            <p className="flex items-center gap-2 text-sm text-muted">
-              <span className="w-1.5 h-1.5 rounded-full bg-muted/60" aria-hidden="true" />
-              <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
-            </p>
+            {isAnchorBrandApproved() && (
+              <p className="flex items-center gap-2 text-sm text-muted">
+                <span className="w-1.5 h-1.5 rounded-full bg-muted/60" aria-hidden="true" />
+                <AnchorBrandText approved={true}>Payments powered by Anchor</AnchorBrandText>
+              </p>
+            )}
           </div>
 
           <div className="lg:col-span-5">
@@ -286,6 +288,27 @@ export default function HomePage() {
               <ArrowRight className="w-4 h-4" aria-hidden="true" />
             </Link>
           </div>
+
+          <figure
+            data-testid="markets-flags-visual"
+            className="space-y-2"
+          >
+            <div className="overflow-hidden rounded-3xl border border-border bg-[#CDEBFB]">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/markets/african-markets-flags-sunlit.webp"
+                alt="Upward-looking view of the flags of Nigeria, Ghana, Kenya, and South Africa flying against a sunlit sky."
+                width={1200}
+                height={640}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-auto max-h-[340px] object-cover block"
+              />
+            </div>
+            <figcaption className="text-xs text-muted px-1">
+              Illustrative. AI-generated.
+            </figcaption>
+          </figure>
 
           <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {MARKETS.map((m) => (
