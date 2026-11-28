@@ -1,40 +1,48 @@
 import React from 'react';
 
 export const HANDOVER_ALT_TEXT =
-  'A buyer checks a parcel at the door before confirming delivery.';
+  'A sealed parcel and smartphone with six empty confirmation slots at a doorway threshold before delivery confirmation.';
+
+export const HANDOVER_ILLUSTRATIVE_CAPTION = 'Illustrative render.';
 
 export interface HandoverIllustrationProps {
   className?: string;
 }
 
 /**
- * Reused flat editorial illustration of a dispatch rider handing a sealed parcel
- * to a buyer at a doorway, the buyer holding a phone.
+ * Reused object-only 3D doorway parcel & smartphone render (zero faces, bodies, hands, or people).
  * Brand palette only: deep emerald (#0B6E55), emerald (#0FA36B), mint (#5BE3AB),
  * midnight (#0A1B3D), cloud (#F4F6F9).
- * Exported as SVG (/illustrations/handover-doorway.svg) with a WebP fallback
- * (/illustrations/handover-doorway.webp, <15 KB, well under the 80 KB limit).
+ * Carries a visible caption "Illustrative render." next to the image.
  */
 export function HandoverIllustration({ className = '' }: HandoverIllustrationProps) {
   return (
-    <div
+    <figure
       data-testid="handover-illustration"
-      className={`overflow-hidden rounded-2xl border border-border bg-[#F4F6F9] ${className}`}
+      className={`space-y-2 ${className}`}
     >
-      <picture>
-        <source srcSet="/illustrations/handover-doorway.svg" type="image/svg+xml" />
-        <source srcSet="/illustrations/handover-doorway.webp" type="image/webp" />
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src="/illustrations/handover-doorway.webp"
-          alt={HANDOVER_ALT_TEXT}
-          width={640}
-          height={420}
-          loading="lazy"
-          decoding="async"
-          className="w-full h-auto block object-cover"
-        />
-      </picture>
-    </div>
+      <div className="overflow-hidden rounded-2xl border border-border bg-[#071229]">
+        <picture>
+          <source srcSet="/illustrations/handover-doorway.webp" type="image/webp" />
+          <source srcSet="/illustrations/handover-doorway.svg" type="image/svg+xml" />
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img
+            src="/illustrations/handover-doorway.webp"
+            alt={HANDOVER_ALT_TEXT}
+            width={640}
+            height={420}
+            loading="lazy"
+            decoding="async"
+            className="w-full h-auto block object-cover"
+          />
+        </picture>
+      </div>
+      <figcaption
+        data-testid="handover-illustrative-caption"
+        className="text-xs text-muted px-1"
+      >
+        {HANDOVER_ILLUSTRATIVE_CAPTION}
+      </figcaption>
+    </figure>
   );
 }

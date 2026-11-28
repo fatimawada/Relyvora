@@ -217,7 +217,7 @@ export function HowItWorksSwitcher() {
 
                   {/* ======================================================= */}
                   {/* TAB 1: 1. Link created                                  */}
-                  {/* Approved payment_link_v1 wording + Continue / Not my order */}
+                  {/* Generic chat bubbles with placeholder bars (no readable message text on phone) */}
                   {/* ======================================================= */}
                   {tab.id === 'link-created' && (
                     <div className="space-y-3">
@@ -229,12 +229,16 @@ export function HowItWorksSwitcher() {
                         <span className="text-[11px] text-muted">{SAMPLE_STORE_NAME}</span>
                       </div>
 
+                      {/* Generic chat bubble with placeholder bars (never readable message text inside phone) */}
                       <div className="rounded-2xl bg-site border border-border p-3.5 space-y-2.5">
-                        <p className="text-xs leading-relaxed text-main">
-                          {approvedWhatsappMessage}
-                        </p>
-                        <div className="pt-2 border-t border-border text-[11px] text-muted">
-                          Secured by Relyvora
+                        <div className="space-y-2" aria-label="Chat message placeholder bars">
+                          <span className="h-2.5 w-11/12 rounded-full bg-main/20 block" />
+                          <span className="h-2.5 w-4/5 rounded-full bg-main/20 block" />
+                          <span className="h-2.5 w-3/4 rounded-full bg-accent/35 block" />
+                          <span className="h-2.5 w-2/3 rounded-full bg-main/15 block" />
+                        </div>
+                        <div className="pt-2 border-t border-border">
+                          <span className="h-2 w-24 rounded-full bg-muted/30 block" />
                         </div>
                       </div>
 

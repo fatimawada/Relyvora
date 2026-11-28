@@ -12,6 +12,7 @@ const NAV_LINKS = [
   { label: 'How it works', href: '/how-it-works' },
   { label: 'Pricing', href: '/pricing' },
   { label: 'Markets', href: '/markets' },
+  { label: 'Impact', href: '/impact' },
   { label: 'FAQ', href: '/faq' },
   { label: 'Trust & Safety', href: '/trust-and-safety' },
 ] as const;

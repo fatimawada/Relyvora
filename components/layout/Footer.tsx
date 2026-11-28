@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { ArrowUpRight } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { getNigeriaAppHref, isStagingHostOrEnv } from '@/lib/appUrls';
 
 const PLATFORM_LINKS = [
@@ -13,6 +14,7 @@ const PLATFORM_LINKS = [
   { label: 'How it works', href: '/how-it-works' },
   { label: 'Pricing', href: '/pricing' },
   { label: 'Markets', href: '/markets' },
+  { label: 'Impact', href: '/impact' },
   { label: 'FAQ', href: '/faq' },
   { label: 'Trust & Safety', href: '/trust-and-safety' },
   { label: 'About', href: '/about' },
@@ -143,7 +145,7 @@ export function Footer() {
           </div>
         )}
 
-        {/* Legal links and statutory details (TIN intentionally not shown) */}
+        {/* Legal links, theme switch, and statutory details (TIN intentionally not shown) */}
         <div className="pt-6 border-t border-border flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-muted">
           <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2">
             {LEGAL_LINKS.map((link) => (
@@ -156,9 +158,12 @@ export function Footer() {
               </Link>
             ))}
           </div>
-          <p className="text-center md:text-right">
-            © {currentYear} Relyvora Technologies Limited (RC 9982218). Abuja, Nigeria.
-          </p>
+          <div className="flex flex-col sm:flex-row items-center gap-4">
+            <ThemeToggle />
+            <p className="text-center md:text-right">
+              © {currentYear} Relyvora Technologies Limited (RC 9982218). Abuja, Nigeria.
+            </p>
+          </div>
         </div>
       </div>
     </footer>

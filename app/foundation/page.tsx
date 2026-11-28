@@ -247,7 +247,7 @@ export default function FoundationPage() {
               </div>
 
               {/* Right Column: Hero Photo / Illustration Slot (4:5 desktop, 16:10 mobile) */}
-              <div className="lg:col-span-5">
+              <div className="lg:col-span-5 space-y-2">
                 <div className="relative w-full rounded-2xl sm:rounded-3xl border border-border bg-surface overflow-hidden shadow-sm aspect-[16/10] sm:aspect-[4/5]">
                   <Image
                     src="/foundation-hero-illustration.svg"
@@ -260,6 +260,7 @@ export default function FoundationPage() {
                   {/* Soft brand-colour overlay */}
                   <div className="absolute inset-0 bg-emerald-950/20 dark:bg-emerald-950/40 pointer-events-none" />
                 </div>
+                <p className="text-xs text-muted px-1">Illustrative render.</p>
               </div>
             </div>
           </div>

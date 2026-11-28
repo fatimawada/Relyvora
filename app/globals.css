@@ -311,6 +311,40 @@ p {
 }
 
 /* ========================================================================= */
+/* CORPORATE HERO CAROUSEL CAPTION STAGGER (transform and opacity only)      */
+/* Animated lines enter one after another (150 ms apart), then hold.         */
+/* ========================================================================= */
+@keyframes hero-caption-line-enter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.hero-caption-line-1 {
+  opacity: 0;
+  animation: hero-caption-line-enter 0.35s cubic-bezier(0.16, 1, 0.3, 1) 0ms forwards;
+}
+
+.hero-caption-line-2 {
+  opacity: 0;
+  animation: hero-caption-line-enter 0.35s cubic-bezier(0.16, 1, 0.3, 1) 150ms forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-caption-line-1,
+  .hero-caption-line-2 {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+}
+
+/* ========================================================================= */
 /* CORPORATE HERO PAYMENT LOOP (14s total: 12s animation + 2s hold)          */
 /* Uses transform and opacity only. Static first frame is visible immediately */
 /* ========================================================================= */

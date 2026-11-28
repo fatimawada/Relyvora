@@ -3,7 +3,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, Percent, ShoppingBag, Store } from 'lucide-react';
 import { FlagIcon } from '@/components/flags/FlagIcon';
-import { HeroPaymentLoop } from '@/components/hero/HeroPaymentLoop';
+import { HeroCarousel } from '@/components/hero/HeroCarousel';
 import { HowItWorksSwitcher } from '@/components/how-it-works/HowItWorksSwitcher';
 import { HandoverIllustration } from '@/components/common/HandoverIllustration';
 import { LegacyHashRedirect } from '@/components/layout/LegacyHashRedirect';
@@ -126,7 +126,7 @@ export default function HomePage() {
           </div>
 
           <div className="lg:col-span-5">
-            <HeroPaymentLoop />
+            <HeroCarousel />
           </div>
         </div>
       </section>
