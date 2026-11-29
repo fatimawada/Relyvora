@@ -25,8 +25,8 @@ export interface RenderedWhatsappTemplatePreview {
   buttons: readonly WhatsappTemplatePreviewButton[];
 }
 
-export const SAMPLE_MOCKUP_MERCHANT = 'Sample Store';
-export const SAMPLE_MOCKUP_ITEM = 'Sample item';
+export const SAMPLE_MOCKUP_MERCHANT = 'GadgetStore';
+export const SAMPLE_MOCKUP_ITEM = 'Wireless Headphones';
 export const SAMPLE_MOCKUP_AMOUNT_NGN = 45000;
 export const SAMPLE_MOCKUP_AMOUNT_FORMATTED = '45,000';
 export const SAMPLE_MOCKUP_WAYBILL_REF = 'ORD-4501';

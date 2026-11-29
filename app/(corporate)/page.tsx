@@ -88,8 +88,8 @@ export default function HomePage() {
             </h1>
 
             <p className="text-muted text-base sm:text-lg max-w-xl leading-relaxed">
-              Pay sellers on WhatsApp and Instagram without the fear. Your money is held until your order arrives and you
-              confirm with a {SIX_DIGIT} code.
+              Buy and sell on WhatsApp and Instagram with peace of mind. Payments are securely held until the buyer receives
+              their order and confirms delivery with a {SIX_DIGIT} code.
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-3 sm:gap-4">
@@ -137,7 +137,7 @@ export default function HomePage() {
             {/* Accessible HTML payment protection explanatory line below video */}
             <p className="inline-flex items-center gap-2 px-1 text-xs sm:text-[13px] font-medium text-muted">
               <Lock className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
-              <span>Payment held until delivery is confirmed with a six-digit release code.</span>
+              <span>Buyer protection. Seller confidence.</span>
             </p>
           </div>
         </div>
