@@ -1,11 +1,10 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowRight, ArrowUpRight, Percent, ShoppingBag, Store } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Lock, Percent, ShoppingBag, Store } from 'lucide-react';
 import { FlagIcon } from '@/components/flags/FlagIcon';
-import { HeroCarousel } from '@/components/hero/HeroCarousel';
+import { DecorativeVideoPlayer } from '@/components/common/DecorativeVideoPlayer';
 import { HowItWorksSwitcher } from '@/components/how-it-works/HowItWorksSwitcher';
-import { HandoverIllustration } from '@/components/common/HandoverIllustration';
 import { LegacyHashRedirect } from '@/components/layout/LegacyHashRedirect';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 import { isAnchorBrandApproved } from '@/lib/anchorBrand';
@@ -22,41 +21,27 @@ export const metadata: Metadata = {
 
 const SIX_DIGIT = <span className="nowrap">six-digit</span>;
 
-const STEPS = [
-  {
-    title: 'Seller creates a link',
-    body: 'The seller enters the item and agreed price, then shares the payment link in the chat.',
-  },
-  {
-    title: 'Buyer pays',
-    body: 'The buyer pays through Relyvora. The money is held with our banking partner, not sent to the seller yet.',
-  },
-  {
-    title: 'Seller sends the order',
-    body: 'With the payment held, the seller sends the order to the buyer.',
-  },
-  {
-    title: 'Buyer confirms',
-    body: (
-      <>
-        The buyer checks the order and confirms with their {SIX_DIGIT} code. The money is released to the seller.
-      </>
-    ),
-  },
-];
-
 const PROBLEMS = [
   {
     title: <span className="nowrap">Pay-on-delivery</span>,
     rest: ' no-shows. The seller pays a rider, and the buyer does not pick up at the door.',
+    imageSrc: '/media/images/delivery-no-show.webp',
+    imageAlt:
+      'A dispatch rider holding a sealed parcel while checking his phone outside a closed residential gate.',
   },
   {
     title: 'Fake transfer alerts.',
     rest: ' A screenshot that looks like payment, but the money never arrives.',
+    imageSrc: '/media/images/fake-transfer-alert.webp',
+    imageAlt:
+      'A concerned merchant at her packing desk checking her smartphone beside a prepared parcel.',
   },
   {
     title: 'Paying and hoping.',
     rest: ' The buyer transfers first, then the seller goes quiet.',
+    imageSrc: '/media/images/buyer-payment-concern.webp',
+    imageAlt:
+      'A concerned online shopper looking uncertainly at her smartphone.',
   },
 ];
 
@@ -81,8 +66,8 @@ export default function HomePage() {
       {/* HERO (page background)                                         */}
       {/* ------------------------------------------------------------- */}
       <section className="max-w-container mx-auto px-6 pt-5 pb-8 sm:pt-6 sm:pb-10 lg:pt-6 lg:pb-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-8 items-center">
-          <div className="lg:col-span-7 space-y-4 sm:space-y-5 lg:space-y-5">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-center">
+          <div className="lg:col-span-6 space-y-4 sm:space-y-5 lg:space-y-5">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-accent">
               <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />
               <span>Africa-first payment protection</span>
@@ -122,13 +107,32 @@ export default function HomePage() {
             {isAnchorBrandApproved() && (
               <p className="flex items-center gap-2 text-sm text-muted">
                 <span className="w-1.5 h-1.5 rounded-full bg-muted/60" aria-hidden="true" />
-                <AnchorBrandText approved={true}>Payments powered by Anchor</AnchorBrandText>
+                <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
               </p>
             )}
           </div>
 
-          <div className="lg:col-span-5">
-            <HeroCarousel />
+          <div className="lg:col-span-6 space-y-3">
+            {/* Hero Video (16:9 responsive container preserving parcel and smartphone fully with zero text overlay) */}
+            <DecorativeVideoPlayer
+              testId="hero-video-player"
+              videoSrc="/media/videos/relyvora-notification.mp4"
+              posterSrc="/media/posters/relyvora-notification-poster.webp"
+              fallbackImageSrc="/media/images/secure-payment.webp"
+              altText="An emerald-ribboned parcel with a security padlock resting beside a smartphone receiving a Relyvora payment notification."
+              aspectClassName="aspect-video"
+              lazyLoad={false}
+              loop={true}
+            />
+
+            {/* Accessible HTML payment status summary below video (never overlaid on video) */}
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1 text-xs text-muted">
+              <span className="inline-flex items-center gap-1.5 font-medium text-main">
+                <Lock className="w-3.5 h-3.5 text-accent shrink-0" aria-hidden="true" />
+                <span>Payment held until delivery is confirmed with a six-digit release code.</span>
+              </span>
+              <span>AI-generated imagery for illustrative purposes.</span>
+            </div>
           </div>
         </div>
       </section>
@@ -142,18 +146,44 @@ export default function HomePage() {
             <p className="section-label">The problem</p>
             <h2 className="text-main">Buying in the DMs still runs on trust you cannot check.</h2>
           </div>
-          <ul className="grid grid-cols-1 md:grid-cols-3 gap-4">
+
+          <ul className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {PROBLEMS.map((item, i) => (
-              <li key={i} className="p-5 rounded-card border border-border bg-site text-[15px] leading-relaxed text-muted">
-                <span className="font-semibold text-main">{item.title}</span>
-                {item.rest}
+              <li
+                key={i}
+                data-testid={`home-problem-card-${i + 1}`}
+                className="rounded-card border border-border bg-site overflow-hidden flex flex-col justify-between"
+              >
+                <div>
+                  {/* 5:4 editorial photograph above card text */}
+                  <div className="aspect-[5/4] w-full overflow-hidden bg-surface border-b border-border">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.imageSrc}
+                      alt={item.imageAlt}
+                      width={1000}
+                      height={800}
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover object-top block"
+                    />
+                  </div>
+                  <div className="p-5 sm:p-6 text-[15px] leading-relaxed text-muted">
+                    <span className="font-semibold text-main">{item.title}</span>
+                    {item.rest}
+                  </div>
+                </div>
               </li>
             ))}
           </ul>
-          <Link href="/problem" className="inline-flex items-center gap-2 text-sm font-semibold text-accent hover:underline">
-            <span>Read more about the problem</span>
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </Link>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-1">
+            <Link href="/problem" className="inline-flex items-center gap-2 text-sm font-semibold text-accent hover:underline">
+              <span>Read more about the problem</span>
+              <ArrowRight className="w-4 h-4" aria-hidden="true" />
+            </Link>
+            <p className="text-xs text-muted">AI-generated imagery for illustrative purposes.</p>
+          </div>
         </div>
       </section>
 
@@ -168,42 +198,92 @@ export default function HomePage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective items-stretch">
+          {/* Card 1: Safe for buyers (buyer-unboxing.webp) */}
           <div
             data-testid="home-safe-for-buyers"
-            className="p-7 card-lift space-y-4 flex flex-col justify-between"
+            className="card-lift overflow-hidden flex flex-col justify-between"
           >
+            <div>
+              <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/media/images/buyer-unboxing.webp"
+                  alt="A smiling woman at home opening her delivered package on a living room sofa."
+                  width={1000}
+                  height={800}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-top block"
+                />
+              </div>
+              <div className="p-7 space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                  <ShoppingBag className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h3 className="text-main text-xl">Safe for buyers</h3>
+                <p className="text-muted text-[15px] leading-relaxed">
+                  Pay without wondering if the seller will deliver. Your money is held with our banking partner until your order
+                  arrives and you confirm with your code.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 2: Fair for sellers (seller-payment-confidence.webp) */}
+          <div
+            data-testid="home-fair-for-sellers"
+            className="card-lift overflow-hidden flex flex-col justify-between"
+          >
+            <div>
+              <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/media/images/seller-payment-confidence.webp"
+                  alt="A smiling merchant holding a packed parcel while checking her smartphone at her workspace."
+                  width={1000}
+                  height={800}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover object-top block"
+                />
+              </div>
+              <div className="p-7 space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                  <Store className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h3 className="text-main text-xl">Fair for sellers</h3>
+                <p className="text-muted text-[15px] leading-relaxed">
+                  Ship knowing the buyer has already paid. No more sending out an order and getting a <span className="nowrap">no-show</span> at the door.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Card 3: Clear pricing (no lifestyle image per brief Section 6) */}
+          <div className="p-7 card-lift space-y-4 flex flex-col justify-between">
             <div className="space-y-4">
               <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-                <ShoppingBag className="w-6 h-6" aria-hidden="true" />
+                <Percent className="w-6 h-6" aria-hidden="true" />
               </div>
-              <h3 className="text-main text-xl">Safe for buyers</h3>
+              <h3 className="text-main text-xl">Clear pricing</h3>
               <p className="text-muted text-[15px] leading-relaxed">
-                Pay without wondering if the seller will deliver. Your money is held with our banking partner until your order
-                arrives and you confirm with your code.
+                3% (minimum ₦500), paid by the buyer and shown before they pay.
               </p>
             </div>
-            <HandoverIllustration className="mt-2" />
-          </div>
-
-          <div className="p-7 card-lift space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-              <Store className="w-6 h-6" aria-hidden="true" />
+            <div className="pt-4 border-t border-border">
+              <Link
+                href="/pricing"
+                className="inline-flex items-center gap-1.5 text-sm font-semibold text-accent hover:underline"
+              >
+                <span>See how pricing works</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
             </div>
-            <h3 className="text-main text-xl">Fair for sellers</h3>
-            <p className="text-muted text-[15px] leading-relaxed">
-              Ship knowing the buyer has already paid. No more sending out an order and getting a <span className="nowrap">no-show</span> at the door.
-            </p>
-          </div>
-
-          <div className="p-7 card-lift space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-              <Percent className="w-6 h-6" aria-hidden="true" />
-            </div>
-            <h3 className="text-main text-xl">Clear pricing</h3>
-            <p className="text-muted text-[15px] leading-relaxed">3% (minimum ₦500), paid by the buyer and shown before they pay.</p>
           </div>
         </div>
+
+        <p className="text-xs text-muted">AI-generated imagery for illustrative purposes.</p>
       </section>
 
       {/* ------------------------------------------------------------- */}
@@ -289,26 +369,18 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <figure
-            data-testid="markets-flags-visual"
-            className="space-y-2"
-          >
-            <div className="overflow-hidden rounded-3xl border border-border bg-[#CDEBFB]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/markets/african-markets-flags-sunlit.webp"
-                alt="Upward-looking view of the flags of Nigeria, Ghana, Kenya, and South Africa flying against a sunlit sky."
-                width={1200}
-                height={640}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-auto max-h-[340px] object-cover block"
-              />
-            </div>
-            <figcaption className="text-xs text-muted px-1">
-              Illustrative. AI-generated.
-            </figcaption>
-          </figure>
+          {/* Cinematic 16:9 Africa expansion video below intro and above country cards */}
+          <DecorativeVideoPlayer
+            testId="home-markets-video"
+            videoSrc="/media/videos/africa-expansion.mp4"
+            posterSrc="/media/posters/africa-expansion-poster.webp"
+            altText="Cinematic aerial views of African cityscapes and contemporary architecture representing Relyvora's long-term vision."
+            captionText="An illustrative vision for Relyvora’s future across Africa and beyond."
+            disclosureText="AI-generated imagery for illustrative purposes."
+            aspectClassName="aspect-video"
+            lazyLoad={true}
+            loop={true}
+          />
 
           <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             {MARKETS.map((m) => (

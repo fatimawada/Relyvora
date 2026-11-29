@@ -49,9 +49,9 @@ export function Footer() {
   return (
     <footer className="w-full bg-surface border-t border-border mt-auto">
       <div className="max-w-container mx-auto px-6 py-14 lg:py-16 space-y-10">
-        <div className="grid grid-cols-1 md:grid-cols-12 gap-8 lg:gap-10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10">
           {/* Brand */}
-          <div className="md:col-span-4 space-y-4">
+          <div className="sm:col-span-2 lg:col-span-4 space-y-4">
             <Logo variant="full" height={34} withLink={true} />
             <p className="text-muted text-[15px] leading-relaxed max-w-sm">
               Payment protection for WhatsApp and Instagram commerce. Your money is held until your order arrives and you
@@ -63,7 +63,7 @@ export function Footer() {
           </div>
 
           {/* Platform */}
-          <div className="md:col-span-3 space-y-3">
+          <div className="lg:col-span-3 space-y-3">
             <h2 className="section-label !text-muted">Platform</h2>
             <ul className="space-y-2.5 text-[15px]">
               {PLATFORM_LINKS.map((link) => (
@@ -77,7 +77,7 @@ export function Footer() {
           </div>
 
           {/* Products (external) */}
-          <div className="md:col-span-2 space-y-3">
+          <div className="lg:col-span-2 space-y-3">
             <h2 className="section-label !text-muted">Products</h2>
             <ul className="space-y-3">
               {productLinks.map((link) => {
@@ -106,14 +106,14 @@ export function Footer() {
           </div>
 
           {/* Contact */}
-          <div className="md:col-span-3 space-y-3">
+          <div className="lg:col-span-3 min-w-0 space-y-3">
             <h2 className="section-label !text-muted">Contact</h2>
             <ul className="space-y-3.5 text-[14px]">
               <li>
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted">Support</span>
                 <a
                   href="mailto:support@relyvora.com"
-                  className="text-main hover:text-accent font-medium transition-colors"
+                  className="text-main hover:text-accent font-medium transition-colors break-all sm:break-normal"
                 >
                   support@relyvora.com
                 </a>
@@ -125,7 +125,7 @@ export function Footer() {
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted">Partnerships</span>
                 <a
                   href="mailto:partnerships@relyvora.com"
-                  className="text-main hover:text-accent font-medium transition-colors"
+                  className="text-main hover:text-accent font-medium transition-colors break-all sm:break-normal"
                 >
                   partnerships@relyvora.com
                 </a>

@@ -4,6 +4,7 @@ import { ArrowUpRight } from 'lucide-react';
 import { FlagIcon } from '@/components/flags/FlagIcon';
 import { MarketWaitlistForm } from '@/components/markets/MarketWaitlistForm';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { DecorativeVideoPlayer } from '@/components/common/DecorativeVideoPlayer';
 import { LAUNCH_STATUS } from '@/lib/feeConfig';
 import { getNigeriaAppHref } from '@/lib/appUrls';
 
@@ -35,27 +36,18 @@ export default function MarketsPage() {
         </p>
       </div>
 
-      {/* Sunlit Regional Flags Header Visual */}
-      <figure
-        data-testid="markets-page-flags-visual"
-        className="space-y-2"
-      >
-        <div className="overflow-hidden rounded-3xl border border-border bg-[#CDEBFB] shadow-xs">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src="/markets/african-markets-flags-sunlit.webp"
-            alt="Upward-looking view of the flags of Nigeria, Ghana, Kenya, and South Africa flying against a sunlit sky."
-            width={1200}
-            height={640}
-            loading="eager"
-            decoding="async"
-            className="w-full h-auto max-h-[380px] object-cover block"
-          />
-        </div>
-        <figcaption className="text-xs text-muted px-1">
-          Illustrative. AI-generated.
-        </figcaption>
-      </figure>
+      {/* Africa Expansion Ambient Video Banner (16:9 wide cinematic format) */}
+      <DecorativeVideoPlayer
+        testId="markets-page-video"
+        videoSrc="/media/videos/africa-expansion.mp4"
+        posterSrc="/media/posters/africa-expansion-poster.webp"
+        altText="Cinematic aerial views of African cityscapes and contemporary architecture representing Relyvora's long-term vision."
+        captionText="An illustrative vision for Relyvora’s future across Africa and beyond."
+        disclosureText="AI-generated imagery for illustrative purposes."
+        aspectClassName="aspect-video"
+        lazyLoad={false}
+        loop={true}
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-8 card-perspective">
         {/* Nigeria */}

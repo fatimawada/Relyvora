@@ -81,7 +81,7 @@ export function MarketWaitlistForm({ countryCode, countryName }: MarketWaitlistF
           }}
           placeholder="Enter your email"
           required
-          className="flex-1 h-11 px-3.5 rounded-xl border border-border bg-site text-main text-xs placeholder:text-muted focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-colors"
+          className="flex-1 min-w-0 h-11 px-3.5 rounded-xl border border-border bg-site text-main text-xs placeholder:text-muted focus:border-accent focus:ring-1 focus:ring-accent focus:outline-none transition-colors"
         />
         <button
           type="submit"

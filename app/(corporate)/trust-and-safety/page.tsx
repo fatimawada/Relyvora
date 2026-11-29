@@ -1,9 +1,8 @@
 import React from 'react';
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowUpRight, Building2, KeyRound, Scale, Mail, ArrowRight } from 'lucide-react';
+import { ArrowUpRight, Building2, KeyRound, Scale, Mail } from 'lucide-react';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
-import { HandoverIllustration } from '@/components/common/HandoverIllustration';
 import { isAnchorBrandApproved } from '@/lib/anchorBrand';
 
 export const metadata: Metadata = {
@@ -27,50 +26,113 @@ export default function TrustAndSafetyPage() {
           </p>
         </div>
 
+        {/* Delivery inspection visual (delivery-handover.webp) */}
         <div className="lg:col-span-5">
-          <HandoverIllustration />
+          <figure
+            data-testid="trust-delivery-handover-visual"
+            className="space-y-2"
+          >
+            <div className="aspect-[5/4] w-full overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/delivery-handover.webp"
+                alt="A dispatch rider handing a sealed parcel to a smiling woman wearing an emerald hijab at her front doorway."
+                width={1000}
+                height={800}
+                loading="eager"
+                decoding="async"
+                className="w-full h-full object-cover object-top block"
+              />
+            </div>
+            <figcaption className="text-xs text-muted px-1">
+              AI-generated imagery for illustrative purposes.
+            </figcaption>
+          </figure>
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective">
-        {/* Banking Partner */}
-        <div className="p-7 rounded-card border border-border bg-surface card-lift space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-            <Building2 className="w-6 h-6" aria-hidden="true" />
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective items-stretch">
+        {/* 1. Banking Partner / Payment Protection (payment-protection.webp) */}
+        <div
+          data-testid="trust-payment-protection-card"
+          className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+        >
+          <div>
+            <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/payment-protection.webp"
+                alt="A brushed-emerald metallic padlock resting on sunlit travertine stone representing protected funds held in custody."
+                width={1080}
+                height={1080}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover block"
+              />
+            </div>
+            <div className="p-7 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                <Building2 className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <h2 className="text-xl font-semibold text-main">Held with our banking partner</h2>
+              <p className="text-muted text-sm leading-relaxed">
+                Payments are powered by our regulated Banking<span className="nowrap">-as-a-</span>Service partner,{' '}
+                <AnchorBrandText>Anchor Technologies Limited</AnchorBrandText>, in partnership with{' '}
+                <span className="nowrap">CBN-licensed</span> financial institutions.
+              </p>
+            </div>
           </div>
-          <h2 className="text-xl font-semibold text-main">Held with our banking partner</h2>
-          <p className="text-muted text-sm leading-relaxed">
-            Payments are powered by our regulated Banking<span className="nowrap">-as-a-</span>Service partner,{' '}
-            <AnchorBrandText>Anchor Technologies Limited</AnchorBrandText>, in partnership with{' '}
-            <span className="nowrap">CBN-licensed</span> financial institutions.
-          </p>
         </div>
 
-        {/* Release Card */}
-        <div className="p-7 rounded-card border border-border bg-surface card-lift space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-            <KeyRound className="w-6 h-6" aria-hidden="true" />
+        {/* 2. Six-digit release code (release-code.webp) */}
+        <div
+          data-testid="trust-release-code-card"
+          className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+        >
+          <div>
+            <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/release-code.webp"
+                alt="A sealed kraft parcel wrapped with an emerald ribbon and padlock tag beside a smartphone showing six empty release code confirmation boxes."
+                width={1080}
+                height={720}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover block"
+              />
+            </div>
+            <div className="p-7 space-y-4">
+              <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                <KeyRound className="w-6 h-6" aria-hidden="true" />
+              </div>
+              <h2 className="text-xl font-semibold text-main">
+                <span className="nowrap">Six-digit</span> release code
+              </h2>
+              <p className="text-muted text-sm leading-relaxed">
+                The seller is paid when the buyer checks the order and confirms with their six-digit code. If there is a
+                dispute, the money stays frozen while Relyvora Support reviews it. In some cases set out in the dispute
+                policy, Relyvora can refund or release without the code.
+              </p>
+            </div>
           </div>
-          <h2 className="text-xl font-semibold text-main">
-            <span className="nowrap">Six-digit</span> release code
-          </h2>
-          <p className="text-muted text-sm leading-relaxed">
-            The seller is paid when the buyer checks the order and confirms with their six-digit code. If there is a
-            dispute, the money stays frozen while Relyvora Support reviews it. In some cases set out in the dispute
-            policy, Relyvora can refund or release without the code.
-          </p>
         </div>
 
-        {/* Written Policy Summary */}
-        <div className="p-7 rounded-card border border-border bg-surface card-lift space-y-4">
-          <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-            <Scale className="w-6 h-6" aria-hidden="true" />
+        {/* 3. Written Policy Summary */}
+        <div className="p-7 rounded-card border border-border bg-surface card-lift space-y-4 flex flex-col justify-between">
+          <div className="space-y-4">
+            <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+              <Scale className="w-6 h-6" aria-hidden="true" />
+            </div>
+            <h2 className="text-xl font-semibold text-main">Written dispute policy</h2>
+            <p className="text-muted text-sm leading-relaxed">
+              Every transaction is protected by clear rules for damaged items, lost packages, doorstep rejections, and
+              unresponsive sellers.
+            </p>
           </div>
-          <h2 className="text-xl font-semibold text-main">Written dispute policy</h2>
-          <p className="text-muted text-sm leading-relaxed">
-            Every transaction is protected by clear rules for damaged items, lost packages, doorstep rejections, and
-            unresponsive sellers.
-          </p>
+          <div className="pt-4 border-t border-border text-xs text-muted leading-relaxed">
+            All security imagery is conceptual and illustrates digital payment custody; Relyvora does not physically lock customer packages.
+          </div>
         </div>
       </div>
 

@@ -14,13 +14,39 @@ export const metadata: Metadata = {
 export default function AboutPage() {
   return (
     <div className="max-w-container mx-auto px-6 pt-16 pb-16 sm:pt-20 sm:pb-20 space-y-12 text-left">
-      <div className="max-w-3xl space-y-4">
-        <p className="section-label">About</p>
-        <h1 className="page-h1 text-main">Payment protection built for social commerce.</h1>
-        <p className="text-muted text-lg sm:text-xl leading-relaxed">
-          Everyday buying and selling across Africa happens in WhatsApp and Instagram chats. Relyvora gives buyers and
-          sellers a safe way to pay and get paid without guessing who can be trusted.
-        </p>
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+        <div className="lg:col-span-7 space-y-4">
+          <p className="section-label">About</p>
+          <h1 className="page-h1 text-main">Payment protection built for social commerce.</h1>
+          <p className="text-muted text-lg sm:text-xl leading-relaxed">
+            Everyday buying and selling across Africa happens in WhatsApp and Instagram chats. Relyvora gives buyers and
+            sellers a safe way to pay and get paid without guessing who can be trusted.
+          </p>
+        </div>
+
+        {/* Mission Supporting Image (merchant-packing.webp) */}
+        <div className="lg:col-span-5">
+          <figure
+            data-testid="about-mission-merchant-visual"
+            className="space-y-2"
+          >
+            <div className="aspect-[3/2] w-full overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/merchant-packing.webp"
+                alt="A merchant carefully packing a customer order wrapped in emerald tissue paper at her workspace beside a smartphone and notebook."
+                width={1200}
+                height={800}
+                loading="eager"
+                decoding="async"
+                className="w-full h-full object-cover object-top block"
+              />
+            </div>
+            <figcaption className="text-xs text-muted px-1">
+              AI-generated imagery for illustrative purposes.
+            </figcaption>
+          </figure>
+        </div>
       </div>
 
       <div className="p-8 sm:p-10 rounded-3xl border border-border bg-surface space-y-8">
