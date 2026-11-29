@@ -36,15 +36,15 @@ export default function MarketsPage() {
         </p>
       </div>
 
-      {/* Africa Expansion Ambient Video Banner (16:9 wide cinematic format) */}
+      {/* Africa Expansion Ambient Architectural Video Banner (~420–450px desktop height) */}
       <DecorativeVideoPlayer
         testId="markets-page-video"
         videoSrc="/media/videos/africa-expansion.mp4"
         posterSrc="/media/posters/africa-expansion-poster.webp"
         altText="Cinematic aerial views of African cityscapes and contemporary architecture representing Relyvora's long-term vision."
         captionText="An illustrative vision for Relyvora’s future across Africa and beyond."
-        disclosureText="AI-generated imagery for illustrative purposes."
-        aspectClassName="aspect-video"
+        aspectClassName="aspect-video sm:aspect-[21/9] max-h-[440px]"
+        videoClassName="object-cover object-center"
         lazyLoad={false}
         loop={true}
       />

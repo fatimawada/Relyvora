@@ -57,107 +57,99 @@ export default function ProblemPage() {
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-7 lg:gap-8 items-stretch">
           {/* Scenario 01: Pay-on-delivery no-shows (delivery-no-show.webp) */}
           <div
             data-testid="problem-scenario-1"
-            className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+            className="flex flex-col space-y-4"
           >
-            <div>
-              <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/media/images/delivery-no-show.webp"
-                  alt="A dispatch rider holding a sealed parcel while checking his phone outside a closed residential gate."
-                  width={1000}
-                  height={800}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover object-top block"
-                />
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-surface border border-border/70">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/delivery-no-show.webp"
+                alt="A dispatch rider holding a sealed parcel while checking his phone outside a closed residential gate."
+                width={1000}
+                height={750}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover object-top block"
+              />
+            </div>
+            <div className="space-y-2.5 px-0.5">
+              <div className="inline-flex items-center gap-2">
+                <span className="text-xs font-semibold text-accent uppercase tracking-wider">Scenario 01</span>
               </div>
-              <div className="p-7 space-y-4">
-                <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-semibold text-sm">
-                  01
-                </div>
-                <h3 className="text-lg font-semibold text-main">
-                  <span className="nowrap">Pay-on-delivery</span> <span className="nowrap">no-shows</span>
-                </h3>
-                <p className="text-muted text-sm leading-relaxed">
-                  A seller packs an order and pays a dispatch rider to take it across town. At the door, the buyer does not
-                  pick up their phone or says they changed their mind. The seller loses the delivery fee on both trips while
-                  their stock sits on the back of a bike.
-                </p>
-              </div>
+              <h3 className="text-lg font-semibold text-main">
+                <span className="nowrap">Pay-on-delivery</span> <span className="nowrap">no-shows</span>
+              </h3>
+              <p className="text-muted text-sm leading-relaxed">
+                A seller packs an order and pays a dispatch rider to take it across town. At the door, the buyer does not
+                pick up their phone or says they changed their mind. The seller loses the delivery fee on both trips while
+                their stock sits on the back of a bike.
+              </p>
             </div>
           </div>
 
           {/* Scenario 02: Fake transfer alerts (fake-transfer-alert.webp) */}
           <div
             data-testid="problem-scenario-2"
-            className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+            className="flex flex-col space-y-4"
           >
-            <div>
-              <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/media/images/fake-transfer-alert.webp"
-                  alt="A concerned merchant at her packing desk checking her smartphone beside a prepared parcel."
-                  width={1000}
-                  height={800}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover object-top block"
-                />
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-surface border border-border/70">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/fake-transfer-alert.webp"
+                alt="A concerned merchant at her packing desk checking her smartphone beside a prepared parcel."
+                width={1000}
+                height={750}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover object-top block"
+              />
+            </div>
+            <div className="space-y-2.5 px-0.5">
+              <div className="inline-flex items-center gap-2">
+                <span className="text-xs font-semibold text-accent uppercase tracking-wider">Scenario 02</span>
               </div>
-              <div className="p-7 space-y-4">
-                <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-semibold text-sm">
-                  02
-                </div>
-                <h3 className="text-lg font-semibold text-main">Fake transfer alerts</h3>
-                <p className="text-muted text-sm leading-relaxed">
-                  A buyer sends a screenshot of a bank transfer receipt or a fake credit SMS and asks the seller to hand the
-                  package to the waiting rider right away. By the time the seller checks their bank balance properly, the order
-                  is gone and no money ever arrived.
-                </p>
-              </div>
+              <h3 className="text-lg font-semibold text-main">Fake transfer alerts</h3>
+              <p className="text-muted text-sm leading-relaxed">
+                A buyer sends a screenshot of a bank transfer receipt or a fake credit SMS and asks the seller to hand the
+                package to the waiting rider right away. By the time the seller checks their bank balance properly, the order
+                is gone and no money ever arrived.
+              </p>
             </div>
           </div>
 
           {/* Scenario 03: Paying and hoping (buyer-payment-concern.webp) */}
           <div
             data-testid="problem-scenario-3"
-            className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+            className="flex flex-col space-y-4"
           >
-            <div>
-              <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src="/media/images/buyer-payment-concern.webp"
-                  alt="A concerned online shopper looking uncertainly at her smartphone."
-                  width={1000}
-                  height={800}
-                  loading="lazy"
-                  decoding="async"
-                  className="w-full h-full object-cover object-top block"
-                />
+            <div className="aspect-[4/3] w-full overflow-hidden rounded-2xl bg-surface border border-border/70">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src="/media/images/buyer-payment-concern.webp"
+                alt="A concerned online shopper looking uncertainly at her smartphone."
+                width={1000}
+                height={750}
+                loading="lazy"
+                decoding="async"
+                className="w-full h-full object-cover object-center block"
+              />
+            </div>
+            <div className="space-y-2.5 px-0.5">
+              <div className="inline-flex items-center gap-2">
+                <span className="text-xs font-semibold text-accent uppercase tracking-wider">Scenario 03</span>
               </div>
-              <div className="p-7 space-y-4">
-                <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center font-semibold text-sm">
-                  03
-                </div>
-                <h3 className="text-lg font-semibold text-main">Paying and hoping</h3>
-                <p className="text-muted text-sm leading-relaxed">
-                  A buyer transfers money to a seller’s personal account for shoes, hair, or a gadget they saw online. Delivery
-                  day passes with excuses, then silence or a blocked account. In other cases, a package arrives that looks nothing like what
-                  was shown in the chat.
-                </p>
-              </div>
+              <h3 className="text-lg font-semibold text-main">Paying and hoping</h3>
+              <p className="text-muted text-sm leading-relaxed">
+                A buyer transfers money to a seller’s personal account for shoes, hair, or a gadget they saw online. Delivery
+                day passes with excuses, then silence or a blocked account. In other cases, a package arrives that looks nothing like what
+                was shown in the chat.
+              </p>
             </div>
           </div>
         </div>
-
-        <p className="text-xs text-muted">AI-generated imagery for illustrative purposes.</p>
       </section>
 
       <section className="p-8 sm:p-10 rounded-3xl border border-border bg-surface space-y-8">

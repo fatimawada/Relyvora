@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { ArrowUpRight } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { isAnchorBrandApproved } from '@/lib/anchorBrand';
 import { ThemeToggle } from '@/components/ui/ThemeToggle';
 import { getNigeriaAppHref, isStagingHostOrEnv } from '@/lib/appUrls';
 
@@ -48,24 +49,26 @@ export function Footer() {
 
   return (
     <footer className="w-full bg-surface border-t border-border mt-auto">
-      <div className="max-w-container mx-auto px-6 py-14 lg:py-16 space-y-10">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-10">
+      <div className="max-w-container mx-auto px-6 py-12 lg:py-14 space-y-8">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-8 items-start">
           {/* Brand */}
-          <div className="sm:col-span-2 lg:col-span-4 space-y-4">
+          <div className="sm:col-span-2 lg:col-span-4 space-y-3.5">
             <Logo variant="full" height={34} withLink={true} />
-            <p className="text-muted text-[15px] leading-relaxed max-w-sm">
+            <p className="text-muted text-[14px] leading-relaxed max-w-sm">
               Payment protection for WhatsApp and Instagram commerce. Your money is held until your order arrives and you
               confirm with a <span className="nowrap">six-digit</span> code.
             </p>
-            <p className="text-sm font-medium text-main">
-              <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
-            </p>
+            {isAnchorBrandApproved() && (
+              <p className="text-xs font-medium text-main">
+                <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
+              </p>
+            )}
           </div>
 
           {/* Platform */}
           <div className="lg:col-span-3 space-y-3">
             <h2 className="section-label !text-muted">Platform</h2>
-            <ul className="space-y-2.5 text-[15px]">
+            <ul className="grid grid-cols-2 gap-x-4 gap-y-2 text-[14px]">
               {PLATFORM_LINKS.map((link) => (
                 <li key={link.href}>
                   <Link href={link.href} className="text-main hover:text-accent transition-colors">
@@ -79,7 +82,7 @@ export function Footer() {
           {/* Products (external) */}
           <div className="lg:col-span-2 space-y-3">
             <h2 className="section-label !text-muted">Products</h2>
-            <ul className="space-y-3">
+            <ul className="space-y-2.5">
               {productLinks.map((link) => {
                 const isExternal = link.href.startsWith('http');
                 return (
@@ -88,15 +91,15 @@ export function Footer() {
                       href={link.href}
                       target={isExternal ? '_blank' : undefined}
                       rel={isExternal ? 'noopener noreferrer' : undefined}
-                      className="p-3 rounded-card border border-border bg-site hover:border-accent transition-colors flex items-center justify-between group"
+                      className="py-1.5 flex items-center justify-between gap-2 group"
                     >
-                      <span>
-                        <span className="block text-xs font-semibold text-main group-hover:text-accent transition-colors">
+                      <span className="min-w-0">
+                        <span className="block text-[13px] font-semibold text-main group-hover:text-accent transition-colors">
                           {link.label}
                         </span>
-                        <span className="block text-[11px] text-muted">{link.sub}</span>
+                        <span className="block text-[11px] text-muted truncate">{link.sub}</span>
                       </span>
-                      <ArrowUpRight className="w-3.5 h-3.5 text-muted group-hover:text-accent transition-colors shrink-0 ml-1" aria-hidden="true" />
+                      <ArrowUpRight className="w-3.5 h-3.5 text-muted group-hover:text-accent transition-colors shrink-0" aria-hidden="true" />
                       {isExternal && <span className="sr-only">(opens in a new tab)</span>}
                     </a>
                   </li>
@@ -108,7 +111,7 @@ export function Footer() {
           {/* Contact */}
           <div className="lg:col-span-3 min-w-0 space-y-3">
             <h2 className="section-label !text-muted">Contact</h2>
-            <ul className="space-y-3.5 text-[14px]">
+            <ul className="space-y-3 text-[13.5px]">
               <li>
                 <span className="block text-[11px] font-semibold uppercase tracking-wider text-muted">Support</span>
                 <a
@@ -136,7 +139,7 @@ export function Footer() {
 
         {/* Regulatory disclosure (approved wording) - shown once per page; suppressed on /trust-and-safety */}
         {!isTrustPage && (
-          <div className="p-5 rounded-card border border-border bg-site text-xs text-muted leading-relaxed">
+          <div className="pt-6 border-t border-border text-xs text-muted leading-relaxed">
             <p>
               Relyvora Technologies Limited is a transaction protection technology platform. Payments are powered by our
               regulated Banking<span className="nowrap">-as-a-</span>Service partner, Anchor Technologies Limited, in

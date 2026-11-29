@@ -2,7 +2,11 @@ import React from 'react';
 import type { Metadata } from 'next';
 import { ArrowUpRight, ShieldCheck, Sparkles } from 'lucide-react';
 import { WHATSAPP_TEMPLATES } from '@/lib/whatsapp';
-import { calculateFee } from '@/lib/feeConfig';
+import {
+  SAMPLE_MOCKUP_AMOUNT_FORMATTED,
+  SAMPLE_MOCKUP_ITEM,
+  SAMPLE_MOCKUP_MERCHANT,
+} from '@/lib/whatsappTemplatePreview';
 
 export const metadata: Metadata = {
   title: 'Impact | Relyvora Foundation & Safer Payments',
@@ -16,19 +20,15 @@ export const metadata: Metadata = {
  * (WHATSAPP_TEMPLATES.payment_link_v1) with sample order values.
  */
 function renderApprovedPaymentLinkTemplate(): string {
-  const example = calculateFee(45000, 0);
-  const rawPrice = example.itemPrice.toLocaleString('en-NG');
   return WHATSAPP_TEMPLATES.payment_link_v1.bodyText
-    .replace('{{1}}', '@gadgetstore')
-    .replace('{{2}}', 'Wireless Headphone')
-    .replace('{{3}}', rawPrice);
+    .replace('{{1}}', SAMPLE_MOCKUP_MERCHANT)
+    .replace('{{2}}', SAMPLE_MOCKUP_ITEM)
+    .replace('{{3}}', SAMPLE_MOCKUP_AMOUNT_FORMATTED);
 }
 
 export default function ImpactPage() {
   const approvedMessageText = renderApprovedPaymentLinkTemplate();
-  const quickReplies = (WHATSAPP_TEMPLATES.payment_link_v1.buttons || []).filter(
-    (b) => b.type === 'QUICK_REPLY'
-  );
+  const templateButtons = WHATSAPP_TEMPLATES.payment_link_v1.buttons || [];
 
   return (
     <div
@@ -116,9 +116,9 @@ export default function ImpactPage() {
             &ldquo;{approvedMessageText}&rdquo;
           </blockquote>
 
-          {quickReplies.length > 0 && (
+          {templateButtons.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-border">
-              {quickReplies.map((btn) => (
+              {templateButtons.map((btn) => (
                 <span
                   key={btn.text}
                   className="px-3 py-1.5 rounded-lg bg-surface border border-border text-xs font-semibold text-main"

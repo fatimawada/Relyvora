@@ -10,6 +10,7 @@ import {
   KeyRound,
   CheckCircle2,
   CornerDownRight,
+  ExternalLink,
 } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { NG_LANDING_COPY } from '@/lib/ngLandingCopy';
@@ -110,7 +111,7 @@ export default function NigerianMarketPage() {
                     </div>
                   </div>
 
-                  {/* Quick Reply Buttons */}
+                  {/* Quick Reply & URL Buttons (payment_link_v1) */}
                   <div className="space-y-1.5">
                     <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
                       <CornerDownRight className="w-3.5 h-3.5 text-[#0FA36B] shrink-0" />
@@ -119,6 +120,10 @@ export default function NigerianMarketPage() {
                     <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#5A6880] flex items-center justify-center gap-1.5 shadow-2xs">
                       <CornerDownRight className="w-3.5 h-3.5 text-[#5A6880] shrink-0" />
                       <span>{whatsappPreview.quickReplies[1]}</span>
+                    </div>
+                    <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
+                      <ExternalLink className="w-3.5 h-3.5 text-[#0FA36B] shrink-0" />
+                      <span>{whatsappPreview.urlButtonLabel}</span>
                     </div>
                   </div>
                 </div>

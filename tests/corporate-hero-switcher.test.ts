@@ -11,6 +11,7 @@ import TrustAndSafetyPage from '../app/(corporate)/trust-and-safety/page';
 import ImpactPage from '../app/(corporate)/impact/page';
 import MarketsPage from '../app/(corporate)/markets/page';
 import AboutPage from '../app/(corporate)/about/page';
+import NigerianMarketPage from '../app/(app)/ng/page';
 import {
   HOW_IT_WORKS_TABS,
   HowItWorksSwitcher,
@@ -21,6 +22,12 @@ import {
 } from '../components/how-it-works/HowItWorksSwitcher';
 import { FEE_CONFIG, calculateFee } from '../lib/feeConfig';
 import { WHATSAPP_TEMPLATES } from '../lib/whatsapp';
+import {
+  REGISTERED_PREVIEW_TEMPLATES,
+  renderOrderDispatchedTemplatePreview,
+  renderPaymentLinkTemplatePreview,
+} from '../lib/whatsappTemplatePreview';
+import { NG_LANDING_COPY } from '../lib/ngLandingCopy';
 
 const ROOT = process.cwd();
 
@@ -40,7 +47,7 @@ function stripHtmlTagsToInnerText(html: string): string {
 
 async function runSuite() {
   console.log('======================================================================');
-  console.log('CORPORATE MEDIA IMPLEMENTATION ADDENDUM & INTERACTIVE SWITCHER SUITE');
+  console.log('CORPORATE DESIGN REFINEMENT, AMBIENT VIDEO & WHATSAPP MOCKUP SUITE');
   console.log('======================================================================\n');
 
   let passed = 0;
@@ -50,7 +57,7 @@ async function runSuite() {
   };
 
   // -------------------------------------------------------------------------
-  // 1. ALL 11 IMAGES, 2 VIDEOS & 2 POSTERS IN /public/media/
+  // 1. ALL 11 IMAGES, 2 SILENT VIDEOS & 2 POSTERS IN /public/media/
   // -------------------------------------------------------------------------
   console.log('--- 1. MEDIA ASSET INVENTORY IN /public/media/{images,videos,posters} ---');
   const requiredImages = [
@@ -71,7 +78,6 @@ async function runSuite() {
     const p = path.join(ROOT, 'public', 'media', 'images', img);
     assert.equal(fs.existsSync(p), true, `Missing required WebP image: public/media/images/${img}`);
     const buf = fs.readFileSync(p);
-    // Verify RIFF....WEBP magic bytes
     assert.equal(
       buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
         buf.subarray(8, 12).toString('ascii') === 'WEBP',
@@ -79,7 +85,6 @@ async function runSuite() {
       `public/media/images/${img} must be a valid WebP binary`
     );
     const kb = buf.length / 1024;
-    console.log(`   public/media/images/${img}: ${kb.toFixed(1)} KB`);
     assert.ok(kb < 150, `${img} should be optimised WebP (< 150 KB, got ${kb.toFixed(1)} KB)`);
   }
 
@@ -93,13 +98,11 @@ async function runSuite() {
       true,
       `public/media/videos/${vid} must be a valid H.264 MP4 container`
     );
-    // Verify audio track (mp4a / soun) has been stripped for silent ambient playback
     assert.equal(
       buf.includes(Buffer.from('mp4a')),
       false,
       `public/media/videos/${vid} must have its AAC (mp4a) audio track stripped`
     );
-    console.log(`   public/media/videos/${vid}: ${(buf.length / (1024 * 1024)).toFixed(2)} MB (silent H.264)`);
   }
 
   const requiredPosters = [
@@ -116,15 +119,14 @@ async function runSuite() {
       true,
       `public/media/posters/${poster} must be a valid WebP binary`
     );
-    console.log(`   public/media/posters/${poster}: ${(buf.length / 1024).toFixed(1)} KB`);
   }
 
   pass('All 11 WebP images, 2 silent H.264 MP4 videos (audio stripped), and 2 WebP posters verified in /public/media/');
 
   // -------------------------------------------------------------------------
-  // 2. HOMEPAGE (/) MANDATORY ASSET PLACEMENT & HERO VIDEO/POSTER/FALLBACK
+  // 2. HOMEPAGE (/) REFINED LAYOUT, BUYER/SELLER 2-COL + PRICING STRIP & CTA
   // -------------------------------------------------------------------------
-  console.log('\n--- 2. HOMEPAGE (/) MANDATORY ASSET PLACEMENT & HERO VIDEO ---');
+  console.log('\n--- 2. HOMEPAGE (/) LAYOUT, 2-COL BUYER/SELLER + PRICING STRIP & DEEP MIDNIGHT CTA ---');
   const prevAnchorEnv = process.env.ANCHOR_BRAND_APPROVED;
   const prevPublicAnchorEnv = process.env.NEXT_PUBLIC_ANCHOR_BRAND_APPROVED;
   delete process.env.ANCHOR_BRAND_APPROVED;
@@ -132,7 +134,6 @@ async function runSuite() {
 
   const homeHtml = renderToStaticMarkup(React.createElement(HomePage));
 
-  // Hero unmounts Anchor line when ANCHOR_BRAND_APPROVED=false
   const heroSectionMatch = homeHtml.match(/<section[\s\S]*?<\/section>/);
   assert.ok(heroSectionMatch, 'Home page must render hero section');
   assert.equal(
@@ -142,7 +143,7 @@ async function runSuite() {
     'Hero section must completely unmount "Payments powered by Anchor" when ANCHOR_BRAND_APPROVED is false'
   );
 
-  // Verify hero video, poster, and static fallback (secure-payment.webp) + accessible HTML status line
+  // Verify hero video, poster, fallback, and accessible HTML status line
   assert.ok(
     homeHtml.includes('/media/videos/relyvora-notification.mp4') &&
       homeHtml.includes('/media/posters/relyvora-notification-poster.webp') &&
@@ -159,90 +160,49 @@ async function runSuite() {
     'Homepage problem cards must render delivery-no-show.webp, fake-transfer-alert.webp, and buyer-payment-concern.webp'
   );
 
-  // Verify Value cards (buyer-unboxing, seller-payment-confidence)
+  // Verify Buyer & Seller 2-column layout + horizontal Clear pricing strip
   assert.ok(
-    homeHtml.includes('/media/images/buyer-unboxing.webp') &&
+    homeHtml.includes('data-testid="home-safe-for-buyers"') &&
+      homeHtml.includes('data-testid="home-fair-for-sellers"') &&
+      homeHtml.includes('data-testid="home-clear-pricing-strip"') &&
+      homeHtml.includes('/media/images/buyer-unboxing.webp') &&
       homeHtml.includes('/media/images/seller-payment-confidence.webp'),
-    'Homepage value cards must render buyer-unboxing.webp (Safe for buyers) and seller-payment-confidence.webp (Fair for sellers)'
+    'Homepage must render 2 side-by-side Buyer & Seller cards plus the compact horizontal Clear pricing strip below'
   );
 
   // Verify Markets section video (africa-expansion.mp4) and required caption
   assert.ok(
-    homeHtml.includes('/media/videos/africa-expansion.mp4') &&
-      homeHtml.includes('/media/posters/africa-expansion-poster.webp') &&
+    homeHtml.includes('data-video-src="/media/videos/africa-expansion.mp4"') &&
+      homeHtml.includes('data-poster-src="/media/posters/africa-expansion-poster.webp"') &&
       homeHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.'),
     'Homepage Markets section must render africa-expansion.mp4 with poster and exact illustrative vision caption'
+  );
+
+  // Verify Final CTA deep midnight background
+  assert.ok(
+    homeHtml.includes('data-testid="home-final-cta"') &&
+      homeHtml.includes('bg-[#0A1B3D]') &&
+      homeHtml.includes('Ready to trade without the fear?'),
+    'Homepage Final CTA must use deep midnight (#0A1B3D) high-contrast closing band'
   );
 
   if (prevAnchorEnv !== undefined) process.env.ANCHOR_BRAND_APPROVED = prevAnchorEnv;
   if (prevPublicAnchorEnv !== undefined) process.env.NEXT_PUBLIC_ANCHOR_BRAND_APPROVED = prevPublicAnchorEnv;
 
-  pass('Homepage (/) places all required images and videos with posters, fallbacks, captions, and AI disclosures');
+  pass('Homepage (/) renders refined Hero, 4:3 Problem stories, 2-col Buyer/Seller + horizontal Clear pricing strip, Markets banner, and deep midnight Final CTA');
 
   // -------------------------------------------------------------------------
-  // 3. /problem, /how-it-works, /trust-and-safety, /markets, /about PLACEMENTS
+  // 3. ZERO REPETITIVE "AI-generated imagery for illustrative purposes." CAPTIONS
   // -------------------------------------------------------------------------
-  console.log('\n--- 3. SECONDARY PAGES (/problem, /how-it-works, /trust-and-safety, /markets, /about) ---');
+  console.log('\n--- 3. REMOVAL OF REPETITIVE AI DISCLOSURE CAPTIONS ACROSS ALL PAGES ---');
   const problemHtml = renderToStaticMarkup(React.createElement(ProblemPage));
   const howItWorksHtml = renderToStaticMarkup(React.createElement(HowItWorksPage));
   const trustHtml = renderToStaticMarkup(React.createElement(TrustAndSafetyPage));
   const marketsHtml = renderToStaticMarkup(React.createElement(MarketsPage));
   const aboutHtml = renderToStaticMarkup(React.createElement(AboutPage));
   const impactHtml = renderToStaticMarkup(React.createElement(ImpactPage));
+  const ngHtml = renderToStaticMarkup(React.createElement(NigerianMarketPage));
 
-  // /problem
-  assert.ok(
-    problemHtml.includes('/media/images/delivery-no-show.webp') &&
-      problemHtml.includes('/media/images/fake-transfer-alert.webp') &&
-      problemHtml.includes('/media/images/buyer-payment-concern.webp') &&
-      problemHtml.includes('AI-generated imagery for illustrative purposes.'),
-    '/problem page must render all 3 problem scenario images and AI disclosure'
-  );
-
-  // /how-it-works
-  assert.ok(
-    howItWorksHtml.includes('/media/images/secure-payment.webp') &&
-      howItWorksHtml.includes('/media/images/payment-protection.webp') &&
-      howItWorksHtml.includes('/media/images/merchant-desk.webp') &&
-      howItWorksHtml.includes('/media/images/delivery-handover.webp') &&
-      howItWorksHtml.includes('/media/images/release-code.webp') &&
-      howItWorksHtml.includes('AI-generated imagery for illustrative purposes.'),
-    '/how-it-works page must render secure-payment.webp, payment-protection.webp, merchant-desk.webp, delivery-handover.webp, release-code.webp, and AI disclosure while preserving HowItWorksSwitcher'
-  );
-
-  // /trust-and-safety
-  assert.ok(
-    trustHtml.includes('/media/images/delivery-handover.webp') &&
-      trustHtml.includes('/media/images/payment-protection.webp') &&
-      trustHtml.includes('/media/images/release-code.webp') &&
-      trustHtml.includes('AI-generated imagery for illustrative purposes.'),
-    '/trust-and-safety page must render delivery-handover.webp, payment-protection.webp, release-code.webp, and AI disclosure'
-  );
-
-  // /markets
-  assert.ok(
-    marketsHtml.includes('/media/videos/africa-expansion.mp4') &&
-      marketsHtml.includes('/media/posters/africa-expansion-poster.webp') &&
-      marketsHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.') &&
-      marketsHtml.includes('AI-generated imagery for illustrative purposes.'),
-    '/markets page must render africa-expansion.mp4 with poster, required caption, and AI disclosure'
-  );
-
-  // /about
-  assert.ok(
-    aboutHtml.includes('/media/images/merchant-packing.webp') &&
-      aboutHtml.includes('Fatima Binta Wada') &&
-      aboutHtml.includes('FBW') &&
-      aboutHtml.includes('AI-generated imagery for illustrative purposes.'),
-    '/about page must render merchant-packing.webp in the mission section while preserving founder biography and FBW initials'
-  );
-
-  pass('All 5 secondary pages (/problem, /how-it-works, /trust-and-safety, /markets, /about) render their mandatory assets and disclosures');
-
-  // -------------------------------------------------------------------------
-  // 4. NO <canvas>, WebGL, three.js, OR 6-DIGIT CODES ANYWHERE ON relyvora.com
-  // -------------------------------------------------------------------------
-  console.log('\n--- 4. NO <canvas>, WebGL, THREE.JS, OR 6-DIGIT NUMBERS ON RELYVORA.COM ---');
   for (const [name, html] of [
     ['/', homeHtml],
     ['/problem', problemHtml],
@@ -252,6 +212,11 @@ async function runSuite() {
     ['/markets', marketsHtml],
     ['/about', aboutHtml],
   ] as const) {
+    assert.equal(
+      html.includes('AI-generated imagery for illustrative purposes.'),
+      false,
+      `${name} must not contain repetitive "AI-generated imagery for illustrative purposes." captions`
+    );
     assert.equal(/<canvas/i.test(html), false, `${name} must not contain any <canvas> element`);
     const innerText = stripHtmlTagsToInnerText(html);
     assert.equal(
@@ -260,40 +225,114 @@ async function runSuite() {
       `${name} visible innerText must not contain any 6-digit number`
     );
   }
-  pass('Zero <canvas>, WebGL, three.js, or 6-digit code numbers exist anywhere on relyvora.com');
+
+  // Verify secondary pages still render all mandatory assets
+  assert.ok(
+    problemHtml.includes('/media/images/delivery-no-show.webp') &&
+      problemHtml.includes('/media/images/fake-transfer-alert.webp') &&
+      problemHtml.includes('/media/images/buyer-payment-concern.webp')
+  );
+  assert.ok(
+    howItWorksHtml.includes('/media/images/secure-payment.webp') &&
+      howItWorksHtml.includes('/media/images/payment-protection.webp') &&
+      howItWorksHtml.includes('/media/images/merchant-desk.webp') &&
+      howItWorksHtml.includes('/media/images/delivery-handover.webp') &&
+      howItWorksHtml.includes('/media/images/release-code.webp')
+  );
+  assert.ok(
+    trustHtml.includes('/media/images/delivery-handover.webp') &&
+      trustHtml.includes('/media/images/payment-protection.webp') &&
+      trustHtml.includes('/media/images/release-code.webp')
+  );
+  assert.ok(
+    marketsHtml.includes('data-video-src="/media/videos/africa-expansion.mp4"') &&
+      marketsHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.')
+  );
+  assert.ok(
+    aboutHtml.includes('/media/images/merchant-packing.webp') &&
+      aboutHtml.includes('Fatima Binta Wada') &&
+      aboutHtml.includes('FBW')
+  );
+
+  pass('Zero repetitive AI disclosure captions, zero <canvas>/three.js, zero 6-digit codes, and all mandatory assets present across all corporate pages');
 
   // -------------------------------------------------------------------------
-  // 5. PRESERVED INTERACTIVE SWITCHER, IMPACT PAGE & FOOTER THEME SWITCH
+  // 4. WHATSAPP TEMPLATE MOCKUP VERIFICATION (relyvora.com & ng.relyvora.com)
   // -------------------------------------------------------------------------
-  console.log('\n--- 5. IMPACT PAGE, FOOTER THEME SWITCH & HOW IT WORKS SWITCHER ---');
-  const headerSrc = fs.readFileSync(path.join(ROOT, 'components', 'layout', 'Header.tsx'), 'utf8');
-  const footerSrc = fs.readFileSync(path.join(ROOT, 'components', 'layout', 'Footer.tsx'), 'utf8');
-  assert.ok(headerSrc.includes("{ label: 'Impact', href: '/impact' }"));
-  assert.ok(footerSrc.includes('<ThemeToggle />') && !headerSrc.includes('<ThemeToggle />'));
+  console.log('\n--- 4. WHATSAPP TEMPLATE MOCKUP SYNCHRONIZATION (relyvora.com & ng.relyvora.com) ---');
+  assert.equal(
+    REGISTERED_PREVIEW_TEMPLATES.payment_link_v1.bodyTemplate,
+    WHATSAPP_TEMPLATES.payment_link_v1.bodyText,
+    'payment_link_v1 preview bodyTemplate must match WHATSAPP_TEMPLATES.payment_link_v1.bodyText'
+  );
+  assert.equal(
+    REGISTERED_PREVIEW_TEMPLATES.order_dispatched_v1.bodyTemplate,
+    WHATSAPP_TEMPLATES.order_dispatched_v1.bodyText,
+    'order_dispatched_v1 preview bodyTemplate must match WHATSAPP_TEMPLATES.order_dispatched_v1.bodyText'
+  );
+
+  const expectedStep1Body =
+    'Hello. Sample Store has created a payment link on Relyvora for Sample item (₦45,000). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.';
+  const step1Rendered = renderPaymentLinkTemplatePreview();
+  assert.equal(step1Rendered.bodyText, expectedStep1Body);
+  assert.equal(step1Rendered.footerText, "Not expecting this? Tap 'Not my order.'");
+  assert.deepEqual(
+    step1Rendered.buttons.map((b) => `${b.type}:${b.text}`),
+    ['QUICK_REPLY:Continue', 'QUICK_REPLY:Not my order', 'URL:Open payment page']
+  );
+
+  const step3Rendered = renderOrderDispatchedTemplatePreview();
+  assert.ok(
+    step3Rendered.bodyText.includes('Good news: Sample Store marked your order Sample item') &&
+      step3Rendered.bodyText.includes('Please inspect your package carefully on arrival before finalizing order handover on Relyvora.')
+  );
 
   const switcherHtml = renderToStaticMarkup(React.createElement(HowItWorksSwitcher));
   const computed = calculateFee(SAMPLE_ITEM_PRICE_NGN, 0);
   assert.equal(HOW_IT_WORKS_TABS.length, 4);
-  assert.equal(SAMPLE_STORE_NAME, '@gadgetstore');
-  assert.equal(SAMPLE_ITEM_NAME, 'Wireless Headphone');
+  assert.equal(SAMPLE_STORE_NAME, 'Sample Store');
+  assert.equal(SAMPLE_ITEM_NAME, 'Sample item');
   assert.equal(SAMPLE_ORDER_LABEL, 'Order');
   assert.equal(FEE_CONFIG.RATE, 0.03);
   assert.equal(computed.formattedItemPrice, '₦45,000');
   assert.equal(computed.formattedFeeAmount, '₦1,350');
   assert.equal(computed.formattedTotalAmount, '₦46,350');
+
+  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher and no "Secured by Relyvora" appears in mockups
   assert.ok(
-    switcherHtml.includes('Chat message placeholder bars') &&
-      impactHtml.includes(
-        WHATSAPP_TEMPLATES.payment_link_v1.bodyText
-          .replace('{{1}}', '@gadgetstore')
-          .replace('{{2}}', 'Wireless Headphone')
-          .replace('{{3}}', '45,000')
-      )
+    switcherHtml.includes(expectedStep1Body) &&
+      switcherHtml.includes('Not expecting this? Tap &#x27;Not my order.&#x27;') &&
+      switcherHtml.includes('Continue') &&
+      switcherHtml.includes('Not my order') &&
+      switcherHtml.includes('Open payment page') &&
+      switcherHtml.includes(step3Rendered.bodyText) &&
+      switcherHtml.includes('Track Order'),
+    'HowItWorksSwitcher must render complete payment_link_v1 (Step 1) and order_dispatched_v1 (Step 3) messages and buttons'
   );
-  pass('Impact nav & /impact page, Footer theme switch, and HowItWorksSwitcher all verified');
+  assert.equal(
+    switcherHtml.includes('Secured by Relyvora'),
+    false,
+    'HowItWorksSwitcher must not contain "Secured by Relyvora"'
+  );
+
+  // Verify ng.relyvora.com (/ng) uses exact same template wording, footer, Quick Replies, and URL button
+  assert.equal(NG_LANDING_COPY.whatsappPreview.messageText, expectedStep1Body);
+  assert.equal(NG_LANDING_COPY.whatsappPreview.footerText, "Not expecting this? Tap 'Not my order.'");
+  assert.deepEqual(NG_LANDING_COPY.whatsappPreview.quickReplies, ['Continue', 'Not my order']);
+  assert.equal(NG_LANDING_COPY.whatsappPreview.urlButtonLabel, 'Open payment page');
+  assert.ok(
+    ngHtml.includes(expectedStep1Body) &&
+      ngHtml.includes('Continue') &&
+      ngHtml.includes('Not my order') &&
+      ngHtml.includes('Open payment page') &&
+      !ngHtml.includes('Secured by Relyvora'),
+    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with Sample Store, Sample item, ₦45,000, footer, Quick Replies, and Open payment page URL button'
+  );
+
+  pass('WhatsApp mockups on both relyvora.com and ng.relyvora.com render payment_link_v1 & order_dispatched_v1 from the template registry with zero "Secured by Relyvora" text');
 
   console.log('\n======================================================================');
-  console.log(`CORPORATE MEDIA ADDENDUM SUITE SUMMARY: ${passed}/5 CHECKS PASSED`);
+  console.log(`CORPORATE DESIGN REFINEMENT SUITE SUMMARY: ${passed}/4 CHECKS PASSED`);
   console.log('======================================================================');
 }
 

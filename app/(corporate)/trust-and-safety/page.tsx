@@ -30,7 +30,6 @@ export default function TrustAndSafetyPage() {
         <div className="lg:col-span-5">
           <figure
             data-testid="trust-delivery-handover-visual"
-            className="space-y-2"
           >
             <div className="aspect-[5/4] w-full overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -44,9 +43,6 @@ export default function TrustAndSafetyPage() {
                 className="w-full h-full object-cover object-top block"
               />
             </div>
-            <figcaption className="text-xs text-muted px-1">
-              AI-generated imagery for illustrative purposes.
-            </figcaption>
           </figure>
         </div>
       </div>

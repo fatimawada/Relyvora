@@ -7,6 +7,18 @@
  */
 
 import { LAUNCH_STATUS, isPreLaunchFlag } from '@/lib/feeConfig';
+import {
+  SAMPLE_MOCKUP_AMOUNT_FORMATTED,
+  SAMPLE_MOCKUP_ITEM,
+  SAMPLE_MOCKUP_MERCHANT,
+  renderPaymentLinkTemplatePreview,
+} from '@/lib/whatsappTemplatePreview';
+
+const NG_PAYMENT_LINK_PREVIEW = renderPaymentLinkTemplatePreview({
+  merchant: SAMPLE_MOCKUP_MERCHANT,
+  item: SAMPLE_MOCKUP_ITEM,
+  amountFormatted: SAMPLE_MOCKUP_AMOUNT_FORMATTED,
+});
 
 export interface NgLandingCopyConfig {
   /**
@@ -33,6 +45,7 @@ export interface NgLandingCopyConfig {
     messageText: string;
     footerText: string;
     quickReplies: readonly [string, string];
+    urlButtonLabel: string;
     caption: string;
   };
   trustStrip: ReadonlyArray<{
@@ -104,10 +117,10 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     senderName: 'Relyvora',
     senderSubtitle: 'Order payment notification',
     timestamp: '14:20',
-    messageText:
-      'Hello. Lagos Hair Plug has created a payment link on Relyvora for Bone straight wig (₦45,000). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.',
-    footerText: "Not expecting this? Tap 'Not my order.'",
+    messageText: NG_PAYMENT_LINK_PREVIEW.bodyText,
+    footerText: NG_PAYMENT_LINK_PREVIEW.footerText || "Not expecting this? Tap 'Not my order.'",
     quickReplies: ['Continue', 'Not my order'],
+    urlButtonLabel: 'Open payment page',
     caption: 'Example message',
   },
   trustStrip: [

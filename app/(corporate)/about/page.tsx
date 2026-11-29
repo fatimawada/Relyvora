@@ -28,7 +28,6 @@ export default function AboutPage() {
         <div className="lg:col-span-5">
           <figure
             data-testid="about-mission-merchant-visual"
-            className="space-y-2"
           >
             <div className="aspect-[3/2] w-full overflow-hidden rounded-2xl border border-border bg-surface shadow-xs">
               {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -42,9 +41,6 @@ export default function AboutPage() {
                 className="w-full h-full object-cover object-top block"
               />
             </div>
-            <figcaption className="text-xs text-muted px-1">
-              AI-generated imagery for illustrative purposes.
-            </figcaption>
           </figure>
         </div>
       </div>

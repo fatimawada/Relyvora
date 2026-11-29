@@ -3,18 +3,24 @@
 import React, { useId, useRef, useState } from 'react';
 import {
   CheckCircle2,
-  CornerDownRight,
   KeyRound,
   Lock,
-  MessageCircle,
   Truck,
 } from 'lucide-react';
 import { FEE_CONFIG, calculateFee } from '@/lib/feeConfig';
+import {
+  SAMPLE_MOCKUP_AMOUNT_NGN,
+  SAMPLE_MOCKUP_ITEM,
+  SAMPLE_MOCKUP_MERCHANT,
+  renderOrderDispatchedTemplatePreview,
+  renderPaymentLinkTemplatePreview,
+} from '@/lib/whatsappTemplatePreview';
+import { WhatsappMessageCard } from '@/components/common/WhatsappMessageCard';
 
-export const SAMPLE_STORE_NAME = '@gadgetstore';
-export const SAMPLE_ITEM_NAME = 'Wireless Headphone';
+export const SAMPLE_STORE_NAME = SAMPLE_MOCKUP_MERCHANT;
+export const SAMPLE_ITEM_NAME = SAMPLE_MOCKUP_ITEM;
 export const SAMPLE_ORDER_LABEL = 'Order';
-export const SAMPLE_ITEM_PRICE_NGN = 45000;
+export const SAMPLE_ITEM_PRICE_NGN = SAMPLE_MOCKUP_AMOUNT_NGN;
 
 export interface HowItWorksTabDefinition {
   id: 'link-created' | 'money-held' | 'order-dispatched' | 'code-confirmed';
@@ -69,8 +75,16 @@ export function HowItWorksSwitcher() {
   const feeBreakdown = calculateFee(SAMPLE_ITEM_PRICE_NGN, 0);
   const feePercentageLabel = `${Math.round(FEE_CONFIG.RATE * 100)}%`;
 
-  // Approved payment_link_v1 wording with Sample Store, Sample item, and ₦45,000
-  const approvedWhatsappMessage = `Hello. ${SAMPLE_STORE_NAME} has created a payment link on Relyvora for ${SAMPLE_ITEM_NAME} (${feeBreakdown.formattedItemPrice}). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.`;
+  // Registered template previews generated directly from the template registry schema
+  const step1Template = renderPaymentLinkTemplatePreview({
+    merchant: SAMPLE_STORE_NAME,
+    item: SAMPLE_ITEM_NAME,
+    amountFormatted: '45,000',
+  });
+  const step3Template = renderOrderDispatchedTemplatePreview({
+    merchant: SAMPLE_STORE_NAME,
+    item: SAMPLE_ITEM_NAME,
+  });
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     const count = HOW_IT_WORKS_TABS.length;
@@ -115,10 +129,10 @@ export function HowItWorksSwitcher() {
       className="w-full"
       data-testid="how-it-works-switcher"
     >
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-start">
-        {/* Left Column: Tablist (scrollable horizontal row on 390px mobile, stacked/grid on desktop) + Active Step Detail */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+        {/* Left Column: Tablist + Active Step Detail */}
         <div className="lg:col-span-7 min-w-0 space-y-6">
-          {/* Tablist: horizontal scrollable row at 390px with zero page-level horizontal scroll */}
+          {/* Tablist: horizontal scrollable row on mobile with zero page-level horizontal scroll */}
           <div
             role="tablist"
             aria-label="How Relyvora works step by step"
@@ -144,7 +158,7 @@ export function HowItWorksSwitcher() {
                   data-testid={`hiw-tab-${index + 1}`}
                   onClick={() => handleSelectTab(index)}
                   onKeyDown={(e) => handleKeyDown(e, index)}
-                  className={`shrink-0 lg:shrink text-left px-4 py-3.5 rounded-2xl border text-sm font-semibold transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
+                  className={`shrink-0 lg:shrink text-left px-4 py-3.5 rounded-xl border text-sm font-semibold transition-all focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent ${
                     isSelected
                       ? 'bg-main text-site dark:bg-accent dark:text-[#071229] border-main dark:border-accent shadow-xs'
                       : 'bg-site text-main border-border hover:border-accent/60 hover:text-accent'
@@ -156,8 +170,8 @@ export function HowItWorksSwitcher() {
             })}
           </div>
 
-          {/* Step description cards for the selected tab */}
-          <div className="p-6 sm:p-7 rounded-2xl border border-border bg-site space-y-3 text-left">
+          {/* Active Step Detail Card */}
+          <div className="p-6 sm:p-7 rounded-2xl border border-border bg-site space-y-3.5 text-left">
             <div className="inline-flex items-center gap-2 text-xs font-semibold text-accent uppercase tracking-wider">
               <span className="w-2 h-2 rounded-full bg-accent" aria-hidden="true" />
               <span>{HOW_IT_WORKS_TABS[selectedIndex].tabLabel}</span>
@@ -183,7 +197,7 @@ export function HowItWorksSwitcher() {
           </div>
         </div>
 
-        {/* Right Column: Phone Mockup Panels (stacks below tabs on mobile) */}
+        {/* Right Column: Complete Phone Mockup Panels */}
         <div className="lg:col-span-5 min-w-0 flex justify-center w-full">
           {HOW_IT_WORKS_TABS.map((tab, index) => {
             const isSelected = selectedIndex === index;
@@ -198,62 +212,33 @@ export function HowItWorksSwitcher() {
                 aria-labelledby={tabId}
                 hidden={!isSelected}
                 data-testid={`hiw-panel-${index + 1}`}
-                className={isSelected ? 'w-full max-w-[330px] mx-auto' : 'hidden'}
+                className={isSelected ? 'w-full max-w-[356px] mx-auto' : 'hidden'}
               >
-                <div className="relative w-full rounded-[36px] border-[6px] border-[#0A1B3D] dark:border-[#1B315E] bg-surface p-4 shadow-card text-left">
-                  {/* Phone top speaker notch */}
-                  <div
-                    className="w-24 h-3.5 bg-[#0A1B3D] dark:bg-[#1B315E] rounded-b-xl mx-auto mb-3.5"
-                    aria-hidden="true"
-                  />
-
-                  {/* Phone header bar */}
-                  <div className="flex items-center justify-between text-[11px] text-muted border-b border-border pb-2.5 mb-3.5">
-                    <span className="font-semibold text-main">Relyvora</span>
-                    <span className="px-2 py-0.5 rounded-full bg-accent/10 text-accent font-semibold">
-                      {SAMPLE_ORDER_LABEL}
-                    </span>
+                <div className="relative w-full rounded-[34px] bg-[#0A1B3D] p-2.5 shadow-card border border-[#0A1B3D]/20 text-left">
+                  {/* Top Phone Speaker Notch */}
+                  <div className="pt-1 pb-2 flex items-center justify-center">
+                    <div
+                      className="w-16 h-1 rounded-full bg-white/25"
+                      aria-hidden="true"
+                    />
                   </div>
 
                   {/* ======================================================= */}
-                  {/* TAB 1: 1. Link created                                  */}
-                  {/* Generic chat bubbles with placeholder bars (no readable message text on phone) */}
+                  {/* TAB 1: 1. Link created (payment_link_v1 template)       */}
                   {/* ======================================================= */}
                   {tab.id === 'link-created' && (
-                    <div className="space-y-3">
-                      <div className="flex items-center justify-between text-xs">
-                        <span className="inline-flex items-center gap-1.5 font-semibold text-accent">
-                          <MessageCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>WhatsApp message</span>
-                        </span>
-                        <span className="text-[11px] text-muted">{SAMPLE_STORE_NAME}</span>
-                      </div>
+                    <div className="space-y-2.5">
+                      <WhatsappMessageCard
+                        testId="hiw-step1-whatsapp-card"
+                        senderName="Relyvora"
+                        senderSubtitle="Order payment notification"
+                        timestamp="14:20"
+                        bodyText={step1Template.bodyText}
+                        footerText={step1Template.footerText}
+                        buttons={step1Template.buttons}
+                      />
 
-                      {/* Generic chat bubble with placeholder bars (never readable message text inside phone) */}
-                      <div className="rounded-2xl bg-site border border-border p-3.5 space-y-2.5">
-                        <div className="space-y-2" aria-label="Chat message placeholder bars">
-                          <span className="h-2.5 w-11/12 rounded-full bg-main/20 block" />
-                          <span className="h-2.5 w-4/5 rounded-full bg-main/20 block" />
-                          <span className="h-2.5 w-3/4 rounded-full bg-accent/35 block" />
-                          <span className="h-2.5 w-2/3 rounded-full bg-main/15 block" />
-                        </div>
-                        <div className="pt-2 border-t border-border">
-                          <span className="h-2 w-24 rounded-full bg-muted/30 block" />
-                        </div>
-                      </div>
-
-                      <div className="space-y-1.5" role="group" aria-label="Example message buttons">
-                        <div className="w-full py-2.5 px-3 rounded-xl bg-accent/10 border border-accent/30 text-accent font-semibold text-xs flex items-center justify-center gap-1.5">
-                          <CornerDownRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Continue</span>
-                        </div>
-                        <div className="w-full py-2.5 px-3 rounded-xl bg-site border border-border text-muted font-semibold text-xs flex items-center justify-center gap-1.5">
-                          <CornerDownRight className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Not my order</span>
-                        </div>
-                      </div>
-
-                      <div className="p-3 rounded-xl bg-site border border-border space-y-1 text-xs">
+                      <div className="rounded-2xl bg-surface p-3 border border-border space-y-1 text-xs">
                         <div className="flex justify-between text-muted">
                           <span>Seller</span>
                           <span className="font-semibold text-main">{SAMPLE_STORE_NAME}</span>
@@ -276,10 +261,16 @@ export function HowItWorksSwitcher() {
 
                   {/* ======================================================= */}
                   {/* TAB 2: 2. Money held                                    */}
-                  {/* Order summary + pill "Money held with our banking partner". No code yet. */}
                   {/* ======================================================= */}
                   {tab.id === 'money-held' && (
-                    <div className="space-y-3.5">
+                    <div className="rounded-[24px] bg-surface p-4 border border-border space-y-3.5">
+                      <div className="flex items-center justify-between text-[11px] text-muted border-b border-border pb-2.5">
+                        <span className="font-semibold text-main">Relyvora</span>
+                        <span className="px-2 py-0.5 rounded-full bg-accent/10 text-accent font-semibold">
+                          {SAMPLE_ORDER_LABEL}
+                        </span>
+                      </div>
+
                       <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent/15 text-accent text-xs font-semibold">
                         <Lock className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Money held with our banking partner</span>
@@ -319,41 +310,23 @@ export function HowItWorksSwitcher() {
                   )}
 
                   {/* ======================================================= */}
-                  {/* TAB 3: 3. Order dispatched                              */}
-                  {/* Status "Order dispatched" with "Inspect before handing over your code" */}
+                  {/* TAB 3: 3. Order dispatched (order_dispatched_v1)        */}
                   {/* ======================================================= */}
                   {tab.id === 'order-dispatched' && (
-                    <div className="space-y-3.5">
-                      <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent/15 text-accent text-xs font-semibold">
-                        <Truck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                        <span>Order dispatched</span>
-                      </div>
+                    <div className="space-y-2.5">
+                      <WhatsappMessageCard
+                        testId="hiw-step3-whatsapp-card"
+                        senderName="Relyvora"
+                        senderSubtitle="Order dispatch update"
+                        timestamp="16:05"
+                        bodyText={step3Template.bodyText}
+                        buttons={step3Template.buttons}
+                      />
 
-                      <div className="p-3.5 rounded-xl bg-site border border-border space-y-2">
-                        <div className="flex items-center justify-between text-[11px] text-muted">
-                          <span>{SAMPLE_ORDER_LABEL}</span>
-                          <span className="font-semibold text-main">{SAMPLE_STORE_NAME}</span>
-                        </div>
-                        <div className="text-sm font-semibold text-main">{SAMPLE_ITEM_NAME}</div>
-                        <div className="space-y-1 text-xs pt-2 border-t border-border">
-                          <div className="flex items-center justify-between text-muted">
-                            <span>Item price</span>
-                            <span className="font-semibold text-main">{feeBreakdown.formattedItemPrice}</span>
-                          </div>
-                          <div className="flex items-center justify-between text-muted">
-                            <span>Relyvora fee ({feePercentageLabel})</span>
-                            <span className="font-semibold text-accent">{feeBreakdown.formattedFeeAmount}</span>
-                          </div>
-                          <div className="flex items-center justify-between pt-1 border-t border-border font-semibold text-main">
-                            <span>Total held</span>
-                            <span>{feeBreakdown.formattedTotalAmount}</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="p-3.5 rounded-xl bg-accent/10 border border-accent/25 space-y-1.5">
-                        <div className="text-xs font-semibold text-accent">
-                          Inspect before handing over your code
+                      <div className="p-3.5 rounded-2xl bg-surface border border-border space-y-1.5">
+                        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent">
+                          <Truck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                          <span>Order dispatched — inspect before handing over your code</span>
                         </div>
                         <p className="text-[11px] text-muted leading-relaxed">
                           Check your order at the door first. Only give your release code to the rider when you are satisfied.
@@ -364,10 +337,16 @@ export function HowItWorksSwitcher() {
 
                   {/* ======================================================= */}
                   {/* TAB 4: 4. Code confirmed and paid                       */}
-                  {/* "Code given to rider. Seller paid." + 6 empty boxes labelled "Code shown to buyer only" */}
                   {/* ======================================================= */}
                   {tab.id === 'code-confirmed' && (
-                    <div className="space-y-3.5">
+                    <div className="rounded-[24px] bg-surface p-4 border border-border space-y-3.5">
+                      <div className="flex items-center justify-between text-[11px] text-muted border-b border-border pb-2.5">
+                        <span className="font-semibold text-main">Relyvora</span>
+                        <span className="px-2 py-0.5 rounded-full bg-accent/10 text-accent font-semibold">
+                          {SAMPLE_ORDER_LABEL}
+                        </span>
+                      </div>
+
                       <div className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent/15 text-accent text-xs font-semibold">
                         <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                         <span>Code given to rider. Seller paid.</span>
@@ -419,11 +398,13 @@ export function HowItWorksSwitcher() {
                     </div>
                   )}
 
-                  {/* Phone bottom home indicator bar */}
-                  <div
-                    className="w-24 h-1 bg-border rounded-full mx-auto mt-5"
-                    aria-hidden="true"
-                  />
+                  {/* Bottom Phone Home Indicator Bar */}
+                  <div className="pt-2.5 pb-0.5 flex items-center justify-center">
+                    <div
+                      className="w-24 h-1 bg-white/25 rounded-full"
+                      aria-hidden="true"
+                    />
+                  </div>
                 </div>
               </div>
             );

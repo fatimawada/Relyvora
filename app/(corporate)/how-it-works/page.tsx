@@ -138,10 +138,6 @@ export default function HowItWorksPage() {
             </p>
           </div>
         </div>
-
-        <p className="text-xs text-muted">
-          AI-generated imagery for illustrative purposes. Security padlocks and conceptual phone screens illustrate digital escrow custody and do not depict physical package locks or live interface screenshots.
-        </p>
       </section>
 
       {/* Dispute Section matching Section 3 */}
