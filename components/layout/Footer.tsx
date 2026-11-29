@@ -49,7 +49,7 @@ export function Footer() {
 
   return (
     <footer className="w-full bg-surface border-t border-border mt-auto">
-      <div className="max-w-container mx-auto px-6 py-12 lg:py-14 space-y-8">
+      <div className="max-w-container mx-auto px-6 py-10 lg:py-12 space-y-7">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8 lg:gap-8 items-start">
           {/* Brand */}
           <div className="sm:col-span-2 lg:col-span-4 space-y-3.5">

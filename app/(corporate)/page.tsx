@@ -71,9 +71,9 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* HERO (balanced editorial two-column composition)               */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 pt-6 pb-12 sm:pt-10 sm:pb-16 lg:pt-10 lg:pb-16">
+      <section className="max-w-container mx-auto px-6 pt-8 pb-14 sm:pt-12 sm:pb-18 lg:pt-14 lg:pb-20">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          <div className="lg:col-span-5 space-y-5">
+          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-accent">
               <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />
               <span>Africa-first payment protection</span>
@@ -118,7 +118,7 @@ export default function HomePage() {
             )}
           </div>
 
-          <div className="lg:col-span-7 space-y-3">
+          <div className="lg:col-span-7 space-y-2.5">
             {/* Hero Video matched to native 16:9 video dimensions so parcel & smartphone remain 100% visible */}
             <DecorativeVideoPlayer
               testId="hero-video-player"
@@ -145,7 +145,7 @@ export default function HomePage() {
       {/* THE PROBLEM BAND (3 art-directed 4:3 editorial stories)        */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 space-y-10">
+        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:pt-24 lg:pb-20 space-y-8 sm:space-y-9">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="max-w-2xl space-y-3">
               <p className="section-label">The problem</p>
@@ -161,7 +161,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <ul className="grid grid-cols-1 md:grid-cols-3 gap-7 lg:gap-8 items-stretch">
+          <ul className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch">
             {PROBLEMS.map((item, i) => (
               <li
                 key={i}
@@ -199,8 +199,8 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* BUYER & SELLER SECTION (2 equal-width cards + pricing strip)   */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-16 sm:py-20 space-y-10">
-        <div className="max-w-2xl space-y-3">
+      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:pt-20 lg:pb-24 space-y-8 sm:space-y-9">
+        <div className="max-w-2xl space-y-4">
           <h2 className="text-main">Safe for the buyer. Fair for the seller.</h2>
           <p className="text-muted text-base sm:text-lg">
             Relyvora works through a secure link you share in your WhatsApp or Instagram chat.
@@ -208,7 +208,7 @@ export default function HomePage() {
         </div>
 
         {/* Two equal-width editorial cards side by side on desktop */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-stretch">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
           {/* Card 1: Safe for buyers (buyer-unboxing.webp) */}
           <div
             data-testid="home-safe-for-buyers"
@@ -227,7 +227,7 @@ export default function HomePage() {
                   className="w-full h-full object-cover object-top block"
                 />
               </div>
-              <div className="p-6 sm:p-8 space-y-3.5">
+              <div className="p-6 sm:p-7 space-y-3">
                 <div className="inline-flex items-center gap-2.5 text-accent">
                   <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center">
                     <ShoppingBag className="w-5 h-5" aria-hidden="true" />
@@ -260,7 +260,7 @@ export default function HomePage() {
                   className="w-full h-full object-cover object-top block"
                 />
               </div>
-              <div className="p-6 sm:p-8 space-y-3.5">
+              <div className="p-6 sm:p-7 space-y-3">
                 <div className="inline-flex items-center gap-2.5 text-accent">
                   <div className="w-10 h-10 rounded-xl bg-accent/10 flex items-center justify-center">
                     <Store className="w-5 h-5" aria-hidden="true" />
@@ -306,7 +306,7 @@ export default function HomePage() {
       {/* HOW IT WORKS: interactive switcher + phone mock (surface)      */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 space-y-8">
+        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8 sm:space-y-9">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="max-w-2xl space-y-3">
               <p className="section-label">How it works</p>
@@ -329,7 +329,7 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* PRICING (clean, typography-driven)                             */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-16 sm:py-20">
+      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-4">
             <p className="section-label">Pricing</p>
@@ -375,7 +375,7 @@ export default function HomePage() {
       {/* MARKETS (cinematic architectural banner + integrated cards)     */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 space-y-6">
+        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
             <div className="space-y-3">
               <p className="section-label">Markets</p>
@@ -387,46 +387,47 @@ export default function HomePage() {
             </Link>
           </div>
 
-          {/* Cinematic Africa expansion architectural banner (~420–450px desktop height preserving skyline landmarks) */}
-          <DecorativeVideoPlayer
-            testId="home-markets-video"
-            videoSrc="/media/videos/africa-expansion.mp4"
-            posterSrc="/media/posters/africa-expansion-poster.webp"
-            altText="Cinematic aerial views of African cityscapes and contemporary architecture representing Relyvora's long-term vision."
-            captionText="An illustrative vision for Relyvora’s future across Africa and beyond."
-            aspectClassName="aspect-video sm:aspect-[21/9] max-h-[440px]"
-            videoClassName="object-cover object-center"
-            lazyLoad={true}
-            loop={true}
-          />
+          <div className="space-y-6">
+            {/* Cinematic Africa expansion architectural banner (~420–450px desktop height preserving skyline landmarks) */}
+            <DecorativeVideoPlayer
+              testId="home-markets-video"
+              videoSrc="/media/videos/africa-expansion.mp4"
+              posterSrc="/media/posters/africa-expansion-poster.webp"
+              altText="Cinematic aerial views of African cityscapes and contemporary architecture representing Relyvora's long-term vision."
+              aspectClassName="aspect-video sm:aspect-[21/9] max-h-[440px]"
+              videoClassName="object-cover object-center"
+              lazyLoad={true}
+              loop={true}
+            />
 
-          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pt-1">
-            {MARKETS.map((m) => (
-              <li key={m.code} className="p-5 rounded-2xl bg-site border border-border space-y-3">
-                <div className="flex items-center justify-between">
-                  <FlagIcon country={m.code} size={26} />
-                  <span
-                    className={`text-xs font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${
-                      m.live ? 'bg-accent/10 text-accent' : 'bg-border text-muted'
-                    }`}
-                  >
-                    {m.live ? nigeriaStatus : 'Coming soon'}
-                  </span>
-                </div>
-                <div>
-                  <div className="font-semibold text-main">{m.name}</div>
-                  <div className="text-sm text-muted">{m.currency}</div>
-                </div>
-              </li>
-            ))}
-          </ul>
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+              {MARKETS.map((m) => (
+                <li key={m.code} className="p-5 rounded-2xl bg-site border border-border space-y-3">
+                  <div className="flex items-center justify-between">
+                    <FlagIcon country={m.code} size={26} />
+                    <span
+                      className={`text-xs font-semibold px-2.5 py-0.5 rounded-full whitespace-nowrap ${
+                        m.live ? 'bg-accent/10 text-accent' : 'bg-border text-muted'
+                      }`}
+                    >
+                      {m.live ? nigeriaStatus : 'Coming soon'}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="font-semibold text-main">{m.name}</div>
+                    <div className="text-sm text-muted">{m.currency}</div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         </div>
       </section>
 
       {/* ------------------------------------------------------------- */}
       {/* FAQ TEASER (clean editorial two-column scan)                   */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-16 sm:py-20 space-y-10">
+      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8 sm:space-y-9">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-3">
             <p className="section-label">Questions</p>
@@ -438,7 +439,7 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-8 border-t border-border pt-8">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-7 border-t border-border pt-7">
           <div className="space-y-2">
             <h3 className="font-semibold text-main text-base">How does Relyvora protect buyers?</h3>
             <p className="text-muted text-sm leading-relaxed">
@@ -477,7 +478,7 @@ export default function HomePage() {
         data-testid="home-final-cta"
         className="bg-[#0A1B3D] text-white border-t border-[#162C5B]"
       >
-        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 text-center space-y-5">
+        <div className="max-w-container mx-auto px-6 py-14 sm:py-16 lg:py-20 text-center space-y-4">
           <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#5BE3AB]">
             Get started
           </p>
@@ -485,7 +486,7 @@ export default function HomePage() {
           <p className="text-white/80 text-base sm:text-lg max-w-lg mx-auto leading-relaxed">
             Send your next payment link, or pay your next seller, through Relyvora.
           </p>
-          <div className="pt-3 flex flex-wrap items-center justify-center gap-4">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-4">
             <a
               href={nigeriaAppHref}
               target={isExternalNgHref ? '_blank' : undefined}

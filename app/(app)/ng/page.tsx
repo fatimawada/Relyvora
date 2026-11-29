@@ -58,54 +58,73 @@ export default function NigerianMarketPage() {
           </div>
 
           {/* Right Column: Clean Mobile Phone Frame with WhatsApp Preview */}
-          <div className="lg:col-span-5 min-w-0 w-full max-w-[340px] sm:max-w-[370px] mx-auto">
+          <div className="lg:col-span-5 min-w-0 w-full max-w-[336px] mx-auto">
             <div
               aria-label="WhatsApp order payment message preview"
-              className="rounded-[34px] bg-[#0A1B3D] p-2.5 shadow-card border border-[#0A1B3D]/15"
+              className="relative rounded-[44px] bg-[#0B172E] p-[8px] shadow-[0_20px_48px_-12px_rgba(10,27,61,0.24)] ring-1 ring-[#1E335C]"
             >
-              {/* Inner Phone Viewport */}
-              <div className="rounded-[26px] bg-[#EEF3F0] overflow-hidden border border-white/10">
-                {/* Phone Top Speaker Bar */}
-                <div className="bg-[#075E49] px-4 pt-2 pb-1 flex items-center justify-center">
-                  <div className="w-14 h-1 rounded-full bg-white/25" />
-                </div>
+              {/* Subtle Hardware Side Buttons */}
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute -left-[2.5px] top-24 w-[2.5px] h-8 rounded-l-sm bg-[#1E335C]"
+              />
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute -left-[2.5px] top-36 w-[2.5px] h-11 rounded-l-sm bg-[#1E335C]"
+              />
+              <span
+                aria-hidden="true"
+                className="hidden sm:block absolute -right-[2.5px] top-28 w-[2.5px] h-14 rounded-r-sm bg-[#1E335C]"
+              />
 
-                {/* WhatsApp Chat Header */}
-                <div className="bg-[#0B6E55] text-white px-4 py-3 flex items-center justify-between gap-2.5">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <div className="w-9 h-9 rounded-full bg-white flex items-center justify-center shrink-0 shadow-2xs">
-                      <Logo variant="symbol" height={20} withLink={false} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-heading font-semibold text-sm text-white truncate">
-                          {whatsappPreview.senderName}
-                        </span>
-                        <CheckCircle2
-                          className="w-3.5 h-3.5 text-[#5BE3AB] shrink-0"
-                          aria-label="Verified business account"
-                        />
-                      </div>
-                      <p className="text-[11px] text-white/80 truncate font-sans">
-                        {whatsappPreview.senderSubtitle}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-full bg-white/15 text-white shrink-0">
-                    WhatsApp
+              {/* Inner Phone Viewport */}
+              <div className="rounded-[36px] bg-[#ECE5DD]/65 overflow-hidden border border-white/10">
+                {/* Status Bar + Subtle Earpiece Pill */}
+                <div className="bg-[#075E54] text-white/85 px-5 pt-2.5 pb-1 flex items-center justify-between text-[10.5px] font-semibold select-none">
+                  <span className="tabular-nums">9:41</span>
+                  <span
+                    aria-hidden="true"
+                    className="w-16 h-3.5 rounded-full bg-black/45"
+                  />
+                  <span className="inline-flex items-center gap-1" aria-hidden="true">
+                    <span className="w-2.5 h-2 rounded-xs bg-current opacity-85" />
+                    <span className="w-3.5 h-2 rounded-xs border border-current p-[1px]">
+                      <span className="block w-full h-full bg-current rounded-[1px]" />
+                    </span>
                   </span>
                 </div>
 
+                {/* Chat Contact Header (no redundant WHATSAPP badge) */}
+                <div className="bg-[#075E54] text-white px-4 py-2.5 flex items-center gap-2.5">
+                  <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-2xs">
+                    <Logo variant="symbol" height={17} withLink={false} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5">
+                      <span className="font-heading font-semibold text-[13.5px] text-white truncate">
+                        {whatsappPreview.senderName}
+                      </span>
+                      <CheckCircle2
+                        className="w-3.5 h-3.5 text-[#5BE3AB] shrink-0"
+                        aria-label="Verified business account"
+                      />
+                    </div>
+                    <p className="text-[11px] text-white/80 truncate font-sans leading-tight">
+                      {whatsappPreview.senderSubtitle}
+                    </p>
+                  </div>
+                </div>
+
                 {/* Chat Body */}
-                <div className="p-3.5 sm:p-4 space-y-2">
+                <div className="p-3 space-y-2">
                   {/* Message Bubble */}
-                  <div className="bg-white rounded-2xl rounded-tl-xs p-3.5 shadow-2xs border border-[#DCE4DF] space-y-2.5 text-left">
-                    <p className="text-[13px] leading-[1.55] text-[#0A1B3D] font-sans">
+                  <div className="bg-white rounded-[16px] rounded-tl-xs p-3 shadow-2xs border border-[#E2E8E4] space-y-2 text-left">
+                    <p className="text-[12.5px] leading-[1.52] text-[#0A1B3D] font-sans">
                       {whatsappPreview.messageText}
                     </p>
-                    <div className="pt-2 border-t border-[#E6ECE8] flex items-center justify-between gap-2 text-[11px] text-[#5A6880]">
+                    <div className="pt-1.5 border-t border-[#EDF1EE] flex items-center justify-between gap-2 text-[10.5px] text-[#64748B]">
                       <span>{whatsappPreview.footerText}</span>
-                      <span className="text-[10px] text-[#5A6880] shrink-0">
+                      <span className="text-[10px] text-[#64748B] tabular-nums shrink-0">
                         {whatsappPreview.timestamp}
                       </span>
                     </div>
@@ -113,19 +132,27 @@ export default function NigerianMarketPage() {
 
                   {/* Quick Reply & URL Buttons (payment_link_v1) */}
                   <div className="space-y-1.5">
-                    <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
+                    <div className="w-full bg-white border border-[#E2E8E4] rounded-[12px] py-2 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
                       <CornerDownRight className="w-3.5 h-3.5 text-[#0FA36B] shrink-0" />
                       <span>{whatsappPreview.quickReplies[0]}</span>
                     </div>
-                    <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#5A6880] flex items-center justify-center gap-1.5 shadow-2xs">
+                    <div className="w-full bg-white border border-[#E2E8E4] rounded-[12px] py-2 px-3 text-center text-xs font-semibold text-[#5A6880] flex items-center justify-center gap-1.5 shadow-2xs">
                       <CornerDownRight className="w-3.5 h-3.5 text-[#5A6880] shrink-0" />
                       <span>{whatsappPreview.quickReplies[1]}</span>
                     </div>
-                    <div className="w-full bg-white border border-[#DCE4DF] rounded-xl py-2.5 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
+                    <div className="w-full bg-white border border-[#E2E8E4] rounded-[12px] py-2 px-3 text-center text-xs font-semibold text-[#0B6E55] flex items-center justify-center gap-1.5 shadow-2xs">
                       <ExternalLink className="w-3.5 h-3.5 text-[#0FA36B] shrink-0" />
                       <span>{whatsappPreview.urlButtonLabel}</span>
                     </div>
                   </div>
+                </div>
+
+                {/* Bottom Home Indicator Bar */}
+                <div className="pt-0.5 pb-2 flex items-center justify-center">
+                  <div
+                    className="w-24 h-1 bg-[#0A1B3D]/20 rounded-full"
+                    aria-hidden="true"
+                  />
                 </div>
               </div>
             </div>

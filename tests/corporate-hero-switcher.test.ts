@@ -170,12 +170,12 @@ async function runSuite() {
     'Homepage must render 2 side-by-side Buyer & Seller cards plus the compact horizontal Clear pricing strip below'
   );
 
-  // Verify Markets section video (africa-expansion.mp4) and required caption
+  // Verify Markets section video (africa-expansion.mp4) and removal of the Markets caption
   assert.ok(
     homeHtml.includes('data-video-src="/media/videos/africa-expansion.mp4"') &&
       homeHtml.includes('data-poster-src="/media/posters/africa-expansion-poster.webp"') &&
-      homeHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.'),
-    'Homepage Markets section must render africa-expansion.mp4 with poster and exact illustrative vision caption'
+      !homeHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.'),
+    'Homepage Markets section must render africa-expansion.mp4 with poster and zero Markets caption'
   );
 
   // Verify Final CTA deep midnight background
@@ -246,7 +246,7 @@ async function runSuite() {
   );
   assert.ok(
     marketsHtml.includes('data-video-src="/media/videos/africa-expansion.mp4"') &&
-      marketsHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.')
+      !marketsHtml.includes('An illustrative vision for Relyvora’s future across Africa and beyond.')
   );
   assert.ok(
     aboutHtml.includes('/media/images/merchant-packing.webp') &&
@@ -298,7 +298,7 @@ async function runSuite() {
   assert.equal(computed.formattedFeeAmount, '₦1,350');
   assert.equal(computed.formattedTotalAmount, '₦46,350');
 
-  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher and no "Secured by Relyvora" appears in mockups
+  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher, standardized summary cards exist across all 4 steps, and no "Secured by Relyvora" or "WHATSAPP" badge appears
   assert.ok(
     switcherHtml.includes(expectedStep1Body) &&
       switcherHtml.includes('Not expecting this? Tap &#x27;Not my order.&#x27;') &&
@@ -306,16 +306,20 @@ async function runSuite() {
       switcherHtml.includes('Not my order') &&
       switcherHtml.includes('Open payment page') &&
       switcherHtml.includes(step3Rendered.bodyText) &&
-      switcherHtml.includes('Track Order'),
-    'HowItWorksSwitcher must render complete payment_link_v1 (Step 1) and order_dispatched_v1 (Step 3) messages and buttons'
+      switcherHtml.includes('Track Order') &&
+      switcherHtml.includes('data-testid="hiw-step1-summary-card"') &&
+      switcherHtml.includes('data-testid="hiw-step2-summary-card"') &&
+      switcherHtml.includes('data-testid="hiw-step3-summary-card"') &&
+      switcherHtml.includes('data-testid="hiw-step4-summary-card"'),
+    'HowItWorksSwitcher must render complete payment_link_v1 (Step 1), order_dispatched_v1 (Step 3), and standardized summary cards across all 4 steps'
   );
   assert.equal(
-    switcherHtml.includes('Secured by Relyvora'),
+    switcherHtml.includes('Secured by Relyvora') || switcherHtml.includes('>WhatsApp<'),
     false,
-    'HowItWorksSwitcher must not contain "Secured by Relyvora"'
+    'HowItWorksSwitcher must not contain "Secured by Relyvora" or the redundant "WHATSAPP" badge'
   );
 
-  // Verify ng.relyvora.com (/ng) uses exact same template wording, footer, Quick Replies, and URL button
+  // Verify ng.relyvora.com (/ng) uses exact same template wording, footer, Quick Replies, and URL button with no "WHATSAPP" badge
   assert.equal(NG_LANDING_COPY.whatsappPreview.messageText, expectedStep1Body);
   assert.equal(NG_LANDING_COPY.whatsappPreview.footerText, "Not expecting this? Tap 'Not my order.'");
   assert.deepEqual(NG_LANDING_COPY.whatsappPreview.quickReplies, ['Continue', 'Not my order']);
@@ -325,8 +329,9 @@ async function runSuite() {
       ngHtml.includes('Continue') &&
       ngHtml.includes('Not my order') &&
       ngHtml.includes('Open payment page') &&
-      !ngHtml.includes('Secured by Relyvora'),
-    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with Sample Store, Sample item, ₦45,000, footer, Quick Replies, and Open payment page URL button'
+      !ngHtml.includes('Secured by Relyvora') &&
+      !ngHtml.includes('>WhatsApp<'),
+    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with Sample Store, Sample item, ₦45,000, footer, Quick Replies, Open payment page URL button, and no WHATSAPP badge'
   );
 
   pass('WhatsApp mockups on both relyvora.com and ng.relyvora.com render payment_link_v1 & order_dispatched_v1 from the template registry with zero "Secured by Relyvora" text');
