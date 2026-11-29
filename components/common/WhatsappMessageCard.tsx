@@ -13,6 +13,7 @@ export interface WhatsappMessageCardProps {
   footerText?: string;
   buttons: readonly WhatsappTemplatePreviewButton[];
   testId?: string;
+  fullScreen?: boolean;
 }
 
 /**
@@ -29,20 +30,25 @@ export function WhatsappMessageCard({
   footerText,
   buttons,
   testId = 'whatsapp-template-card',
+  fullScreen = false,
 }: WhatsappMessageCardProps) {
   return (
     <div
       data-testid={testId}
-      className="rounded-[20px] bg-[#ECE5DD]/65 dark:bg-[#0B172E] overflow-hidden border border-[#DCE4DF]/90 dark:border-[#1B3159]"
+      className={
+        fullScreen
+          ? 'flex-1 flex flex-col bg-[#EFEAE2] dark:bg-[#0B172E]'
+          : 'rounded-[20px] bg-[#EFEAE2] dark:bg-[#0B172E] overflow-hidden border border-[#DCE4DF] dark:border-[#1B3159]'
+      }
     >
       {/* Clean Chat Contact Header (no redundant WHATSAPP badge) */}
-      <div className="bg-[#075E54] dark:bg-[#094D44] text-white px-3.5 py-2.5 flex items-center gap-2.5">
-        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-2xs">
+      <div className="bg-[#075E54] dark:bg-[#094D44] text-white px-4 py-2.5 flex items-center gap-2.5 shrink-0">
+        <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm">
           <Logo variant="symbol" height={17} withLink={false} />
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-1">
-            <span className="font-heading font-semibold text-[13px] text-white truncate">
+            <span className="font-heading font-semibold text-[13.5px] text-white truncate">
               {senderName}
             </span>
             <CheckCircle2
@@ -50,19 +56,26 @@ export function WhatsappMessageCard({
               aria-label="Verified business account"
             />
           </div>
-          <p className="text-[10.5px] text-white/80 truncate font-sans leading-tight">
+          <p className="text-[11px] text-white/80 truncate font-sans leading-tight">
             {senderSubtitle}
           </p>
         </div>
       </div>
 
       {/* Chat Thread Body */}
-      <div className="p-2.5 space-y-1.5">
+      <div className="flex-1 px-3 py-3 flex flex-col justify-center space-y-2">
+        {/* Subtle Chat Date Pill */}
+        <div className="flex justify-center pb-0.5">
+          <span className="px-2.5 py-0.5 rounded-md bg-white/80 dark:bg-[#112242]/90 text-[10px] font-medium text-[#5A6880] dark:text-[#94A3B8] shadow-sm">
+            Today
+          </span>
+        </div>
+
         {/* Incoming Template Message Bubble */}
-        <div className="bg-white dark:bg-[#112242] rounded-[16px] rounded-tl-xs px-3 py-2.5 shadow-2xs border border-[#E2E8E4] dark:border-[#1F3A68] space-y-2 text-left">
+        <div className="bg-white dark:bg-[#112242] rounded-[14px] rounded-tl-[4px] p-3 shadow-sm border border-[#E2E8E4]/80 dark:border-[#1F3A68] space-y-2 text-left">
           <p
             data-testid={`${testId}-body`}
-            className="text-[12.5px] leading-[1.48] text-[#0A1B3D] dark:text-[#F1F5F9] font-sans"
+            className="text-[12.5px] leading-[1.5] text-[#0A1B3D] dark:text-[#F1F5F9] font-sans"
           >
             {bodyText}
           </p>
@@ -80,7 +93,7 @@ export function WhatsappMessageCard({
         {/* Non-transactional Template Action Buttons (Quick Replies + URL Button) */}
         {buttons.length > 0 && (
           <div
-            className="space-y-1"
+            className="space-y-1.5"
             role="group"
             aria-label="Template action buttons (illustrative preview)"
           >
@@ -91,7 +104,7 @@ export function WhatsappMessageCard({
                   key={`${btn.type}-${btn.text}-${idx}`}
                   data-testid={`${testId}-btn-${idx}`}
                   data-button-type={btn.type}
-                  className={`w-full bg-white dark:bg-[#112242] border border-[#E2E8E4] dark:border-[#1F3A68] rounded-[12px] py-2 px-3 text-center text-[12px] font-semibold flex items-center justify-center gap-1.5 shadow-2xs select-none ${
+                  className={`w-full bg-white dark:bg-[#112242] border border-[#E2E8E4]/80 dark:border-[#1F3A68] rounded-[11px] py-2 px-3 text-center text-[12px] font-semibold flex items-center justify-center gap-1.5 shadow-sm select-none ${
                     idx === 0 || isUrl
                       ? 'text-[#0B6E55] dark:text-[#5BE3AB]'
                       : 'text-[#5A6880] dark:text-[#94A3B8]'

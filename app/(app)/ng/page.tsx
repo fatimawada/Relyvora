@@ -58,45 +58,31 @@ export default function NigerianMarketPage() {
           </div>
 
           {/* Right Column: Clean Mobile Phone Frame with WhatsApp Preview */}
-          <div className="lg:col-span-5 min-w-0 w-full max-w-[336px] mx-auto">
+          <div className="lg:col-span-5 min-w-0 w-full max-w-[316px] mx-auto">
             <div
               aria-label="WhatsApp order payment message preview"
-              className="relative rounded-[44px] bg-[#0B172E] p-[8px] shadow-[0_20px_48px_-12px_rgba(10,27,61,0.24)] ring-1 ring-[#1E335C]"
+              className="rounded-[42px] bg-[#0B172E] p-[8px] shadow-[0_24px_52px_-14px_rgba(10,27,61,0.24)] ring-1 ring-[#1E335C]"
             >
-              {/* Subtle Hardware Side Buttons */}
-              <span
-                aria-hidden="true"
-                className="hidden sm:block absolute -left-[2.5px] top-24 w-[2.5px] h-8 rounded-l-sm bg-[#1E335C]"
-              />
-              <span
-                aria-hidden="true"
-                className="hidden sm:block absolute -left-[2.5px] top-36 w-[2.5px] h-11 rounded-l-sm bg-[#1E335C]"
-              />
-              <span
-                aria-hidden="true"
-                className="hidden sm:block absolute -right-[2.5px] top-28 w-[2.5px] h-14 rounded-r-sm bg-[#1E335C]"
-              />
-
               {/* Inner Phone Viewport */}
-              <div className="rounded-[36px] bg-[#ECE5DD]/65 overflow-hidden border border-white/10">
+              <div className="rounded-[34px] bg-[#EFEAE2] overflow-hidden border border-white/10">
                 {/* Status Bar + Subtle Earpiece Pill */}
-                <div className="bg-[#075E54] text-white/85 px-5 pt-2.5 pb-1 flex items-center justify-between text-[10.5px] font-semibold select-none">
+                <div className="bg-[#075E54] text-white/90 px-5 pt-2.5 pb-1.5 flex items-center justify-between text-[10.5px] font-semibold select-none">
                   <span className="tabular-nums">9:41</span>
                   <span
                     aria-hidden="true"
-                    className="w-16 h-3.5 rounded-full bg-black/45"
+                    className="w-14 h-3 rounded-full bg-black/55"
                   />
                   <span className="inline-flex items-center gap-1" aria-hidden="true">
-                    <span className="w-2.5 h-2 rounded-xs bg-current opacity-85" />
-                    <span className="w-3.5 h-2 rounded-xs border border-current p-[1px]">
-                      <span className="block w-full h-full bg-current rounded-[1px]" />
+                    <span className="w-2.5 h-2 rounded-sm bg-current opacity-85" />
+                    <span className="w-3.5 h-2 rounded-sm border border-current p-[1px]">
+                      <span className="block w-full h-full bg-current" />
                     </span>
                   </span>
                 </div>
 
                 {/* Chat Contact Header (no redundant WHATSAPP badge) */}
                 <div className="bg-[#075E54] text-white px-4 py-2.5 flex items-center gap-2.5">
-                  <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-2xs">
+                  <div className="w-8 h-8 rounded-full bg-white flex items-center justify-center shrink-0 shadow-sm">
                     <Logo variant="symbol" height={17} withLink={false} />
                   </div>
                   <div className="min-w-0 flex-1">
@@ -118,7 +104,7 @@ export default function NigerianMarketPage() {
                 {/* Chat Body */}
                 <div className="p-3 space-y-2">
                   {/* Message Bubble */}
-                  <div className="bg-white rounded-[16px] rounded-tl-xs p-3 shadow-2xs border border-[#E2E8E4] space-y-2 text-left">
+                  <div className="bg-white rounded-[14px] rounded-tl-[4px] p-3 shadow-sm border border-[#E2E8E4]/80 space-y-2 text-left">
                     <p className="text-[12.5px] leading-[1.52] text-[#0A1B3D] font-sans">
                       {whatsappPreview.messageText}
                     </p>

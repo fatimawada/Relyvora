@@ -216,7 +216,7 @@ export function DecorativeVideoPlayer({
             aria-label={isPlaying ? 'Pause ambient motion' : 'Resume ambient motion'}
             aria-pressed={!isPlaying}
             data-testid={`${testId}-toggle`}
-            className="absolute bottom-3 right-3 z-20 w-7 h-7 rounded-full bg-[#0A1B3D]/45 hover:bg-[#0A1B3D]/80 text-white/85 hover:text-white backdrop-blur-xs inline-flex items-center justify-center opacity-0 group-hover:opacity-90 focus-visible:opacity-100 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
+            className="absolute bottom-3 right-3 z-20 w-7 h-7 rounded-full bg-[#0A1B3D]/45 hover:bg-[#0A1B3D]/80 text-white/85 hover:text-white backdrop-blur-sm inline-flex items-center justify-center opacity-0 group-hover:opacity-90 focus-visible:opacity-100 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
           >
             {isPlaying ? (
               <Pause className="w-3 h-3" aria-hidden="true" />

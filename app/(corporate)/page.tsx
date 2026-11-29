@@ -70,10 +70,12 @@ export default function HomePage() {
 
       {/* ------------------------------------------------------------- */}
       {/* HERO (balanced editorial two-column composition)               */}
+      {/* Full opening viewport separation on desktop so The Problem     */}
+      {/* never visually intrudes into the hero canvas                   */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 pt-8 pb-14 sm:pt-12 sm:pb-18 lg:pt-14 lg:pb-20">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-          <div className="lg:col-span-5 space-y-4 sm:space-y-5">
+      <section className="max-w-container mx-auto px-6 pt-8 pb-16 sm:pt-12 sm:pb-20 lg:min-h-[min(calc(100svh-72px),860px)] lg:py-20 lg:flex lg:items-center">
+        <div className="w-full grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+          <div className="lg:col-span-5 space-y-5">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full border border-border bg-surface text-[13px] font-semibold text-accent">
               <span className="w-1.5 h-1.5 rounded-full bg-accent" aria-hidden="true" />
               <span>Africa-first payment protection</span>
@@ -118,7 +120,7 @@ export default function HomePage() {
             )}
           </div>
 
-          <div className="lg:col-span-7 space-y-2.5">
+          <div className="lg:col-span-7 space-y-3">
             {/* Hero Video matched to native 16:9 video dimensions so parcel & smartphone remain 100% visible */}
             <DecorativeVideoPlayer
               testId="hero-video-player"
@@ -145,9 +147,9 @@ export default function HomePage() {
       {/* THE PROBLEM BAND (3 art-directed 4:3 editorial stories)        */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:pt-24 lg:pb-20 space-y-8 sm:space-y-9">
+        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="max-w-2xl space-y-3">
+            <div className="max-w-2xl space-y-3.5">
               <p className="section-label">The problem</p>
               <h2 className="text-main">Buying in the DMs still runs on trust you cannot check.</h2>
             </div>
@@ -161,7 +163,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <ul className="grid grid-cols-1 md:grid-cols-3 gap-6 lg:gap-8 items-stretch">
+          <ul className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-7 lg:gap-8 items-stretch">
             {PROBLEMS.map((item, i) => (
               <li
                 key={i}
@@ -199,8 +201,8 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* BUYER & SELLER SECTION (2 equal-width cards + pricing strip)   */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:pt-20 lg:pb-24 space-y-8 sm:space-y-9">
-        <div className="max-w-2xl space-y-4">
+      <section className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24">
+        <div className="max-w-2xl space-y-3.5">
           <h2 className="text-main">Safe for the buyer. Fair for the seller.</h2>
           <p className="text-muted text-base sm:text-lg">
             Relyvora works through a secure link you share in your WhatsApp or Instagram chat.
@@ -208,7 +210,7 @@ export default function HomePage() {
         </div>
 
         {/* Two equal-width editorial cards side by side on desktop */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8 items-stretch">
+        <div className="mt-10 grid grid-cols-1 md:grid-cols-2 gap-7 lg:gap-8 items-stretch">
           {/* Card 1: Safe for buyers (buyer-unboxing.webp) */}
           <div
             data-testid="home-safe-for-buyers"
@@ -275,10 +277,10 @@ export default function HomePage() {
           </div>
         </div>
 
-        {/* Compact Horizontal Clear Pricing Strip beneath the two lifestyle cards */}
+        {/* Compact Horizontal Clear Pricing Strip grouped cleanly beneath the two lifestyle cards */}
         <div
           data-testid="home-clear-pricing-strip"
-          className="px-6 py-5 rounded-2xl border border-border bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+          className="mt-6 sm:mt-7 px-6 py-5 rounded-2xl border border-border bg-surface flex flex-col sm:flex-row sm:items-center justify-between gap-4"
         >
           <div className="flex items-start sm:items-center gap-3.5">
             <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
@@ -306,9 +308,9 @@ export default function HomePage() {
       {/* HOW IT WORKS: interactive switcher + phone mock (surface)      */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8 sm:space-y-9">
+        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24 space-y-10">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="max-w-2xl space-y-3">
+            <div className="max-w-2xl space-y-3.5">
               <p className="section-label">How it works</p>
               <h2 className="text-main">Four steps, from chat to delivery.</h2>
             </div>
@@ -329,7 +331,7 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* PRICING (clean, typography-driven)                             */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24">
+      <section className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
           <div className="lg:col-span-7 space-y-4">
             <p className="section-label">Pricing</p>
@@ -375,9 +377,9 @@ export default function HomePage() {
       {/* MARKETS (cinematic architectural banner + integrated cards)     */}
       {/* ------------------------------------------------------------- */}
       <section className="bg-surface border-y border-border">
-        <div className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8">
+        <div className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24 space-y-10">
           <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="space-y-3">
+            <div className="space-y-3.5">
               <p className="section-label">Markets</p>
               <h2 className="text-main">Built for African commerce.</h2>
             </div>
@@ -387,7 +389,7 @@ export default function HomePage() {
             </Link>
           </div>
 
-          <div className="space-y-6">
+          <div className="space-y-7">
             {/* Cinematic Africa expansion architectural banner (~420–450px desktop height preserving skyline landmarks) */}
             <DecorativeVideoPlayer
               testId="home-markets-video"
@@ -400,7 +402,7 @@ export default function HomePage() {
               loop={true}
             />
 
-            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
+            <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6">
               {MARKETS.map((m) => (
                 <li key={m.code} className="p-5 rounded-2xl bg-site border border-border space-y-3">
                   <div className="flex items-center justify-between">
@@ -427,9 +429,9 @@ export default function HomePage() {
       {/* ------------------------------------------------------------- */}
       {/* FAQ TEASER (clean editorial two-column scan)                   */}
       {/* ------------------------------------------------------------- */}
-      <section className="max-w-container mx-auto px-6 py-14 sm:py-20 lg:py-24 space-y-8 sm:space-y-9">
+      <section className="max-w-container mx-auto px-6 py-16 sm:py-20 lg:py-24 space-y-10">
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             <p className="section-label">Questions</p>
             <h2 className="text-main">Frequently asked questions.</h2>
           </div>
@@ -439,7 +441,7 @@ export default function HomePage() {
           </Link>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-7 border-t border-border pt-7">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-x-10 gap-y-8 border-t border-border pt-8">
           <div className="space-y-2">
             <h3 className="font-semibold text-main text-base">How does Relyvora protect buyers?</h3>
             <p className="text-muted text-sm leading-relaxed">

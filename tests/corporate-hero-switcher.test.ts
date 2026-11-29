@@ -298,7 +298,7 @@ async function runSuite() {
   assert.equal(computed.formattedFeeAmount, '₦1,350');
   assert.equal(computed.formattedTotalAmount, '₦46,350');
 
-  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher, standardized summary cards exist across all 4 steps, and no "Secured by Relyvora" or "WHATSAPP" badge appears
+  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher, zero lower summary cards exist inside the phone mockups, and no "Secured by Relyvora" or "WHATSAPP" badge appears
   assert.ok(
     switcherHtml.includes(expectedStep1Body) &&
       switcherHtml.includes('Not expecting this? Tap &#x27;Not my order.&#x27;') &&
@@ -307,11 +307,12 @@ async function runSuite() {
       switcherHtml.includes('Open payment page') &&
       switcherHtml.includes(step3Rendered.bodyText) &&
       switcherHtml.includes('Track Order') &&
-      switcherHtml.includes('data-testid="hiw-step1-summary-card"') &&
-      switcherHtml.includes('data-testid="hiw-step2-summary-card"') &&
-      switcherHtml.includes('data-testid="hiw-step3-summary-card"') &&
-      switcherHtml.includes('data-testid="hiw-step4-summary-card"'),
-    'HowItWorksSwitcher must render complete payment_link_v1 (Step 1), order_dispatched_v1 (Step 3), and standardized summary cards across all 4 steps'
+      !switcherHtml.includes('data-testid="hiw-step1-summary-card"') &&
+      !switcherHtml.includes('data-testid="hiw-step2-summary-card"') &&
+      !switcherHtml.includes('data-testid="hiw-step3-summary-card"') &&
+      !switcherHtml.includes('data-testid="hiw-step4-summary-card"') &&
+      !switcherHtml.includes('phone-order-summary-card'),
+    'HowItWorksSwitcher must render complete payment_link_v1 (Step 1), order_dispatched_v1 (Step 3), and zero extra lower summary cards inside the phone mockups'
   );
   assert.equal(
     switcherHtml.includes('Secured by Relyvora') || switcherHtml.includes('>WhatsApp<'),
