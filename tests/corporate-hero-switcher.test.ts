@@ -12,6 +12,8 @@ import ImpactPage from '../app/(corporate)/impact/page';
 import MarketsPage from '../app/(corporate)/markets/page';
 import AboutPage from '../app/(corporate)/about/page';
 import NigerianMarketPage from '../app/(app)/ng/page';
+import { Header } from '../components/layout/Header';
+import { Navbar } from '../components/Navbar';
 import {
   HOW_IT_WORKS_TABS,
   HowItWorksSwitcher,
@@ -245,10 +247,37 @@ async function runSuite() {
       howItWorksHtml.includes('/media/images/delivery-handover.webp') &&
       howItWorksHtml.includes('/media/images/release-code.webp')
   );
+  const howItWorksInnerText = stripHtmlTagsToInnerText(howItWorksHtml).replace(/\s+\./g, '.');
+  assert.ok(
+    howItWorksInnerText.includes(
+      'Every protected order generates a unique six-digit confirmation code sent privately to the buyer. Upon delivery, the buyer inspects the item to confirm that it matches the agreed order. If the order is satisfactory, the buyer provides the release code to confirm delivery and authorise payment to the seller. If there is an issue with the order, the buyer should raise a dispute in accordance with Relyvora’s Dispute Policy.'
+    ) &&
+      howItWorksHtml.includes('href="/disputes"') &&
+      !howItWorksInnerText.includes('shares the code only when ready to release payment'),
+    '/how-it-works release code section must render updated inspection/dispute copy with Dispute Policy link'
+  );
   assert.ok(
     trustHtml.includes('/media/images/delivery-handover.webp') &&
       trustHtml.includes('/media/images/payment-protection.webp') &&
-      trustHtml.includes('/media/images/release-code.webp')
+      trustHtml.includes('/media/images/release-code.webp') &&
+      trustHtml.includes('data-testid="trust-written-policy-card"') &&
+      !trustHtml.includes('All security imagery is conceptual') &&
+      !trustHtml.includes('Relyvora does not physically lock customer packages'),
+    '/trust-and-safety must remove the conceptual imagery explanation and render the rebalanced Written dispute policy card'
+  );
+
+  // Verify Home icon navigation in Header (global) and Navbar (NG)
+  const headerHtml = renderToStaticMarkup(React.createElement(Header));
+  const navbarHtml = renderToStaticMarkup(React.createElement(Navbar));
+  assert.ok(
+    headerHtml.includes('aria-label="Home"') &&
+      headerHtml.includes('title="Home"') &&
+      headerHtml.includes('aria-label="Relyvora home"') &&
+      headerHtml.includes('>Home<') &&
+      navbarHtml.includes('aria-label="Home"') &&
+      navbarHtml.includes('title="Home"') &&
+      navbarHtml.includes('aria-label="Relyvora home"'),
+    'Both global Header (including mobile drawer) and NG Navbar must render minimalist Home icon navigation beside the clickable Relyvora logo'
   );
   assert.ok(
     marketsHtml.includes('data-video-src="/media/videos/africa-expansion.mp4"') &&

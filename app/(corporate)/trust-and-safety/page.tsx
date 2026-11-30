@@ -47,87 +47,89 @@ export default function TrustAndSafetyPage() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6 card-perspective items-stretch">
-        {/* 1. Banking Partner / Payment Protection (payment-protection.webp) */}
-        <div
-          data-testid="trust-payment-protection-card"
-          className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
-        >
-          <div>
-            <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/media/images/payment-protection.webp"
-                alt="A brushed-emerald metallic padlock resting on sunlit travertine stone representing protected funds held in custody."
-                width={1080}
-                height={1080}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-cover block"
-              />
-            </div>
-            <div className="p-7 space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-                <Building2 className="w-6 h-6" aria-hidden="true" />
+      <div className="space-y-6">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 card-perspective items-stretch">
+          {/* 1. Banking Partner / Payment Protection (payment-protection.webp) */}
+          <div
+            data-testid="trust-payment-protection-card"
+            className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+          >
+            <div>
+              <div className="aspect-[3/2] w-full overflow-hidden bg-site border-b border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/media/images/payment-protection.webp"
+                  alt="A brushed-emerald metallic padlock resting on sunlit travertine stone representing protected funds held in custody."
+                  width={1080}
+                  height={1080}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover block"
+                />
               </div>
-              <h2 className="text-xl font-semibold text-main">Held with our banking partner</h2>
-              <p className="text-muted text-sm leading-relaxed">
-                Payments are powered by our regulated Banking<span className="nowrap">-as-a-</span>Service partner,{' '}
-                <AnchorBrandText>Anchor Technologies Limited</AnchorBrandText>, in partnership with{' '}
-                <span className="nowrap">CBN-licensed</span> financial institutions.
-              </p>
+              <div className="p-7 space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                  <Building2 className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h2 className="text-xl font-semibold text-main">Held with our banking partner</h2>
+                <p className="text-muted text-sm leading-relaxed">
+                  Payments are powered by our regulated Banking<span className="nowrap">-as-a-</span>Service partner,{' '}
+                  <AnchorBrandText>Anchor Technologies Limited</AnchorBrandText>, in partnership with{' '}
+                  <span className="nowrap">CBN-licensed</span> financial institutions.
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Six-digit release code (release-code.webp) */}
+          <div
+            data-testid="trust-release-code-card"
+            className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+          >
+            <div>
+              <div className="aspect-[3/2] w-full overflow-hidden bg-site border-b border-border">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src="/media/images/release-code.webp"
+                  alt="A sealed kraft parcel wrapped with an emerald ribbon and padlock tag beside a smartphone showing six empty release code confirmation boxes."
+                  width={1080}
+                  height={720}
+                  loading="lazy"
+                  decoding="async"
+                  className="w-full h-full object-cover block"
+                />
+              </div>
+              <div className="p-7 space-y-4">
+                <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
+                  <KeyRound className="w-6 h-6" aria-hidden="true" />
+                </div>
+                <h2 className="text-xl font-semibold text-main">
+                  <span className="nowrap">Six-digit</span> release code
+                </h2>
+                <p className="text-muted text-sm leading-relaxed">
+                  The seller is paid when the buyer checks the order and confirms with their six-digit code. If there is a
+                  dispute, the money stays frozen while Relyvora Support reviews it. In some cases set out in the dispute
+                  policy, Relyvora can refund or release without the code.
+                </p>
+              </div>
             </div>
           </div>
         </div>
 
-        {/* 2. Six-digit release code (release-code.webp) */}
+        {/* 3. Written Policy Summary (balanced horizontal card) */}
         <div
-          data-testid="trust-release-code-card"
-          className="rounded-card border border-border bg-surface card-lift overflow-hidden flex flex-col justify-between"
+          data-testid="trust-written-policy-card"
+          className="p-6 sm:p-7 rounded-card border border-border bg-surface card-lift flex flex-col sm:flex-row sm:items-center gap-5"
         >
-          <div>
-            <div className="aspect-[5/4] w-full overflow-hidden bg-site border-b border-border">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src="/media/images/release-code.webp"
-                alt="A sealed kraft parcel wrapped with an emerald ribbon and padlock tag beside a smartphone showing six empty release code confirmation boxes."
-                width={1080}
-                height={720}
-                loading="lazy"
-                decoding="async"
-                className="w-full h-full object-cover block"
-              />
-            </div>
-            <div className="p-7 space-y-4">
-              <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-                <KeyRound className="w-6 h-6" aria-hidden="true" />
-              </div>
-              <h2 className="text-xl font-semibold text-main">
-                <span className="nowrap">Six-digit</span> release code
-              </h2>
-              <p className="text-muted text-sm leading-relaxed">
-                The seller is paid when the buyer checks the order and confirms with their six-digit code. If there is a
-                dispute, the money stays frozen while Relyvora Support reviews it. In some cases set out in the dispute
-                policy, Relyvora can refund or release without the code.
-              </p>
-            </div>
+          <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
+            <Scale className="w-6 h-6" aria-hidden="true" />
           </div>
-        </div>
-
-        {/* 3. Written Policy Summary */}
-        <div className="p-7 rounded-card border border-border bg-surface card-lift space-y-4 flex flex-col justify-between">
-          <div className="space-y-4">
-            <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center">
-              <Scale className="w-6 h-6" aria-hidden="true" />
-            </div>
+          <div className="space-y-1.5">
             <h2 className="text-xl font-semibold text-main">Written dispute policy</h2>
-            <p className="text-muted text-sm leading-relaxed">
+            <p className="text-muted text-sm leading-relaxed max-w-3xl">
               Every transaction is protected by clear rules for damaged items, lost packages, doorstep rejections, and
               unresponsive sellers.
             </p>
-          </div>
-          <div className="pt-4 border-t border-border text-xs text-muted leading-relaxed">
-            All security imagery is conceptual and illustrates digital payment custody; Relyvora does not physically lock customer packages.
           </div>
         </div>
       </div>

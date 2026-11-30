@@ -134,7 +134,20 @@ export default function HowItWorksPage() {
               How the <span className="nowrap">six-digit</span> release code protects both sides
             </h3>
             <p className="text-sm sm:text-base text-muted leading-relaxed">
-              Every protected order generates a unique <span className="nowrap">six-digit</span> confirmation code sent privately to the buyer. When the parcel arrives, the buyer checks the item first and shares the code only when ready to release payment to the seller.
+              Every protected order generates a unique <span className="nowrap">six-digit</span> confirmation code sent
+              privately to the buyer. Upon delivery, the buyer inspects the item to confirm that it matches the agreed
+              order. If the order is satisfactory, the buyer provides the release code to confirm delivery and authorise
+              payment to the seller. If there is an issue with the order, the buyer should raise a dispute in accordance
+              with Relyvora’s{' '}
+              <Link
+                href="/disputes"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-accent font-medium underline underline-offset-2 hover:opacity-80"
+              >
+                Dispute Policy
+              </Link>
+              .
             </p>
           </div>
         </div>

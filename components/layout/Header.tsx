@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { ArrowUpRight, Menu, X } from 'lucide-react';
+import { ArrowUpRight, Home, Menu, X } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { getNigeriaAppHref } from '@/lib/appUrls';
 
@@ -87,8 +87,8 @@ export function Header() {
     <>
       <header className="site-header sticky top-0 z-40 w-full h-[72px]">
         <div className="max-w-container mx-auto h-full px-4 sm:px-6 grid grid-cols-[auto_1fr_auto] items-center gap-3">
-          {/* Left: logo (32 to 36 px high, links to /) */}
-          <div className="flex items-center">
+          {/* Left: logo (32 to 36 px high, links to /) + minimalist Home icon */}
+          <div className="flex items-center gap-2 sm:gap-2.5">
             <Link href="/" className="inline-flex items-center rounded-md" aria-label="Relyvora home">
               <span className="sm:hidden inline-flex">
                 <Logo variant="full" height={32} withLink={false} />
@@ -96,6 +96,20 @@ export function Header() {
               <span className="hidden sm:inline-flex">
                 <Logo variant="full" height={34} withLink={false} />
               </span>
+            </Link>
+
+            <Link
+              href="/"
+              aria-label="Home"
+              title="Home"
+              aria-current={pathname === '/' ? 'page' : undefined}
+              className={`inline-flex items-center justify-center rounded-lg p-1.5 transition-colors duration-150 hover:bg-emerald-base/10 dark:hover:bg-emerald-mint/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent ${
+                pathname === '/'
+                  ? 'text-accent'
+                  : 'text-main/70 hover:text-accent'
+              }`}
+            >
+              <Home className="w-[18px] h-[18px] sm:w-[19px] sm:h-[19px]" strokeWidth={1.75} aria-hidden="true" />
             </Link>
           </div>
 
@@ -179,6 +193,17 @@ export function Header() {
           </div>
 
           <nav aria-label="Mobile navigation" className="flex-1 overflow-y-auto px-4 py-4 flex flex-col gap-1">
+            <Link
+              href="/"
+              aria-current={pathname === '/' ? 'page' : undefined}
+              onClick={close}
+              className={`h-12 px-4 rounded-xl flex items-center gap-2.5 text-base whitespace-nowrap transition-colors ${
+                pathname === '/' ? 'font-semibold text-accent bg-accent/10' : 'font-medium text-main hover:bg-site'
+              }`}
+            >
+              <Home className="w-[18px] h-[18px] shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span>Home</span>
+            </Link>
             {NAV_LINKS.map((link) => {
               const active = pathname === link.href;
               return (

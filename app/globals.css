@@ -133,6 +133,13 @@ p {
   transition: background-color 0.15s ease, color 0.15s ease;
 }
 
+@media (min-width: 1100px) and (max-width: 1239px) {
+  .nav-link {
+    padding: 0 10px;
+    font-size: 14.5px;
+  }
+}
+
 /* Reserve the bold width so the active state never shifts the nav */
 .nav-link::after {
   content: attr(data-label);
