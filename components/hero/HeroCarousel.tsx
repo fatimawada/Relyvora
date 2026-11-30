@@ -82,7 +82,7 @@ export const HERO_CAROUSEL_SLIDES: readonly HeroCarouselSlide[] = [
   },
   {
     id: 'bank-grade-protection',
-    pill: 'Bank-grade protection',
+    pill: 'Protected escrow custody',
     imageSrc: '/hero/slide-5-bank-grade-protection.webp',
     imageAlt:
       'Macro architectural render of a brushed-emerald and anodized-slate geometric vault lock catching natural sunlight against crisp white travertine stone.',

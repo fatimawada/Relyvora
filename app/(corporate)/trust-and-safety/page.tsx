@@ -153,25 +153,25 @@ export default function TrustAndSafetyPage() {
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Wrong or damaged item</div>
             <p className="text-muted text-xs leading-relaxed">
-              Full refund to the buyer after the item is confirmed returned to the seller.
+              Eligible order refund to the buyer following evidence review under the Dispute Policy.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Lost in transit</div>
             <p className="text-muted text-xs leading-relaxed">
-              Full refund to the buyer if the package never arrives at the agreed destination.
+              Eligible order refund to the buyer if dispatch verification shows the package never arrived at the agreed destination.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Buyer unreachable or refuses delivery</div>
             <p className="text-muted text-xs leading-relaxed">
-              Buyer is refunded less the delivery fee, and the delivery fee is paid to the seller.
+              Buyer is refunded the order balance less the agreed delivery fee, and the delivery fee is paid to the seller.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
-            <div className="font-semibold text-main">Seller does not deliver</div>
+            <div className="font-semibold text-main">Seller does not dispatch</div>
             <p className="text-muted text-xs leading-relaxed">
-              Seller has 6 hours to provide valid dispatch proof, otherwise a full refund is issued.
+              Same-city orders overdue past 3 calendar days (7 days interstate) are referred for review, and the seller has 2 business days to provide valid dispatch proof.
             </p>
           </div>
         </div>

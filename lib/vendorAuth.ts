@@ -31,6 +31,14 @@ export interface VendorSessionResult {
 }
 
 export function createRequestSsrClient(request: NextRequest) {
+  const isStrictEnv =
+    (process.env.PAYMENTS_MODE === 'live' || process.env.VERCEL_ENV === 'production') &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
+
+  if (isStrictEnv && (!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY)) {
+    throw new Error('CRITICAL CONFIGURATION ERROR: Supabase URL and Anon Key are required for vendor auth in live/production.');
+  }
+
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
   const key =
     process.env.SUPABASE_SERVICE_ROLE_KEY ||

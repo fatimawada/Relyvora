@@ -3,10 +3,24 @@
  * Provides fail-closed DDoS, brute-force, and OTP/code guessing defense across serverless instances.
  */
 
+import crypto from 'crypto';
 import { NextRequest } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { sendSystemAlert } from '@/lib/alerts';
 import { logError } from '@/lib/logger';
+
+export function hashRateLimitKey(rawKey: string): string {
+  const configuredPepper =
+    process.env.RATE_LIMIT_PEPPER ||
+    process.env.RELEASE_CODE_PEPPER ||
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!configuredPepper && (process.env.PAYMENTS_MODE === 'live' || process.env.VERCEL_ENV === 'production')) {
+    throw new Error('CRITICAL SECURITY ERROR: RELEASE_CODE_PEPPER or SUPABASE_SERVICE_ROLE_KEY is required to hash rate-limit keys in live/production.');
+  }
+  const pepper = configuredPepper || 'relyvora_sandbox_ratelimit_pepper_v1';
+  const digest = crypto.createHmac('sha256', pepper).update(String(rawKey || '')).digest('hex').slice(0, 32);
+  return `rl:${digest}`;
+}
 
 export interface TrustedIpInspection {
   ip: string | null;
@@ -135,8 +149,9 @@ export async function checkSharedRateLimit(
   supabaseClient?: ReturnType<typeof getServiceSupabase>
 ): Promise<{ allowed: boolean; remaining: number; resetAt: number; source: 'shared_db' }> {
   const supabase = supabaseClient || getServiceSupabase();
+  const hashedKey = hashRateLimitKey(key);
   const { data, error } = await supabase.rpc('rpc_check_rate_limit', {
-    p_key: key,
+    p_key: hashedKey,
     p_limit: limit,
     p_window_ms: windowMs,
   });
@@ -147,7 +162,7 @@ export async function checkSharedRateLimit(
       type: 'SYSTEM_FAILURE',
       severity: 'CRITICAL',
       title: 'Shared Rate Limiter Unavailable (Fail Closed)',
-      details: { keyPrefix: key.slice(0, 32), error: errMsg },
+      details: { keyHash: hashedKey, error: errMsg },
     }).catch(() => {});
     throw new Error(`Shared rate-limit backend error: ${errMsg}`);
   }

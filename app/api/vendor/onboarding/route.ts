@@ -23,8 +23,33 @@ import {
 import { extractRequestDeviceFingerprints, hashPhoneSignal } from '@/lib/riskEngine';
 import { sendVendorPhoneVerifyWhatsapp } from '@/lib/whatsapp';
 import { sendSystemAlert } from '@/lib/alerts';
+import { appendLegalConsentLog, AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
 
-const CONSENT_TERMS_VERSION = '2026-11-tier1';
+function calculateAgeYears(dobIso: string): number | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dobIso || '').trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const dob = new Date(Date.UTC(year, month, day));
+  if (
+    Number.isNaN(dob.getTime()) ||
+    dob.getUTCFullYear() !== year ||
+    dob.getUTCMonth() !== month ||
+    dob.getUTCDate() !== day
+  ) {
+    return null;
+  }
+  const now = new Date();
+  let age = now.getUTCFullYear() - year;
+  const m = now.getUTCMonth() - month;
+  if (m < 0 || (m === 0 && now.getUTCDate() < day)) {
+    age -= 1;
+  }
+  return age;
+}
+
+const CONSENT_TERMS_VERSION = AUTHORITATIVE_POLICY_VERSIONS.terms;
 
 async function checkInviteOnlyAllowlist(
   supabase: ReturnType<typeof getServiceSupabase>,
@@ -178,16 +203,38 @@ export async function POST(request: NextRequest) {
 
     const { storeName, email, phoneNumber } = profile;
     const {
+      vendorEntityType: rawEntityType,
+      cacRcNumber,
       legalFirstName,
       legalLastName,
       dateOfBirth,
       gender,
       address,
+      city: rawCity,
+      state: rawState,
+      postalCode: rawPostalCode,
       idType,
       idNumber,
       bankCode,
       accountNumber,
     } = regulatoryKyc;
+
+    const vendorEntityType =
+      rawEntityType === 'sole_proprietor' || rawEntityType === 'registered_business'
+        ? rawEntityType
+        : 'individual';
+
+    if (vendorEntityType === 'registered_business') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'BUSINESS_KYB_PENDING_PROVIDER_CONFIG',
+          error:
+            'Corporate BusinessCustomer KYB for registered CAC companies is not yet activated. Individual and sole proprietor sellers may verify using personal BVN or NIN.',
+        },
+        { status: 403 }
+      );
+    }
 
     if (
       !storeName?.trim() ||
@@ -208,6 +255,37 @@ export async function POST(request: NextRequest) {
           success: false,
           error:
             'Valid vendor profile, 11-digit BVN/NIN, date of birth, gender, address, and 10-digit settlement NUBAN are required.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const ageYears = calculateAgeYears(String(dateOfBirth));
+    if (ageYears === null || ageYears < 18 || ageYears > 120) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'MINIMUM_AGE_REQUIRED',
+          error: 'Sellers must be at least 18 years old with a valid date of birth to onboard onto Relyvora.',
+        },
+        { status: 400 }
+      );
+    }
+
+    const addressSegments = String(address)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const resolvedCity = String(rawCity || '').trim() || (addressSegments.length >= 2 ? addressSegments[addressSegments.length - 2] : '');
+    const resolvedState = String(rawState || '').trim() || (addressSegments.length >= 1 && addressSegments.length >= 2 ? addressSegments[addressSegments.length - 1] : '');
+    const resolvedPostalCode = String(rawPostalCode || '').trim();
+
+    if (isLiveMode() && (!resolvedCity || !resolvedState)) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'ADDRESS_CITY_STATE_REQUIRED',
+          error: 'City and State are required for live KYC verification.',
         },
         { status: 400 }
       );
@@ -329,10 +407,10 @@ export async function POST(request: NextRequest) {
           phoneNumber: cleanPhone,
           address: {
             addressLine_1: String(address).trim(),
-            city: 'Lagos',
-            state: 'Lagos',
+            city: resolvedCity || addressSegments[0] || 'Unspecified',
+            state: resolvedState || resolvedCity || 'Unspecified',
             country: 'NG',
-            postalCode: '100001',
+            ...(resolvedPostalCode ? { postalCode: resolvedPostalCode } : {}),
           },
         });
         customerId = customerResult.customerId;
@@ -426,6 +504,7 @@ export async function POST(request: NextRequest) {
       Number(allowlistCheck.existingVendor?.completed_orders_count || 0)
     );
 
+    const privacyAcknowledged = body?.privacyAcknowledged !== false;
     const vendorUpsertPayload = {
       user_id: session.user.id,
       store_name: String(storeName).trim(),
@@ -435,6 +514,9 @@ export async function POST(request: NextRequest) {
       phone_verified: Boolean(allowlistCheck.existingVendor?.phone_verified),
       legal_first_name: String(legalFirstName).trim(),
       legal_last_name: String(legalLastName).trim(),
+      vendor_entity_type: vendorEntityType,
+      cac_rc_number: cacRcNumber ? String(cacRcNumber).trim() : allowlistCheck.existingVendor?.cac_rc_number || null,
+      kyb_status: 'not_applicable',
       // Strict privacy rule: BVN, NIN, DOB, address, and bank details are never written to our DB.
       settlement_bank_code: null,
       settlement_account_number: null,
@@ -452,11 +534,15 @@ export async function POST(request: NextRequest) {
       signup_ip_expires_at: fps.ipExpiresAt,
       signup_ua_hash: fps.uaHash,
       signup_device_hash: fps.deviceHash,
-      terms_accepted_at: acceptedNowIso,
+      terms_accepted_at: allowlistCheck.existingVendor?.terms_accepted_at || acceptedNowIso,
       terms_version: CONSENT_TERMS_VERSION,
-      prohibited_items_accepted_at: acceptedNowIso,
-      prohibited_items_version: CONSENT_TERMS_VERSION,
-      signup_consent_ip_hash: fps.ipHash,
+      prohibited_items_accepted_at: allowlistCheck.existingVendor?.prohibited_items_accepted_at || acceptedNowIso,
+      prohibited_items_version: AUTHORITATIVE_POLICY_VERSIONS.prohibitedItems,
+      privacy_accepted_at: privacyAcknowledged
+        ? allowlistCheck.existingVendor?.privacy_accepted_at || acceptedNowIso
+        : allowlistCheck.existingVendor?.privacy_accepted_at || null,
+      privacy_version: AUTHORITATIVE_POLICY_VERSIONS.privacy,
+      signup_consent_ip_hash: allowlistCheck.existingVendor?.signup_consent_ip_hash || fps.ipHash,
       updated_at: acceptedNowIso,
     };
 
@@ -478,6 +564,53 @@ export async function POST(request: NextRequest) {
         { status: 500 }
       );
     }
+
+    await appendLegalConsentLog(
+      [
+        {
+          actorRole: 'VENDOR',
+          vendorId: savedVendor.id,
+          policyType: 'terms',
+          policyVersion: AUTHORITATIVE_POLICY_VERSIONS.terms,
+          consentType: 'TERMS_ACCEPTANCE',
+          accepted: true,
+          ipHash: fps.ipHash,
+          metadata: { stage: 'step2_kyc', vendorEntityType },
+        },
+        {
+          actorRole: 'VENDOR',
+          vendorId: savedVendor.id,
+          policyType: 'prohibited_items',
+          policyVersion: AUTHORITATIVE_POLICY_VERSIONS.prohibitedItems,
+          consentType: 'PROHIBITED_ITEMS_ACCEPTANCE',
+          accepted: true,
+          ipHash: fps.ipHash,
+        },
+        {
+          actorRole: 'VENDOR',
+          vendorId: savedVendor.id,
+          policyType: 'terms',
+          policyVersion: AUTHORITATIVE_POLICY_VERSIONS.terms,
+          consentType: 'AGE_ELIGIBILITY',
+          accepted: true,
+          ipHash: fps.ipHash,
+        },
+        ...(privacyAcknowledged
+          ? [
+              {
+                actorRole: 'VENDOR' as const,
+                vendorId: savedVendor.id,
+                policyType: 'privacy' as const,
+                policyVersion: AUTHORITATIVE_POLICY_VERSIONS.privacy,
+                consentType: 'PRIVACY_ACKNOWLEDGEMENT' as const,
+                accepted: true,
+                ipHash: fps.ipHash,
+              },
+            ]
+          : []),
+      ],
+      supabase
+    );
 
     let phoneVerificationWhatsappStatus: string = 'already_verified';
     if (!allowlistCheck.existingVendor?.phone_verified) {

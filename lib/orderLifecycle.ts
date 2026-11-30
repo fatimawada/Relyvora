@@ -7,11 +7,12 @@ import { getHotSettings, requireHotSetting } from '@/lib/safetyLimits';
 import {
   closeAnchorVirtualNuban,
   createAnchorCounterParty,
-  executeAnchorBookTransfer,
-  executeAnchorNipTransfer,
-  RELYVORA_FBO_ACCOUNT_ID,
-  RELYVORA_REVENUE_ACCOUNT_ID,
+  getAnchorFboAccountId,
+  getAnchorRevenueAccountId,
 } from '@/lib/anchor';
+import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
+import { SAFE_TRANSACTION_PUBLIC_COLUMNS } from '@/lib/transactionSelect';
+import { recordCompletedOrderAndEvaluateTier } from '@/lib/vendorTiers';
 import { sendSystemAlert } from '@/lib/alerts';
 import { recordLedgerEntry } from '@/lib/ledger';
 import { resolveVerifiedRefundDestination } from '@/lib/refundDestination';
@@ -58,6 +59,7 @@ export async function getDeliveryAndLifecycleConfig(_supabaseClient?: ReturnType
       grace_days: Number(delRaw.grace_days),
       hard_max_days: Number(delRaw.hard_max_days),
       dispatch_deadline_days: Number(delRaw.dispatch_deadline_days),
+      interstate_dispatch_deadline_days: Number(delRaw.interstate_dispatch_deadline_days ?? delRaw.interstate_days ?? 7),
       reminder_hours_before_expiry: Number(delRaw.reminder_hours_before_expiry),
     },
     lifecycle: {
@@ -75,7 +77,12 @@ export async function getDeliveryAndLifecycleConfig(_supabaseClient?: ReturnType
       timezone: String(polRaw.timezone || 'Africa/Lagos'),
       start_hour: Number(polRaw.start_hour),
       end_hour: Number(polRaw.end_hour),
-      work_days: Array.isArray(polRaw.work_days) ? (polRaw.work_days as number[]) : [1, 2, 3, 4, 5, 6],
+      work_days: Array.isArray(polRaw.work_days) ? (polRaw.work_days as number[]) : [1, 2, 3, 4, 5],
+      holidays: Array.isArray(polRaw.holidays) ? (polRaw.holidays as string[]) : [],
+      buyer_report_business_days: Number(polRaw.buyer_report_business_days ?? 2),
+      counterparty_response_business_days: Number(polRaw.counterparty_response_business_days ?? 2),
+      acknowledgement_business_days: Number(polRaw.acknowledgement_business_days ?? 1),
+      decision_target_business_days: Number(polRaw.decision_target_business_days ?? 5),
     },
   };
 }
@@ -175,18 +182,22 @@ export async function flagOverdueDispatchesAndSendReminders(
   let remindersSent = 0;
 
   for (const tx of activeRows || []) {
-    // 1. Overdue Dispatch Check (FUNDS_LOCKED only)
+    // 1. Overdue Dispatch Check (FUNDS_LOCKED only; 3 calendar days same-city, 7 calendar days interstate)
     if (tx.status === 'FUNDS_LOCKED' && tx.paid_at && !tx.review_hold) {
+      const configuredDispatchDays =
+        tx.delivery_type === 'interstate'
+          ? cfg.delivery.interstate_dispatch_deadline_days
+          : cfg.delivery.dispatch_deadline_days;
       const dispatchDeadlineMs = tx.dispatch_deadline_at
         ? new Date(tx.dispatch_deadline_at).getTime()
-        : new Date(tx.paid_at).getTime() + cfg.delivery.dispatch_deadline_days * 24 * 3600 * 1000;
+        : new Date(tx.paid_at).getTime() + configuredDispatchDays * 24 * 3600 * 1000;
 
       if (now.getTime() > dispatchDeadlineMs) {
         const flagUpd = await updateTransactionStrict(
           tx.id,
           {
             review_hold: true,
-            review_hold_reason: `Overdue dispatch deadline (>${cfg.delivery.dispatch_deadline_days}d without proof of dispatch — Scenario 6 vendor failure applies)`,
+            review_hold_reason: `Overdue dispatch deadline (>${configuredDispatchDays} calendar days without proof of dispatch — referred for administrative review)`,
             dispute_scenario: 6,
             updated_at: nowIso,
           },
@@ -259,7 +270,314 @@ export async function flagOverdueDispatchesAndSendReminders(
 }
 
 /**
- * Retries orders stuck in RELEASING or VENDOR_PAID beyond stuck_settlement_minutes using deterministic idempotency keys.
+ * Shared Two-Leg Escrow Settlement Execution (Vendor Payout Leg 1 + Fee Revenue Leg 2)
+ * Used by POST /api/escrow/release, POST /api/escrow/settle, cooling auto-settlement, and stuck-leg retry.
+ */
+export async function executeReleaseSettlementLegs(params: {
+  transactionId: string;
+  vendorId?: string | null;
+  vendorHandle?: string | null;
+  vendorAnchorAccountId?: string | null;
+  vendorPayoutAmountNaira: number;
+  protectionFeeNaira: number;
+  isLive: boolean;
+  preReleaseSalesCount?: number;
+  existingVendorTransferId?: string | null;
+  existingFeeTransferId?: string | null;
+  existingStatus?: string;
+  supabaseClient?: ReturnType<typeof getServiceSupabase>;
+}): Promise<{
+  success: boolean;
+  statusCode: number;
+  status: string;
+  vendorTransferId?: string;
+  feeTransferId?: string;
+  transferStatus?: string;
+  feeTransferStatus?: string;
+  warning?: string;
+  error?: string;
+  transaction?: any;
+}> {
+  const supabase = params.supabaseClient || getServiceSupabase();
+  const fboAccountId = getAnchorFboAccountId();
+  const revenueAccountId = getAnchorRevenueAccountId();
+  const leg1Ref = `relyvora_${params.transactionId}_leg1_vendor`;
+  const leg2Ref = `relyvora_${params.transactionId}_leg2_fee`;
+
+  let leg1TransferId = params.existingVendorTransferId || null;
+  let leg1Status = 'COMPLETED';
+
+  // LEG 1: Vendor Payout (skipped if already VENDOR_PAID with transfer ID)
+  if (!leg1TransferId && params.existingStatus !== 'VENDOR_PAID' && params.existingStatus !== 'RELEASED') {
+    const vendorAcc = params.vendorAnchorAccountId?.trim() || null;
+    if (params.isLive && (!vendorAcc || vendorAcc === revenueAccountId)) {
+      await sendSystemAlert({
+        type: 'PAYOUT_FAILURE',
+        severity: 'CRITICAL',
+        title: 'Vendor Deposit Account Missing During Release (Transfer Blocked)',
+        transactionId: params.transactionId,
+        vendorHandle: params.vendorHandle || undefined,
+        details: { message: 'Missing/invalid anchor_deposit_account_id; never substituted with revenue account.' },
+      }).catch(() => {});
+      return {
+        success: false,
+        statusCode: 422,
+        status: 'RELEASING',
+        error: 'Vendor does not have a valid verified Anchor payout deposit account linked. Funds stay safely held.',
+      };
+    }
+
+    const leg1Exec = await executeWithDurableTransferIntent({
+      transactionId: params.transactionId,
+      legType: 'VENDOR_PAYOUT',
+      reference: leg1Ref,
+      sourceAccountId: fboAccountId,
+      destinationAccountId: vendorAcc || 'sandbox_vendor_deposit',
+      amountKobo: Math.round(params.vendorPayoutAmountNaira * 100),
+      isLive: params.isLive,
+      reason: `Relyvora Payout: ${params.vendorHandle || 'Vendor'} (${params.transactionId.slice(0, 8)})`,
+      transferKind: 'BOOK',
+      sandboxPrefix: 'sandbox_vendor',
+      supabaseClient: supabase,
+    });
+
+    if (!leg1Exec.success || !leg1Exec.transferId) {
+      await updateTransactionStrict(
+        params.transactionId,
+        {
+          transfer_status: leg1Exec.intentStatus,
+          settlement_failure_reason: leg1Exec.error || 'Leg 1 vendor payout transfer failed',
+        },
+        supabase
+      );
+      await sendSystemAlert({
+        type: 'PAYOUT_FAILURE',
+        severity: 'CRITICAL',
+        title: 'Anchor Settlement Leg 1 Failure (Vendor Payout)',
+        transactionId: params.transactionId,
+        vendorHandle: params.vendorHandle || undefined,
+        details: {
+          errorMessage: leg1Exec.error,
+          intentStatus: leg1Exec.intentStatus,
+          amountNaira: params.vendorPayoutAmountNaira,
+          reference: leg1Ref,
+        },
+      }).catch(() => {});
+      return {
+        success: false,
+        statusCode: 502,
+        status: 'RELEASING',
+        transferStatus: leg1Exec.intentStatus,
+        error: `Vendor payout transfer ${leg1Exec.intentStatus}: ${leg1Exec.error || 'Anchor error'}`,
+      };
+    }
+
+    leg1TransferId = leg1Exec.transferId;
+    leg1Status = leg1Exec.intentStatus;
+
+    const { error: step1Err } = await supabase.rpc('rpc_finalize_release_step', {
+      p_transaction_id: params.transactionId,
+      p_step: 'VENDOR_PAID',
+      p_transfer_id: leg1TransferId,
+      p_idempotency_key: leg1Ref,
+    });
+    if (step1Err) {
+      return {
+        success: false,
+        statusCode: 500,
+        status: 'RELEASING',
+        vendorTransferId: leg1TransferId,
+        error: `rpc_finalize_release_step VENDOR_PAID failed: ${step1Err.message}`,
+      };
+    }
+
+    await updateTransactionStrict(
+      params.transactionId,
+      { transfer_status: leg1Status, settlement_failure_reason: null },
+      supabase
+    );
+  }
+
+  // LEG 2: Relyvora Protection Fee BookTransfer
+  let leg2TransferId = params.existingFeeTransferId || null;
+  let leg2Status = 'COMPLETED';
+  let finalStepRes: any = null;
+
+  if (!leg2TransferId && params.existingStatus !== 'RELEASED') {
+    const leg2Exec = await executeWithDurableTransferIntent({
+      transactionId: params.transactionId,
+      legType: 'PLATFORM_FEE',
+      reference: leg2Ref,
+      sourceAccountId: fboAccountId,
+      destinationAccountId: revenueAccountId,
+      amountKobo: Math.round(params.protectionFeeNaira * 100),
+      isLive: params.isLive,
+      reason: `Relyvora Protection Fee Collection (${params.transactionId.slice(0, 8)})`,
+      transferKind: 'BOOK',
+      sandboxPrefix: 'sandbox_fee',
+      supabaseClient: supabase,
+    });
+
+    if (!leg2Exec.success || !leg2Exec.transferId) {
+      await updateTransactionStrict(
+        params.transactionId,
+        {
+          fee_transfer_status: leg2Exec.intentStatus,
+          settlement_failure_reason: leg2Exec.error || 'Leg 2 fee revenue transfer failed',
+        },
+        supabase
+      );
+      await sendSystemAlert({
+        type: 'PAYOUT_FAILURE',
+        severity: 'CRITICAL',
+        title: 'Anchor Settlement Leg 2 Failure (Fee Revenue)',
+        transactionId: params.transactionId,
+        vendorHandle: params.vendorHandle || undefined,
+        details: {
+          errorMessage: leg2Exec.error,
+          intentStatus: leg2Exec.intentStatus,
+          feeNaira: params.protectionFeeNaira,
+          reference: leg2Ref,
+          leg1VendorTransferId: leg1TransferId,
+        },
+      }).catch(() => {});
+
+      return {
+        success: true,
+        statusCode: 200,
+        status: 'VENDOR_PAID',
+        vendorTransferId: leg1TransferId || undefined,
+        transferStatus: leg1Status,
+        feeTransferStatus: leg2Exec.intentStatus,
+        warning: 'Vendor payout leg processed. Platform revenue leg pending retry.',
+      };
+    }
+
+    leg2TransferId = leg2Exec.transferId;
+    leg2Status = leg2Exec.intentStatus;
+
+    const { data: step2Data, error: step2Err } = await supabase.rpc('rpc_finalize_release_step', {
+      p_transaction_id: params.transactionId,
+      p_step: 'RELEASED',
+      p_transfer_id: leg2TransferId,
+      p_idempotency_key: leg2Ref,
+    });
+    if (step2Err) {
+      return {
+        success: false,
+        statusCode: 500,
+        status: 'VENDOR_PAID',
+        vendorTransferId: leg1TransferId || undefined,
+        feeTransferId: leg2TransferId,
+        error: `rpc_finalize_release_step RELEASED failed: ${step2Err.message}`,
+      };
+    }
+    finalStepRes = step2Data;
+
+    await updateTransactionStrict(
+      params.transactionId,
+      {
+        fee_transfer_status: leg2Status,
+        retained_fee_transferred: true,
+        settlement_failure_reason: null,
+      },
+      supabase
+    );
+  }
+
+  if (params.vendorId) {
+    await recordCompletedOrderAndEvaluateTier({
+      vendorId: params.vendorId,
+      transactionId: params.transactionId,
+      preReleaseSalesCount: params.preReleaseSalesCount,
+      alreadyIncrementedInDb: Boolean(finalStepRes?.vendor_sales_incremented),
+      supabaseClient: supabase,
+    }).catch(() => {});
+  }
+
+  const { data: finalTx } = await supabase
+    .from('transactions')
+    .select(
+      `${SAFE_TRANSACTION_PUBLIC_COLUMNS}, vendor_paid_at, anchor_vendor_transfer_id, anchor_fee_transfer_id, anchor_transfer_id, anchor_revenue_transfer_id, transfer_status, fee_transfer_status`
+    )
+    .eq('id', params.transactionId)
+    .maybeSingle();
+
+  return {
+    success: true,
+    statusCode: 200,
+    status: finalTx?.status || 'RELEASED',
+    vendorTransferId: leg1TransferId || undefined,
+    feeTransferId: leg2TransferId || undefined,
+    transferStatus: leg1Status,
+    feeTransferStatus: leg2Status,
+    transaction: finalTx || undefined,
+  };
+}
+
+/**
+ * Automatically continues eligible settlement once a cooling period (payout_available_at) has elapsed,
+ * without requiring the buyer's 6-digit release code to be entered a second time.
+ */
+export async function settleEligibleCoolingOrders(
+  supabaseClient?: ReturnType<typeof getServiceSupabase>
+): Promise<{ checked: number; settled: number; failed: number }> {
+  const supabase = supabaseClient || getServiceSupabase();
+  const nowIso = new Date().toISOString();
+  const isLive = process.env.PAYMENTS_MODE === 'live';
+
+  const { data: candidates, error: selErr } = await supabase
+    .from('transactions')
+    .select('id, vendor_id, vendor_handle')
+    .in('status', ['FUNDS_LOCKED', 'DISPATCHED'])
+    .not('code_verified_at', 'is', null)
+    .lte('payout_available_at', nowIso)
+    .eq('review_hold', false)
+    .eq('order_blocked', false)
+    .limit(50);
+
+  if (selErr) {
+    throw new Error(`Failed querying cooling-ready orders: ${selErr.message}`);
+  }
+
+  let checked = 0;
+  let settled = 0;
+  let failed = 0;
+
+  for (const row of candidates || []) {
+    checked++;
+    const { data: prep, error: prepErr } = await supabase.rpc('rpc_auto_settle_after_cooling', {
+      p_transaction_id: row.id,
+    });
+    if (prepErr || !prep?.success) {
+      failed++;
+      continue;
+    }
+
+    const res = await executeReleaseSettlementLegs({
+      transactionId: row.id,
+      vendorId: prep.vendor_id || row.vendor_id,
+      vendorHandle: prep.vendor_handle || row.vendor_handle,
+      vendorAnchorAccountId: prep.vendor_anchor_account_id,
+      vendorPayoutAmountNaira: Number(prep.vendor_payout_amount),
+      protectionFeeNaira: Number(prep.protection_fee) || 500,
+      isLive,
+      supabaseClient: supabase,
+    });
+
+    if (res.success && res.status === 'RELEASED') {
+      settled++;
+    } else {
+      failed++;
+    }
+  }
+
+  return { checked, settled, failed };
+}
+
+/**
+ * Retries orders stuck in RELEASING or VENDOR_PAID beyond stuck_settlement_minutes using deterministic references
+ * verified through transfer_intents before re-submission.
  */
 export async function retryStuckSettlementLegs(
   supabaseClient?: ReturnType<typeof getServiceSupabase>
@@ -300,63 +618,37 @@ export async function retryStuckSettlementLegs(
       const feeAmt = Number(tx.protection_fee) || 500;
       const vendorAmt = Math.max(0, total - feeAmt);
 
-      let vendorTransferId = tx.anchor_vendor_transfer_id;
-      let feeTransferId = tx.anchor_fee_transfer_id;
-
-      if (tx.status === 'RELEASING' && !vendorTransferId) {
-        if (isLive) {
-          if (!vendorAcc) throw new Error('Vendor Anchor deposit account missing');
-          const resV = await executeAnchorBookTransfer({
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            destinationAccountId: vendorAcc,
-            amount: Math.round(vendorAmt * 100),
-            reason: `Retry Stuck Release Payout (${tx.id.slice(0, 8)})`,
-            reference: tx.leg1_idempotency_key || `leg1_${tx.id}`,
-          });
-          vendorTransferId = resV.transferId;
-        } else {
-          vendorTransferId = `sandbox_retry_leg1_${tx.id}`;
-        }
-        const { error: step1Err } = await supabase.rpc('rpc_finalize_release_step', {
-          p_transaction_id: tx.id,
-          p_step: 'VENDOR_PAID',
-          p_transfer_id: vendorTransferId,
-          p_idempotency_key: tx.leg1_idempotency_key || `leg1_${tx.id}`,
-        });
-        if (step1Err) throw new Error(`rpc_finalize_release_step VENDOR_PAID failed: ${step1Err.message}`);
-      }
-
-      if (!feeTransferId) {
-        if (isLive) {
-          const resF = await executeAnchorBookTransfer({
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            destinationAccountId: RELYVORA_REVENUE_ACCOUNT_ID,
-            amount: Math.round(feeAmt * 100),
-            reason: `Retry Stuck Release Fee (${tx.id.slice(0, 8)})`,
-            reference: tx.leg2_idempotency_key || `leg2_${tx.id}`,
-          });
-          feeTransferId = resF.transferId;
-        } else {
-          feeTransferId = `sandbox_retry_leg2_${tx.id}`;
-        }
-        const { error: step2Err } = await supabase.rpc('rpc_finalize_release_step', {
-          p_transaction_id: tx.id,
-          p_step: 'RELEASED',
-          p_transfer_id: feeTransferId,
-          p_idempotency_key: tx.leg2_idempotency_key || `leg2_${tx.id}`,
-        });
-        if (step2Err) throw new Error(`rpc_finalize_release_step RELEASED failed: ${step2Err.message}`);
-      }
-
-      recovered++;
-      await sendSystemAlert({
-        type: 'STUCK_FUNDS',
-        severity: 'WARNING',
-        title: `Stuck Settlement Leg Recovered (${tx.id.slice(0, 8)})`,
+      const res = await executeReleaseSettlementLegs({
         transactionId: tx.id,
+        vendorId: tx.vendor_id,
         vendorHandle: tx.vendor_handle,
-        details: { previousStatus: tx.status, vendorTransferId, feeTransferId },
-      }).catch(() => {});
+        vendorAnchorAccountId: vendorAcc,
+        vendorPayoutAmountNaira: vendorAmt,
+        protectionFeeNaira: feeAmt,
+        isLive,
+        existingVendorTransferId: tx.anchor_vendor_transfer_id,
+        existingFeeTransferId: tx.anchor_fee_transfer_id,
+        existingStatus: tx.status,
+        supabaseClient: supabase,
+      });
+
+      if (res.success && res.status === 'RELEASED') {
+        recovered++;
+        await sendSystemAlert({
+          type: 'STUCK_FUNDS',
+          severity: 'WARNING',
+          title: `Stuck Settlement Leg Recovered (${tx.id.slice(0, 8)})`,
+          transactionId: tx.id,
+          vendorHandle: tx.vendor_handle,
+          details: {
+            previousStatus: tx.status,
+            vendorTransferId: res.vendorTransferId,
+            feeTransferId: res.feeTransferId,
+          },
+        }).catch(() => {});
+      } else {
+        failed++;
+      }
     } catch (err: any) {
       failed++;
       logError('STUCK_SETTLEMENT_RETRY_FAILED', { transactionId: tx.id, error: err?.message });
@@ -408,7 +700,8 @@ export async function executeBuyerOrderRefund(params: {
   }
 
   const isLive = process.env.PAYMENTS_MODE === 'live';
-  let refundTransferId: string;
+  const fboAccountId = getAnchorFboAccountId();
+  let buyerCounterPartyId = 'sandbox_buyer_cp';
 
   if (isLive) {
     try {
@@ -418,16 +711,9 @@ export async function executeBuyerOrderRefund(params: {
         accountName: dest.accountName || 'Verified Buyer',
         verifyName: false,
       });
-      const nip = await executeAnchorNipTransfer({
-        sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-        counterPartyId: cp.counterPartyId,
-        amount: Math.round(amt * 100),
-        reason: `Relyvora ${params.reasonTag} (${String(params.tx.id).slice(0, 8)})`,
-        reference: params.referenceKey,
-      });
-      refundTransferId = nip.transferId;
+      buyerCounterPartyId = cp.counterPartyId;
     } catch (err: any) {
-      logWarn('BUYER_REFUND_TRANSFER_FAILED', {
+      logWarn('BUYER_REFUND_COUNTERPARTY_FAILED', {
         transactionId: params.tx.id,
         reasonTag: params.reasonTag,
         error: err?.message,
@@ -435,16 +721,44 @@ export async function executeBuyerOrderRefund(params: {
       return {
         success: false,
         statusCode: 502,
-        error: err?.message || 'Anchor refund transfer failed.',
+        error: err?.message || 'Anchor refund counterparty lookup failed.',
       };
     }
-  } else {
-    refundTransferId = `sandbox_${params.reasonTag.toLowerCase()}_${Date.now()}`;
   }
+
+  const refundExec = await executeWithDurableTransferIntent({
+    transactionId: params.tx.id,
+    legType: params.reasonTag === 'VENDOR_CANCEL_REFUND' ? 'CANCEL_REFUND' : 'BUYER_REFUND',
+    reference: params.referenceKey,
+    sourceAccountId: fboAccountId,
+    destinationAccountId: buyerCounterPartyId,
+    counterPartyId: buyerCounterPartyId,
+    amountKobo: Math.round(amt * 100),
+    isLive,
+    reason: `Relyvora ${params.reasonTag} (${String(params.tx.id).slice(0, 8)})`,
+    transferKind: 'NIP',
+    sandboxPrefix: `sandbox_${params.reasonTag.toLowerCase()}`,
+    supabaseClient: supabase,
+  });
+
+  if (!refundExec.success || !refundExec.transferId) {
+    logWarn('BUYER_REFUND_TRANSFER_FAILED', {
+      transactionId: params.tx.id,
+      reasonTag: params.reasonTag,
+      error: refundExec.error,
+    });
+    return {
+      success: false,
+      statusCode: 502,
+      error: refundExec.error || 'Anchor refund transfer failed.',
+    };
+  }
+  const refundTransferId = refundExec.transferId;
 
   const nowIso = new Date().toISOString();
   const patch: Record<string, any> = {
     updated_at: nowIso,
+    refund_transfer_status: refundExec.intentStatus,
   };
   if (params.reasonTag === 'EXCESS_DEPOSIT_REFUND' || params.reasonTag === 'LATE_DEPOSIT_REFUND') {
     patch.excess_refund_amount = amt;

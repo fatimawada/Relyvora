@@ -629,6 +629,8 @@ async function main() {
         body: JSON.stringify({
           storeName: 'Lagos Craft Goods',
           phoneNumber: '08011112233',
+          acceptedTerms: true,
+          privacyAcknowledged: true,
         }),
       })
     );

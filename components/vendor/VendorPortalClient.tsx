@@ -151,6 +151,8 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [isCreateLinkOpen, setIsCreateLinkOpen] = useState(false);
   const [itemName, setItemName] = useState('');
   const [itemPriceInput, setItemPriceInput] = useState('');
+  const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
+  const [deliveryIncludedInPrice, setDeliveryIncludedInPrice] = useState(false);
   const [deliveryType, setDeliveryType] = useState<'same_city' | 'interstate'>('same_city');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [buyerWhatsappConsent, setBuyerWhatsappConsent] = useState(false);
@@ -165,9 +167,14 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
 
   const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 
-  const pricing = useMemo(() => {
-    return calculatePricing(itemPriceInput);
+  const itemOnlyPrice = useMemo(() => {
+    const cleaned = String(itemPriceInput || '').replace(/[^0-9.]/g, '');
+    return Math.max(0, parseFloat(cleaned) || 0);
   }, [itemPriceInput]);
+
+  const pricing = useMemo(() => {
+    return calculatePricing(itemOnlyPrice, deliveryIncludedInPrice ? 0 : deliveryFeeInput);
+  }, [itemOnlyPrice, deliveryFeeInput, deliveryIncludedInPrice]);
 
   const getVendorAuthHeaders = async (): Promise<Record<string, string>> => {
     const { data } = await supabase.auth.getSession();
@@ -345,8 +352,9 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           itemName: itemName.trim(),
-          itemPrice: pricing.itemPrice,
+          itemPrice: itemOnlyPrice,
           deliveryFee: pricing.deliveryFee,
+          deliveryIncludedInPrice,
           deliveryType,
           buyerPhone: buyerPhone.trim() || null,
           buyerWhatsappConsent,
@@ -360,6 +368,8 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         setBuyerWhatsappConsent(false);
         setItemName('');
         setItemPriceInput('');
+        setDeliveryFeeInput('');
+        setDeliveryIncludedInPrice(false);
         setBuyerPhone('');
         setBuyerNotes('');
         if (json.whatsapp_error) {
@@ -856,6 +866,46 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
               </div>
             </div>
 
+            <div className="bg-site border border-border rounded-2xl p-4 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-main">
+                  Delivery fee handling
+                </label>
+                <label className="inline-flex items-center gap-2 text-xs text-main cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={deliveryIncludedInPrice}
+                    onChange={(e) => {
+                      const included = e.target.checked;
+                      setDeliveryIncludedInPrice(included);
+                      if (included) setDeliveryFeeInput('');
+                    }}
+                    className="h-4 w-4 rounded border-border text-accent focus:ring-accent cursor-pointer"
+                  />
+                  <span>Delivery already included in agreed item price above</span>
+                </label>
+              </div>
+              {!deliveryIncludedInPrice && (
+                <div>
+                  <label className="block text-[11px] font-semibold text-muted mb-1">
+                    Separate agreed delivery fee (₦, optional)
+                  </label>
+                  <div className="relative">
+                    <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted font-bold text-sm">₦</span>
+                    <input
+                      type="number"
+                      min="0"
+                      step="100"
+                      value={deliveryFeeInput}
+                      onChange={(e) => setDeliveryFeeInput(e.target.value)}
+                      placeholder="0 if free or no extra delivery charge"
+                      className="w-full bg-surface border border-border rounded-xl pl-8 pr-3.5 py-2 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
             <div>
               <label className="block text-xs font-semibold text-main mb-1.5 flex items-center gap-1.5">
                 <Truck className="w-3.5 h-3.5 text-accent" />
@@ -950,11 +1000,17 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
             <div className="bg-site border border-border rounded-2xl p-4 space-y-2">
               <div className="flex items-center justify-between text-xs text-muted">
                 <span>Item price</span>
-                <span className="font-semibold text-main">{formatNaira(pricing.itemPrice)}</span>
+                <span className="font-semibold text-main">{formatNaira(itemOnlyPrice)}</span>
               </div>
+              {(pricing.deliveryFee ?? 0) > 0 && (
+                <div className="flex items-center justify-between text-xs text-muted">
+                  <span>Agreed delivery fee</span>
+                  <span className="font-semibold text-main">{formatNaira(pricing.deliveryFee ?? 0)}</span>
+                </div>
+              )}
               <div className="flex items-center justify-between text-xs text-muted">
                 <span className="flex items-center gap-1">
-                  <span>Protection fee (3%)</span>
+                  <span>Protection fee (3%, paid by buyer)</span>
                   <span title={`Minimum fee is ${formatNaira(MINIMUM_PROTECTION_FEE)}`}>
                     <Info className="w-3.5 h-3.5 text-muted" />
                   </span>
@@ -966,6 +1022,10 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                 <span className="text-base font-heading font-bold text-main">
                   {formatNaira(pricing.totalAmount)}
                 </span>
+              </div>
+              <div className="flex items-center justify-between text-[11px] text-muted">
+                <span>Seller receives on successful completion</span>
+                <span className="font-semibold text-main">{formatNaira(pricing.itemPrice)}</span>
               </div>
             </div>
 
@@ -1006,7 +1066,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                 <Check className="w-4 h-4 text-accent" />
                 <span>Payment link ready</span>
               </div>
-              <StatusBadge status={generatedTx.status} size="sm" />
+              <StatusBadge status={generatedTx.status} transaction={generatedTx} size="sm" />
             </div>
 
             {whatsappNotice && (
@@ -1104,7 +1164,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   <div className="space-y-1.5 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-semibold text-sm text-main">{tx.item_name}</span>
-                      <StatusBadge status={tx.status} size="sm" />
+                      <StatusBadge status={tx.status} transaction={tx} size="sm" />
                     </div>
                     <p className="text-xs text-muted">
                       <strong className="text-main">{summary.statusLabel}:</strong> {summary.nextStep}

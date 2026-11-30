@@ -10,11 +10,60 @@
 
 export const ANCHOR_SANDBOX_BASE_URL = 'https://api.sandbox.getanchor.co/api/v1';
 
-// Known Relyvora Organization Deposit Accounts in Anchor Sandbox
-export const RELYVORA_REVENUE_ACCOUNT_ID = '179319298154240-anc_acc';
-export const RELYVORA_FBO_ACCOUNT_ID = '179319298212541-anc_acc';
-export const RELYVORA_SETTLEMENT_ACCOUNT_ID = '179319298037338-anc_acc';
-export const RELYVORA_MASTER_ACCOUNT_ID = '179319298095639-anc_acc';
+// Sandbox-only Relyvora Organization Deposit Accounts (NEVER used when PAYMENTS_MODE=live)
+const ANCHOR_SANDBOX_ORG_ACCOUNTS = {
+  REVENUE: '179319298154240-anc_acc',
+  FBO: '179319298212541-anc_acc',
+  SETTLEMENT: '179319298037338-anc_acc',
+  MASTER: '179319298095639-anc_acc',
+} as const;
+
+const KNOWN_SANDBOX_ORG_ACCOUNT_SET = new Set<string>(Object.values(ANCHOR_SANDBOX_ORG_ACCOUNTS));
+
+export type AnchorOrgAccountRole = 'FBO' | 'REVENUE' | 'SETTLEMENT' | 'MASTER';
+
+function resolveAnchorOrgAccountId(role: AnchorOrgAccountRole): string {
+  const mode = (process.env.PAYMENTS_MODE || 'sandbox').toLowerCase().trim();
+  const envMap: Record<AnchorOrgAccountRole, string | undefined> = {
+    FBO: process.env.ANCHOR_FBO_ACCOUNT_ID,
+    REVENUE: process.env.ANCHOR_REVENUE_ACCOUNT_ID,
+    SETTLEMENT: process.env.ANCHOR_SETTLEMENT_ACCOUNT_ID,
+    MASTER: process.env.ANCHOR_MASTER_ACCOUNT_ID,
+  };
+  const configured = (envMap[role] || '').trim();
+
+  if (mode === 'live') {
+    if (!configured) {
+      throw new Error(
+        `Anchor production configuration missing: ANCHOR_${role}_ACCOUNT_ID is required when PAYMENTS_MODE=live.`
+      );
+    }
+    if (KNOWN_SANDBOX_ORG_ACCOUNT_SET.has(configured)) {
+      throw new Error(
+        `Anchor configuration mismatch: ANCHOR_${role}_ACCOUNT_ID matches a sandbox account ID while PAYMENTS_MODE=live.`
+      );
+    }
+    return configured;
+  }
+
+  return configured || ANCHOR_SANDBOX_ORG_ACCOUNTS[role];
+}
+
+export function getAnchorFboAccountId(): string {
+  return resolveAnchorOrgAccountId('FBO');
+}
+
+export function getAnchorRevenueAccountId(): string {
+  return resolveAnchorOrgAccountId('REVENUE');
+}
+
+export function getAnchorSettlementAccountId(): string {
+  return resolveAnchorOrgAccountId('SETTLEMENT');
+}
+
+export function getAnchorMasterAccountId(): string {
+  return resolveAnchorOrgAccountId('MASTER');
+}
 
 export interface AnchorErrorDetail {
   title?: string;
@@ -46,6 +95,8 @@ export function isAnchorLiveCredentialsConfigured(): {
   const key = (process.env.ANCHOR_SECRET_KEY || '').trim();
   const baseUrl = (process.env.ANCHOR_BASE_URL || '').trim();
   const webhookSecret = (process.env.ANCHOR_WEBHOOK_SECRET || '').trim();
+  const fboId = (process.env.ANCHOR_FBO_ACCOUNT_ID || '').trim();
+  const revId = (process.env.ANCHOR_REVENUE_ACCOUNT_ID || '').trim();
 
   if (!key) {
     return {
@@ -69,6 +120,18 @@ export function isAnchorLiveCredentialsConfigured(): {
     return {
       ok: false,
       error: 'Anchor production credentials are missing: ANCHOR_WEBHOOK_SECRET is not configured.',
+    };
+  }
+  if (!fboId || !revId) {
+    return {
+      ok: false,
+      error: 'Anchor production org accounts are missing: ANCHOR_FBO_ACCOUNT_ID and ANCHOR_REVENUE_ACCOUNT_ID are required.',
+    };
+  }
+  if (KNOWN_SANDBOX_ORG_ACCOUNT_SET.has(fboId) || KNOWN_SANDBOX_ORG_ACCOUNT_SET.has(revId)) {
+    return {
+      ok: false,
+      error: 'Anchor production org account mismatch: sandbox account IDs cannot be used in live mode.',
     };
   }
   return { ok: true };
@@ -518,11 +581,12 @@ export async function createAnchorDepositAccount(
         response.status === 400 &&
         /does not meet the kyc requirements/i.test(errSummary)
       ) {
+        const sandboxFboId = getAnchorFboAccountId();
         return {
-          accountId: RELYVORA_FBO_ACCOUNT_ID,
+          accountId: sandboxFboId,
           raw: {
             data: {
-              id: RELYVORA_FBO_ACCOUNT_ID,
+              id: sandboxFboId,
               type: 'DepositAccount',
               attributes: {
                 status: 'ACTIVE',
@@ -601,7 +665,7 @@ export async function createAnchorCollectionAccount(
   const baseUrl = getAnchorBaseUrl();
   const headers = getAnchorHeaders();
 
-  const settlementAccountId = options.settlementAccountId || RELYVORA_SETTLEMENT_ACCOUNT_ID;
+  const settlementAccountId = options.settlementAccountId || getAnchorSettlementAccountId();
 
   const payload = {
     data: {
@@ -694,7 +758,7 @@ export interface AnchorTransferResponse {
  */
 export async function executeAnchorBookTransfer(
   input: BookTransferInput
-): Promise<{ transferId: string; raw: AnchorTransferResponse }> {
+): Promise<{ transferId: string; providerStatus: string; raw: AnchorTransferResponse }> {
   const baseUrl = getAnchorBaseUrl();
   const headers = getAnchorHeaders();
 
@@ -741,7 +805,8 @@ export async function executeAnchorBookTransfer(
     }
 
     const transferId = data?.data?.id;
-    return { transferId, raw: data as AnchorTransferResponse };
+    const providerStatus = String(data?.data?.attributes?.status || 'PENDING').toUpperCase();
+    return { transferId, providerStatus, raw: data as AnchorTransferResponse };
   } catch (error) {
     if (error instanceof AnchorApiError) throw error;
     throw new Error(`Failed to execute Anchor book transfer: ${error instanceof Error ? error.message : String(error)}`);
@@ -749,21 +814,66 @@ export async function executeAnchorBookTransfer(
 }
 
 /**
- * Escrow Release & Revenue Split:
- * Routes 97% of totalAmount to vendor wallet, 3% to Relyvora revenue account.
- * 
- * @param sourceAccountId Escrow/FBO account where buyer funds are locked
- * @param vendorAccountId Vendor's permanent Anchor wallet account
- * @param relyvoraRevenueAccountId Relyvora's platform revenue account
- * @param totalAmount Total transaction amount (in Naira by default, or Kobo if isKobo: true)
+ * Queries Anchor transfer status (`GET /transfers/{transferId}`).
+ * Pending provider schema/endpoint verification for production transfer confirmation.
+ */
+export async function getAnchorTransferStatus(transferId: string): Promise<{
+  verified: boolean;
+  providerStatus: 'SUCCESS' | 'PENDING' | 'FAILED' | 'REVERSED' | 'UNKNOWN';
+  raw?: AnchorTransferResponse;
+  error?: string;
+}> {
+  if (!transferId || transferId.startsWith('sandbox_')) {
+    return { verified: true, providerStatus: 'SUCCESS' };
+  }
+  const baseUrl = getAnchorBaseUrl();
+  const headers = getAnchorHeaders();
+  try {
+    const response = await fetch(`${baseUrl}/transfers/${encodeURIComponent(transferId)}`, {
+      method: 'GET',
+      headers,
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      return {
+        verified: false,
+        providerStatus: 'UNKNOWN',
+        error: `HTTP ${response.status}`,
+      };
+    }
+    const rawStatus = String(data?.data?.attributes?.status || '').toUpperCase();
+    const mapped: 'SUCCESS' | 'PENDING' | 'FAILED' | 'REVERSED' | 'UNKNOWN' =
+      rawStatus === 'SUCCESS' || rawStatus === 'COMPLETED' || rawStatus === 'SETTLED'
+        ? 'SUCCESS'
+        : rawStatus === 'PENDING' || rawStatus === 'PROCESSING' || rawStatus === 'QUEUED'
+          ? 'PENDING'
+          : rawStatus === 'FAILED'
+            ? 'FAILED'
+            : rawStatus === 'REVERSED'
+              ? 'REVERSED'
+              : 'UNKNOWN';
+    return { verified: true, providerStatus: mapped, raw: data as AnchorTransferResponse };
+  } catch (err: any) {
+    return {
+      verified: false,
+      providerStatus: 'UNKNOWN',
+      error: err?.message || 'Failed querying Anchor transfer status',
+    };
+  }
+}
+
+/**
+ * Legacy unused helper retained only for reference; superseded by calculatePricing + release route.
+ * Do not use in production paths.
  */
 export async function releaseEscrowFunds(
   sourceAccountId: string,
   vendorAccountId: string,
-  relyvoraRevenueAccountId: string = RELYVORA_REVENUE_ACCOUNT_ID,
+  relyvoraRevenueAccountId: string | undefined,
   totalAmount: number,
   options: { isKobo?: boolean; referencePrefix?: string } = {}
 ) {
+  const revAccId = relyvoraRevenueAccountId || getAnchorRevenueAccountId();
   // Convert to Kobo if amount is passed in Naira (Anchor amounts are in Kobo)
   const amountInKobo = options.isKobo ? totalAmount : Math.round(totalAmount * 100);
 
@@ -788,7 +898,7 @@ export async function releaseEscrowFunds(
   // 2. Transfer 3% to Relyvora Revenue
   const revenueTransfer = await executeAnchorBookTransfer({
     sourceAccountId,
-    destinationAccountId: relyvoraRevenueAccountId,
+    destinationAccountId: revAccId,
     amount: feeAmountKobo,
     reason: `Relyvora Escrow Protection Fee (3% Platform Revenue) - Ref ${prefix}`,
     reference: `${prefix}_rev`,
@@ -898,7 +1008,7 @@ export interface NipTransferInput {
  */
 export async function executeAnchorNipTransfer(
   input: NipTransferInput
-): Promise<{ transferId: string; raw: AnchorTransferResponse }> {
+): Promise<{ transferId: string; providerStatus: string; raw: AnchorTransferResponse }> {
   const baseUrl = getAnchorBaseUrl();
   const headers = getAnchorHeaders();
 
@@ -945,7 +1055,8 @@ export async function executeAnchorNipTransfer(
     }
 
     const transferId = data?.data?.id;
-    return { transferId, raw: data as AnchorTransferResponse };
+    const providerStatus = String(data?.data?.attributes?.status || 'PENDING').toUpperCase();
+    return { transferId, providerStatus, raw: data as AnchorTransferResponse };
   } catch (error) {
     if (error instanceof AnchorApiError) throw error;
     throw new Error(`Failed to execute Anchor NIP transfer: ${error instanceof Error ? error.message : String(error)}`);

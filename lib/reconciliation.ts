@@ -24,7 +24,7 @@
 
 import { getServiceSupabase } from './supabaseServer';
 import { sendSystemAlert } from './alerts';
-import { getAnchorAccountBalance, RELYVORA_FBO_ACCOUNT_ID } from './anchor';
+import { getAnchorAccountBalance, getAnchorFboAccountId } from './anchor';
 
 export type ReconciliationIssueType = 
   | 'MISSING_DEPOSIT_LEDGER'
@@ -260,8 +260,9 @@ export async function runDailyReconciliation(
   const expectedEscrowBalance = totalDeposited - totalPaidToVendors - totalPlatformFees - totalRefundedToBuyers;
   let anchorBalance: DailyReconciliationResult['anchorBalance'] = null;
 
+  const fboAccountId = getAnchorFboAccountId();
   try {
-    const anchorData = await getAnchorAccountBalance(RELYVORA_FBO_ACCOUNT_ID);
+    const anchorData = await getAnchorAccountBalance(fboAccountId);
     if (anchorData?.availableBalance !== undefined) {
       const availableBalanceNaira = anchorData.availableBalance / 100;
       const variance = Math.abs(expectedEscrowBalance - availableBalanceNaira);
@@ -276,7 +277,7 @@ export async function runDailyReconciliation(
 
       if (!isBalanced) {
         issues.push({
-          transactionId: 'FBO_ESCROW_VAULT',
+          transactionId: 'FBO_ESCROW_ACCOUNT',
           type: 'FBO_BALANCE_MISMATCH',
           severity: 'CRITICAL',
           status: 'MISMATCH',
@@ -294,7 +295,7 @@ export async function runDailyReconciliation(
             severity: 'CRITICAL',
             title: `FBO ESCROW BALANCE MISMATCH: Variance of ₦${variance.toLocaleString()}`,
             details: {
-              api: `GET /accounts/${RELYVORA_FBO_ACCOUNT_ID}`,
+              api: `GET /accounts/${fboAccountId}`,
               expectedEscrowBalance,
               actualAnchorBalance: availableBalanceNaira,
               variance,
@@ -307,7 +308,7 @@ export async function runDailyReconciliation(
     }
   } catch (err: any) {
     // If Anchor API call fails: report FAILED_TO_VERIFY with CRITICAL alert, NEVER a pass
-    console.error(`Anchor FBO balance verification failed via GET /accounts/${RELYVORA_FBO_ACCOUNT_ID}:`, err.message);
+    console.error(`Anchor FBO balance verification failed via GET /accounts/${fboAccountId}:`, err.message);
     anchorBalance = {
       availableBalanceNaira: 0,
       expectedEscrowBalance,
@@ -318,13 +319,13 @@ export async function runDailyReconciliation(
     };
 
     issues.push({
-      transactionId: 'FBO_ESCROW_VAULT',
+      transactionId: 'FBO_ESCROW_ACCOUNT',
       type: 'FAILED_TO_VERIFY',
       severity: 'CRITICAL',
       status: 'FAILED_TO_VERIFY',
-      message: `Anchor FBO balance verification failed via GET /accounts/${RELYVORA_FBO_ACCOUNT_ID}: ${err.message || 'API request failed'}. Escalated as CRITICAL audit failure.`,
+      message: `Anchor FBO balance verification failed via GET /accounts/${fboAccountId}: ${err.message || 'API request failed'}. Escalated as CRITICAL audit failure.`,
       details: {
-        api: `GET /accounts/${RELYVORA_FBO_ACCOUNT_ID}`,
+        api: `GET /accounts/${fboAccountId}`,
         error: err.message,
         expectedEscrowBalance,
       },
@@ -336,7 +337,7 @@ export async function runDailyReconciliation(
         severity: 'CRITICAL',
         title: 'CRITICAL: Anchor FBO Balance Audit FAILED_TO_VERIFY',
         details: {
-          api: `GET /accounts/${RELYVORA_FBO_ACCOUNT_ID}`,
+          api: `GET /accounts/${fboAccountId}`,
           error: err.message || 'API request failed',
           expectedEscrowBalance,
         },

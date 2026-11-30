@@ -8,6 +8,7 @@
 
 import { getServiceSupabase } from './supabaseServer';
 import { sendSystemAlert } from './alerts';
+import { isLiveMode } from './paymentsMode';
 
 export const DEFAULT_MAX_ORDER_NGN: number | null = null;
 export const DEFAULT_MAX_DAILY_VENDOR_VOLUME_NGN: number | null = null;
@@ -425,9 +426,23 @@ export function computeVendorEffectiveTierLimits(params: {
     rawTier === 'TRUSTED' || rawTier === 'ESTABLISHED' ? rawTier : 'NEW';
   const capOverrideUnlimited = Boolean(params.capOverrideUnlimited);
 
-  // Only TRUSTED tier or explicit admin cap_override_unlimited lifts tier caps completely.
-  // Sales count alone NEVER removes caps; NEW -> ESTABLISHED requires sales + days + 0 disputes.
+  // Only TRUSTED tier or explicit admin cap_override_unlimited lifts tier caps in sandbox;
+  // in live mode, caps remain bounded by provider-approved limits or ESTABLISHED ceilings.
   if (capOverrideUnlimited || tier === 'TRUSTED') {
+    if (isLiveMode()) {
+      const providerApprovedOrderCap = parseNullableLimit(process.env.PROVIDER_APPROVED_MAX_ORDER_NGN);
+      const providerApprovedDailyCap = parseNullableLimit(process.env.PROVIDER_APPROVED_DAILY_VOLUME_NGN);
+      const fallbackLiveOrderCap = params.tierConfig.tiers.ESTABLISHED?.per_order_cap_ngn ?? 10000000;
+      const fallbackLiveDailyCap = params.tierConfig.tiers.ESTABLISHED?.daily_volume_cap_ngn ?? 20000000;
+      const liveOrderCap = params.globalMaxOrderNgn ?? providerApprovedOrderCap ?? fallbackLiveOrderCap;
+      const liveDailyCap = params.globalMaxDailyNgn ?? providerApprovedDailyCap ?? fallbackLiveDailyCap;
+      return {
+        tier,
+        perOrderCapNgn: liveOrderCap,
+        dailyVolumeCapNgn: liveDailyCap,
+        capOverrideUnlimited: Boolean(providerApprovedOrderCap && capOverrideUnlimited),
+      };
+    }
     return {
       tier,
       perOrderCapNgn: params.globalMaxOrderNgn,
@@ -557,6 +572,7 @@ export interface OrderSafetyValidation {
     completed_orders_count?: number;
     disputes_count?: number;
     first_order_at?: string | null;
+    terms_version?: string | null;
   };
 }
 
@@ -759,6 +775,7 @@ export async function resolveAndValidateVendorServer(params: {
       ),
       disputes_count: Number(vendor.disputes_count || 0),
       first_order_at: vendor.first_order_at ?? null,
+      terms_version: vendor.terms_version ?? null,
     },
   };
 }

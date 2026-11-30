@@ -11,11 +11,11 @@ import {
 import { resolveVerifiedRefundDestination } from '@/lib/refundDestination';
 import {
   createAnchorCounterParty,
-  executeAnchorBookTransfer,
-  executeAnchorNipTransfer,
-  RELYVORA_FBO_ACCOUNT_ID,
-  RELYVORA_REVENUE_ACCOUNT_ID,
+  getAnchorFboAccountId,
+  getAnchorRevenueAccountId,
 } from '@/lib/anchor';
+import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
+import { sendDisputeOpenedOrUpdatedWhatsapp } from '@/lib/whatsapp';
 
 export async function POST(request: NextRequest) {
   try {
@@ -47,6 +47,7 @@ export async function POST(request: NextRequest) {
       overrideConfirmed = false,
       overrideBuyerRefund,
       overrideVendorPayout,
+      refundClassification,
       typedConfirmation,
     } = body;
 
@@ -75,8 +76,9 @@ export async function POST(request: NextRequest) {
       p_resolution_notes: (resolutionNotes || '').trim(),
       p_override_reason: overrideReason ? overrideReason.trim() : null,
       p_override_confirmed: Boolean(overrideConfirmed),
-      p_override_buyer_refund: overrideBuyerRefund !== undefined ? Number(overrideBuyerRefund) : null,
-      p_override_vendor_payout: overrideVendorPayout !== undefined ? Number(overrideVendorPayout) : null,
+      p_override_buyer_refund: overrideBuyerRefund !== undefined && overrideBuyerRefund !== null ? Number(overrideBuyerRefund) : null,
+      p_override_vendor_payout: overrideVendorPayout !== undefined && overrideVendorPayout !== null ? Number(overrideVendorPayout) : null,
+      p_refund_classification: refundClassification ? String(refundClassification).trim() : null,
     });
 
     if (prepError) {
@@ -101,11 +103,13 @@ export async function POST(request: NextRequest) {
       vendor_payout_amount: vendorAmt,
       relyvora_fee: feeAmt,
       resolution_action: resolutionAction,
+      refund_classification: resolvedClassification,
       scenario_name: scenarioName,
       refund_destination_account: refundDestAcc,
       refund_destination_bank: refundDestBank,
       existing_refund_transfer_id: existingRefundId,
       existing_payout_transfer_id: existingPayoutId,
+      existing_fee_transfer_id: existingFeeId,
     } = prepResult;
 
     const confirmAction =
@@ -138,7 +142,10 @@ export async function POST(request: NextRequest) {
     // 3. Enforce verified refund destination before initiating any buyer refund leg
     let refundTransferId = existingRefundId || null;
     let payoutTransferId = existingPayoutId || null;
+    let feeTransferId = existingFeeId || null;
     const isLive = process.env.PAYMENTS_MODE === 'live';
+    const fboAccountId = getAnchorFboAccountId();
+    const revenueAccountId = getAnchorRevenueAccountId();
 
     if (buyerAmt > 0 && !refundTransferId) {
       const { data: txForRefund } = await supabase
@@ -171,6 +178,7 @@ export async function POST(request: NextRequest) {
       }
 
       const buyerIdempotencyKey = `dispute_refund_${transactionId}`;
+      let buyerCounterPartyId = 'sandbox_buyer_cp';
       if (isLive) {
         try {
           const cpResult = await createAnchorCounterParty({
@@ -179,31 +187,50 @@ export async function POST(request: NextRequest) {
             accountName: resolvedDest.accountName || 'Verified Buyer',
             verifyName: false,
           });
-
-          const nipResult = await executeAnchorNipTransfer({
-            amount: Math.round(buyerAmt * 100),
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            counterPartyId: cpResult.counterPartyId,
-            reason: `Relyvora Escrow Dispute Refund (${transactionId.substring(0, 8)})`,
-            reference: buyerIdempotencyKey,
-          });
-          refundTransferId = nipResult.transferId;
-        } catch (legErr: any) {
-          console.error(`Buyer refund transfer failed for ${transactionId}:`, legErr);
+          buyerCounterPartyId = cpResult.counterPartyId;
+        } catch (cpErr: any) {
           return NextResponse.json({
             success: false,
             status: 'RESOLVING',
-            error: `Buyer refund transfer failed: ${legErr.message || 'Anchor transfer error'}. Transaction remains in RESOLVING state. Retry to resume missing leg.`,
-            completedLegs: { refund: false, payout: Boolean(payoutTransferId) },
+            error: `Buyer refund counterparty registration failed: ${cpErr?.message || 'Anchor error'}. Transaction remains in RESOLVING state.`,
+            completedLegs: { refund: false, payout: Boolean(payoutTransferId), fee: Boolean(feeTransferId) },
           }, { status: 502 });
         }
-      } else {
-        refundTransferId = `sandbox_refund_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
       }
+
+      const refundExec = await executeWithDurableTransferIntent({
+        transactionId,
+        legType: 'DISPUTE_REFUND',
+        reference: buyerIdempotencyKey,
+        sourceAccountId: fboAccountId,
+        destinationAccountId: buyerCounterPartyId,
+        counterPartyId: buyerCounterPartyId,
+        amountKobo: Math.round(buyerAmt * 100),
+        isLive,
+        reason: `Relyvora Dispute Refund (${transactionId.substring(0, 8)})`,
+        transferKind: 'NIP',
+        sandboxPrefix: 'sandbox_refund',
+        supabaseClient: supabase,
+      });
+
+      if (!refundExec.success || !refundExec.transferId) {
+        return NextResponse.json({
+          success: false,
+          status: 'RESOLVING',
+          transferStatus: refundExec.intentStatus,
+          error: `Buyer refund transfer ${refundExec.intentStatus}: ${refundExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
+          completedLegs: { refund: false, payout: Boolean(payoutTransferId), fee: Boolean(feeTransferId) },
+        }, { status: 502 });
+      }
+
+      refundTransferId = refundExec.transferId;
 
       const { error: rfUpdErr } = await supabase
         .from('transactions')
-        .update({ refund_transfer_id: refundTransferId })
+        .update({
+          refund_transfer_id: refundTransferId,
+          refund_transfer_status: refundExec.intentStatus,
+        })
         .eq('id', transactionId);
       if (rfUpdErr) {
         return NextResponse.json(
@@ -214,50 +241,133 @@ export async function POST(request: NextRequest) {
     }
 
     // 3b. Execute Vendor Payout Leg (if vendorAmt > 0 and not already executed)
+    // CRITICAL SAFETY: NEVER substitute RELYVORA_REVENUE_ACCOUNT_ID for a missing seller payout account!
     if (vendorAmt > 0 && !payoutTransferId) {
       const vendorIdempotencyKey = `dispute_payout_${transactionId}`;
-      if (isLive) {
-        try {
-          const { data: txWithVendor, error: vFetchErr } = await supabase
-            .from('transactions')
-            .select('vendor_id, vendors(anchor_deposit_account_id)')
-            .eq('id', transactionId)
-            .single();
+      const { data: txWithVendor, error: vFetchErr } = await supabase
+        .from('transactions')
+        .select('vendor_id, vendor_handle, vendors(anchor_deposit_account_id)')
+        .eq('id', transactionId)
+        .single();
 
-          if (vFetchErr) {
-            throw new Error(`Vendor deposit lookup failed: ${vFetchErr.message}`);
-          }
-
-          const vendorDepositAcc = (txWithVendor?.vendors as any)?.anchor_deposit_account_id || RELYVORA_REVENUE_ACCOUNT_ID;
-
-          const bookResult = await executeAnchorBookTransfer({
-            amount: Math.round(vendorAmt * 100),
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            destinationAccountId: vendorDepositAcc,
-            reason: `Relyvora Escrow Dispute Settlement (${transactionId.substring(0, 8)})`,
-            reference: vendorIdempotencyKey,
-          });
-          payoutTransferId = bookResult.transferId;
-        } catch (legErr: any) {
-          console.error(`Vendor payout transfer failed for ${transactionId}:`, legErr);
-          return NextResponse.json({
-            success: false,
-            status: 'RESOLVING',
-            error: `Vendor payout transfer failed: ${legErr.message || 'Anchor transfer error'}. Transaction remains in RESOLVING state. Retry to resume missing leg.`,
-            completedLegs: { refund: Boolean(refundTransferId), payout: false },
-          }, { status: 502 });
-        }
-      } else {
-        payoutTransferId = `sandbox_payout_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
+      if (vFetchErr) {
+        return NextResponse.json({
+          success: false,
+          status: 'RESOLVING',
+          error: `Vendor deposit lookup failed: ${vFetchErr.message}. Settlement obligation remains preserved in RESOLVING.`,
+        }, { status: 500 });
       }
+
+      const rawVendorDepositAcc = (txWithVendor?.vendors as any)?.anchor_deposit_account_id;
+      const vendorDepositAcc =
+        typeof rawVendorDepositAcc === 'string' && rawVendorDepositAcc.trim()
+          ? rawVendorDepositAcc.trim()
+          : null;
+
+      if (!vendorDepositAcc || vendorDepositAcc === revenueAccountId) {
+        await sendSystemAlert({
+          type: 'PAYOUT_FAILURE',
+          severity: 'CRITICAL',
+          title: 'Missing Seller Settlement Account During Dispute Resolution (Transfer Blocked)',
+          transactionId,
+          vendorHandle: txWithVendor?.vendor_handle,
+          details: {
+            vendorId: txWithVendor?.vendor_id,
+            vendorAmt,
+            reason: 'Seller anchor_deposit_account_id is missing or invalid; never substituted with revenue account.',
+          },
+        }).catch(() => {});
+
+        return NextResponse.json({
+          success: false,
+          code: 'VENDOR_PAYOUT_ACCOUNT_MISSING',
+          status: 'RESOLVING',
+          error: 'Seller verified settlement destination account is missing. Settlement obligation is preserved in RESOLVING and requires authorised resolution.',
+          completedLegs: { refund: Boolean(refundTransferId), payout: false, fee: Boolean(feeTransferId) },
+        }, { status: 422 });
+      }
+
+      const payoutExec = await executeWithDurableTransferIntent({
+        transactionId,
+        legType: 'DISPUTE_PAYOUT',
+        reference: vendorIdempotencyKey,
+        sourceAccountId: fboAccountId,
+        destinationAccountId: vendorDepositAcc,
+        amountKobo: Math.round(vendorAmt * 100),
+        isLive,
+        reason: `Relyvora Dispute Settlement (${transactionId.substring(0, 8)})`,
+        transferKind: 'BOOK',
+        sandboxPrefix: 'sandbox_payout',
+        supabaseClient: supabase,
+      });
+
+      if (!payoutExec.success || !payoutExec.transferId) {
+        return NextResponse.json({
+          success: false,
+          status: 'RESOLVING',
+          transferStatus: payoutExec.intentStatus,
+          error: `Vendor payout transfer ${payoutExec.intentStatus}: ${payoutExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
+          completedLegs: { refund: Boolean(refundTransferId), payout: false, fee: Boolean(feeTransferId) },
+        }, { status: 502 });
+      }
+
+      payoutTransferId = payoutExec.transferId;
 
       const { error: poUpdErr } = await supabase
         .from('transactions')
-        .update({ payout_transfer_id: payoutTransferId })
+        .update({
+          payout_transfer_id: payoutTransferId,
+          transfer_status: payoutExec.intentStatus,
+        })
         .eq('id', transactionId);
       if (poUpdErr) {
         return NextResponse.json(
           { success: false, error: `Failed saving payout transfer reference: ${poUpdErr.message}` },
+          { status: 500 }
+        );
+      }
+    }
+
+    // 3c. Execute Retained Protection Fee Leg (if feeAmt > 0 and not already transferred)
+    if (feeAmt > 0 && !feeTransferId) {
+      const feeIdempotencyKey = `dispute_fee_${transactionId}`;
+      const feeExec = await executeWithDurableTransferIntent({
+        transactionId,
+        legType: 'DISPUTE_FEE',
+        reference: feeIdempotencyKey,
+        sourceAccountId: fboAccountId,
+        destinationAccountId: revenueAccountId,
+        amountKobo: Math.round(feeAmt * 100),
+        isLive,
+        reason: `Relyvora Retained Fee (${transactionId.substring(0, 8)})`,
+        transferKind: 'BOOK',
+        sandboxPrefix: 'sandbox_fee',
+        supabaseClient: supabase,
+      });
+
+      if (!feeExec.success || !feeExec.transferId) {
+        return NextResponse.json({
+          success: false,
+          status: 'RESOLVING',
+          transferStatus: feeExec.intentStatus,
+          error: `Platform fee transfer ${feeExec.intentStatus}: ${feeExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
+          completedLegs: { refund: Boolean(refundTransferId), payout: Boolean(payoutTransferId), fee: false },
+        }, { status: 502 });
+      }
+
+      feeTransferId = feeExec.transferId;
+
+      const { error: feeUpdErr } = await supabase
+        .from('transactions')
+        .update({
+          anchor_fee_transfer_id: feeTransferId,
+          fee_transfer_status: feeExec.intentStatus,
+          retained_fee_transferred: true,
+        })
+        .eq('id', transactionId);
+      if (feeUpdErr) {
+        return NextResponse.json(
+          { success: false, error: `Failed saving fee transfer reference: ${feeUpdErr.message}` },
           { status: 500 }
         );
       }
@@ -279,6 +389,7 @@ export async function POST(request: NextRequest) {
       p_override_reason: overrideReason || null,
       p_override_confirmed: Boolean(overrideConfirmed),
       p_ip_address: clientIp,
+      p_anchor_fee_transfer_id: feeTransferId,
     });
 
     if (finalError) {
@@ -336,7 +447,7 @@ export async function POST(request: NextRequest) {
 
     const { data: resolvedTxMeta } = await supabase
       .from('transactions')
-      .select('vendor_id')
+      .select('vendor_id, vendor_handle, item_name, buyer_phone')
       .eq('id', transactionId)
       .maybeSingle();
 
@@ -348,15 +459,52 @@ export async function POST(request: NextRequest) {
     }).catch(() => {});
 
     let complianceStrikeResult = null;
-    if (scenarioNum === 6 && resolutionAction === 'FULL_REFUND_BUYER' && resolvedTxMeta?.vendor_id) {
+    if (scenarioNum === 6 && (resolutionAction === 'FULL_REFUND_BUYER' || resolutionAction === 'FULL_REFUND_INCL_FEE') && resolvedTxMeta?.vendor_id) {
       complianceStrikeResult = await recordVendorComplianceStrike({
         vendorId: resolvedTxMeta.vendor_id,
         transactionId,
-        reason: 'Scenario 6: Vendor Failure to Deliver resolved with full buyer refund',
+        reason: 'Scenario 6: Vendor Failure to Deliver resolved with buyer refund',
         adminEmail: verifiedAdminEmail,
         ipAddress: clientIp,
         supabaseClient: supabase,
       }).catch(() => null);
+    }
+
+    // Notify both parties (Phase D Customer Communication) via approved template/ops channels
+    if (resolvedTxMeta?.buyer_phone) {
+      await sendDisputeOpenedOrUpdatedWhatsapp(
+        {
+          transactionId,
+          recipientPhone: resolvedTxMeta.buyer_phone,
+          itemName: resolvedTxMeta.item_name || 'Protected Order',
+          updateSummary: `Dispute resolved (${resolvedClassification || resolutionAction})`,
+          deadlineText: `Resolved (${resolvedClassification || resolutionAction})`,
+          vendorId: resolvedTxMeta.vendor_id || null,
+          vendorHandle: resolvedTxMeta.vendor_handle || null,
+        },
+        supabase
+      ).catch(() => {});
+    }
+    if (resolvedTxMeta?.vendor_id) {
+      const { data: vRec } = await supabase
+        .from('vendors')
+        .select('phone_number')
+        .eq('id', resolvedTxMeta.vendor_id)
+        .maybeSingle();
+      if (vRec?.phone_number) {
+        await sendDisputeOpenedOrUpdatedWhatsapp(
+          {
+            transactionId,
+            recipientPhone: vRec.phone_number,
+            itemName: resolvedTxMeta.item_name || 'Protected Order',
+            updateSummary: `Dispute resolved (${resolvedClassification || resolutionAction})`,
+            deadlineText: `Resolved (${resolvedClassification || resolutionAction})`,
+            vendorId: resolvedTxMeta.vendor_id,
+            vendorHandle: resolvedTxMeta.vendor_handle || null,
+          },
+          supabase
+        ).catch(() => {});
+      }
     }
 
     return NextResponse.json({
@@ -364,6 +512,7 @@ export async function POST(request: NextRequest) {
       transactionId,
       resolutionId: finalResult.resolution_id,
       status: finalResult.status,
+      refundClassification: resolvedClassification || null,
       distribution: {
         buyerRefundAmount: buyerAmt,
         vendorPayoutAmount: vendorAmt,
@@ -372,6 +521,7 @@ export async function POST(request: NextRequest) {
       transfers: {
         refundTransferId,
         payoutTransferId,
+        feeTransferId,
       },
       ...(complianceStrikeResult ? { complianceStrikeResult } : {}),
       message: `Dispute successfully settled and finalized under Scenario ${scenarioNum}: ${scenarioName}.`,

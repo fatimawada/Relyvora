@@ -413,21 +413,28 @@ export async function POST(request: NextRequest) {
               ? 'Buyer reported issue from delivery reminder WhatsApp alert.'
               : 'Buyer reported PROBLEM via WhatsApp during release/cooling window.';
 
-            const upd = await updateTransactionStrict(
-              txId,
-              {
-                status: 'DISPUTED',
-                disputed_at: frozenAt,
-                dispute_reason: reasonText,
-                dispute_raised_by: 'BUYER',
-                review_hold: true,
-                review_hold_reason: reasonText,
-                updated_at: frozenAt,
-              },
-              supabase
-            );
-            if (!upd.success) {
-              throw new Error(`Failed freezing dispute from WhatsApp webhook: ${upd.error}`);
+            // Use the single authoritative row-locked Postgres RPC to eliminate race conditions vs /api/escrow/release
+            const { data: lockRes, error: lockErr } = await supabase.rpc('rpc_raise_dispute_with_lock', {
+              p_transaction_id: txId,
+              p_raised_by: 'BUYER',
+              p_scenario_id: null,
+              p_reason: reasonText,
+              p_response_deadline_at: new Date(Date.now() + 48 * 3600 * 1000).toISOString(),
+            });
+
+            if (lockErr || !lockRes) {
+              throw new Error(`Failed atomic dispute lock from WhatsApp webhook: ${lockErr?.message || 'Empty RPC response'}`);
+            }
+
+            if (!lockRes.success) {
+              results.push({
+                type: 'message',
+                action: 'PROBLEM_ALREADY_FINALIZED',
+                transactionId: txId,
+                status: tx.status,
+                reason: lockRes.error,
+              });
+              continue;
             }
 
             if (tx.vendor_id) {

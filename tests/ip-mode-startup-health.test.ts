@@ -12,7 +12,7 @@ import {
   assertPaymentsModeConsistency,
   checkPaymentsModeConsistency,
 } from '../lib/paymentsMode';
-import { checkSharedRateLimit, getClientIp, inspectTrustedClientIp } from '../lib/rateLimit';
+import { checkSharedRateLimit, getClientIp, hashRateLimitKey, inspectTrustedClientIp } from '../lib/rateLimit';
 import { runServerStartupChecks } from '../lib/startupChecks';
 import { evaluateWhatsappRecipientPolicy, getWhatsappRecipientFilterStatus } from '../lib/whatsapp';
 import { GET as healthGet } from '../app/api/health/route';
@@ -285,24 +285,28 @@ async function runSuite() {
     const ip1Call3Blocked = await checkSharedRateLimit(key1, 2, 60_000, supabase);
     const ip2Call1 = await checkSharedRateLimit(key2, 2, 60_000, supabase);
 
+    const hashedKey1 = hashRateLimitKey(key1);
+    const hashedKey2 = hashRateLimitKey(key2);
     const { data: dbBuckets, error: dbBucketsErr } = await supabase
       .from('rate_limit_buckets')
       .select('key, count')
-      .in('key', [key1, key2]);
+      .in('key', [hashedKey1, hashedKey2]);
 
     assert(
       !dbBucketsErr &&
         derivedIp1 === ip1 &&
         derivedIp2 === ip2 &&
+        !hashedKey1.includes(ip1) &&
+        !hashedKey2.includes(ip2) &&
         ip1Call1.allowed &&
         ip1Call2.allowed &&
         !ip1Call3Blocked.allowed &&
         ip2Call1.allowed &&
         ip2Call1.remaining === 1 &&
         (dbBuckets || []).length === 2 &&
-        (dbBuckets || []).some((b: any) => b.key === key1 && b.count === 3) &&
-        (dbBuckets || []).some((b: any) => b.key === key2 && b.count === 1),
-      `Two different client IPs (${ip1} vs ${ip2}, identical spoofed XFF) get separate Staging Postgres rate_limit_buckets rows (count=3 vs count=1)`
+        (dbBuckets || []).some((b: any) => b.key === hashedKey1 && b.count === 3) &&
+        (dbBuckets || []).some((b: any) => b.key === hashedKey2 && b.count === 1),
+      `Two different client IPs (${ip1} vs ${ip2}, identical spoofed XFF) get separate hashed rate_limit_buckets rows (count=3 vs count=1)`
     );
 
     // Optional live Vercel preview probe when VERCEL_PREVIEW_URL + bypass headers are supplied

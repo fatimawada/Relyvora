@@ -120,6 +120,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (tx.code_verified_at) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'SETTLEMENT_ALREADY_AUTHORIZED',
+          error: 'Release code has already been verified and settlement is authorised or in cooling hold.',
+        },
+        { status: 400 }
+      );
+    }
+
     if (!isAdminRequest) {
       if (!tx.buyer_phone) {
         return NextResponse.json(

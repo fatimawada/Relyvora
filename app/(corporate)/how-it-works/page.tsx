@@ -172,25 +172,25 @@ export default function HowItWorksPage() {
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Wrong or damaged item</div>
             <p className="text-muted text-xs leading-relaxed">
-              Full refund after the item is returned to the seller.
+              Eligible order refund to the buyer following evidence review under the Dispute Policy.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Lost in transit</div>
             <p className="text-muted text-xs leading-relaxed">
-              Full refund to the buyer.
+              Eligible order refund to the buyer after dispatch verification confirms non-delivery.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
             <div className="font-semibold text-main">Buyer unreachable or refuses delivery</div>
             <p className="text-muted text-xs leading-relaxed">
-              Refund less the delivery fee, with the delivery fee paid to the seller.
+              Order refund less the agreed delivery fee, with the delivery fee paid to the seller.
             </p>
           </div>
           <div className="p-5 rounded-2xl bg-site border border-border space-y-1.5">
-            <div className="font-semibold text-main">Seller does not deliver</div>
+            <div className="font-semibold text-main">Seller does not dispatch</div>
             <p className="text-muted text-xs leading-relaxed">
-              Seller has 6 hours to provide valid proof, otherwise a full refund is issued.
+              Same-city orders overdue past 3 calendar days (7 days interstate) are referred for review, and the seller has 2 business days to provide valid proof.
             </p>
           </div>
         </div>

@@ -11,26 +11,26 @@ interface FAQItem {
 
 const faqs: FAQItem[] = [
   {
-    question: 'How does Relyvora make money?',
+    question: 'How does Relyvora charge for protection?',
     answer:
-      'Relyvora charges a flat platform fee of 3% per transaction (subject to a minimum fee of ₦500). When creating the payment link, the vendor can choose whether this fee is paid by the buyer or deducted from the vendor\'s payout.',
+      'The buyer pays a 3% Relyvora protection fee (minimum ₦500), calculated on the agreed order amount (including delivery where delivery is included in that amount) and added on top of what the seller receives. For a successful order, the seller receives the full agreed order amount without fee deduction.',
   },
   {
-    question: 'What happens if the buyer refuses to accept the delivery (Ghosts)?',
+    question: 'What happens if the buyer refuses to accept delivery?',
     answer:
-      'If a vendor dispatches an item and the buyer is unreachable, Relyvora triggers a partial refund. The buyer gets their money back minus the cost of delivery, and the delivery fee is routed to the vendor to cover logistics losses.',
+      'If a seller dispatches an order with valid proof and the buyer is unreachable or refuses delivery without a valid defect claim under the Dispute Policy, the agreed delivery fee is routed to the seller, the protection fee is retained, and the remaining balance is refunded to the buyer.',
   },
   {
-    question: 'What happens if the delivery rider loses the 6-digit code?',
+    question: 'What happens if the delivery rider or buyer loses the 6-digit code?',
     answer:
-      'The 6-digit code is sent to the buyer on WhatsApp. If the buyer cannot find the message, they can request a new code on their order page at delivery.',
+      'The 6-digit code is sent to the buyer on WhatsApp. If the buyer cannot find the message or the code expires while funds remain safely held, the buyer can request a fresh code through verified WhatsApp OTP on their order page.',
   },
   {
     question: 'How long does a dispute take to resolve?',
     answer: (
       <>
-        We enforce strict timelines. Buyers must provide evidence within 2 hours of flagging a dispute. Vendors are given 6 to 12 hours to respond depending on the scenario. Most disputes are resolved manually by our team within 24 to 48 hours, and funds remain frozen in the{' '}
-        <AnchorBrandText>Anchor</AnchorBrandText> escrow vault until a ruling is made.
+        Dispute timelines operate on Nigeria business hours (Monday to Friday, 08:00–20:00 WAT, excluding Nigerian public holidays). Buyers and sellers have 2 business days to raise or respond to claims, claims are acknowledged within 1 business day, and Trust &amp; Safety targets a written decision within 5 business days while funds stay frozen with{' '}
+        <AnchorBrandText>Anchor</AnchorBrandText>.
       </>
     ),
   },
@@ -38,8 +38,8 @@ const faqs: FAQItem[] = [
     question: 'How does the 6-digit release code work?',
     answer: (
       <>
-        When a buyer pays for an order through a Relyvora escrow link, the money is safely held in an{' '}
-        <AnchorBrandText>Anchor-powered</AnchorBrandText> escrow ledger and a private 6-digit release code is sent exclusively to the buyer. When the package is delivered, the buyer unboxes and inspects the item to confirm quality and specifications. Once satisfied, the buyer shares the 6-digit code with the dispatch rider or vendor to release the payout directly to the vendor&apos;s bank account.
+        When a buyer pays through a Relyvora link, the money is held in custody via our{' '}
+        <AnchorBrandText>Anchor-powered</AnchorBrandText> banking infrastructure and a private 6-digit release code is sent exclusively to the buyer. When the package arrives, the buyer opens and inspects it. Once satisfied, the buyer shares the 6-digit code to authorise payout to the seller&apos;s verified commercial bank account (subject to any applicable cooling hold for new sellers).
       </>
     ),
   },

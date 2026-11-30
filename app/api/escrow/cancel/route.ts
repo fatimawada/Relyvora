@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
-import { closeAnchorVirtualNuban } from '@/lib/anchor';
+import { closeAnchorVirtualNuban, getAnchorFboAccountId, getAnchorRevenueAccountId } from '@/lib/anchor';
+import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
+import { recordLedgerEntry } from '@/lib/ledger';
+import { isLiveMode } from '@/lib/paymentsMode';
 import { sendSystemAlert } from '@/lib/alerts';
 import { resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
@@ -80,9 +83,9 @@ export async function POST(request: NextRequest) {
     const nowIso = new Date().toISOString();
     const cleanReason = String(reason || 'Cancelled by vendor before dispatch').trim();
 
-    if (tx.status === 'DISPATCHED' || tx.status === 'RELEASED' || tx.status === 'RELEASING' || tx.status === 'VENDOR_PAID') {
+    if (tx.status === 'DISPATCHED' || tx.status === 'RELEASED' || tx.status === 'RELEASING' || tx.status === 'VENDOR_PAID' || tx.code_verified_at) {
       return NextResponse.json(
-        { success: false, error: `Cannot cancel order in status '${tx.status}'.` },
+        { success: false, error: `Cannot cancel order in status '${tx.status}' or after delivery confirmation.` },
         { status: 400 }
       );
     }
@@ -141,6 +144,7 @@ export async function POST(request: NextRequest) {
     const refundAmount = cfg.lifecycle.refund_fee_on_vendor_cancel
       ? amountPaid
       : Math.max(0, amountPaid - protectionFee);
+    const retainedFeeNgn = Math.max(0, amountPaid - refundAmount);
 
     const refundRes = await executeBuyerOrderRefund({
       tx,
@@ -159,12 +163,55 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    let feeTransferId: string | null = null;
+    if (retainedFeeNgn > 0) {
+      const feeExec = await executeWithDurableTransferIntent({
+        transactionId: tx.id,
+        legType: 'CANCEL_FEE_RETAINED',
+        reference: `cancel_fee_${tx.id}`,
+        sourceAccountId: getAnchorFboAccountId(),
+        destinationAccountId: getAnchorRevenueAccountId(),
+        amountKobo: Math.round(retainedFeeNgn * 100),
+        isLive: isLiveMode(),
+        reason: `Relyvora Retained Fee on Cancel (${tx.id.slice(0, 8)})`,
+        transferKind: 'BOOK',
+        sandboxPrefix: 'sandbox_cancel_fee',
+        supabaseClient: supabase,
+      });
+      if (!feeExec.success || !feeExec.transferId) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Buyer refund completed, but retained fee transfer failed: ${feeExec.error}`,
+            refundTransferId: refundRes.transferId,
+          },
+          { status: 502 }
+        );
+      }
+      feeTransferId = feeExec.transferId;
+      await recordLedgerEntry({
+        transactionId: tx.id,
+        entryType: 'FEE_REVENUE',
+        amount: retainedFeeNgn,
+        currency: 'NGN',
+        fromAccount: 'Relyvora Escrow FBO',
+        toAccount: 'Relyvora Revenue Account',
+        anchorTransferId: feeTransferId,
+        idempotencyKey: `ledger_cancel_fee_${tx.id}`,
+        metadata: { reasonTag: 'CANCEL_FEE_RETAINED', executedBy: serverCancelledBy },
+      });
+    }
+
     const upd = await updateTransactionStrict(
       tx.id,
       {
         cancelled_at: nowIso,
         cancelled_by: serverCancelledBy,
         cancellation_reason: cleanReason,
+        refund_classification: cfg.lifecycle.refund_fee_on_vendor_cancel
+          ? 'FULL_REFUND_ALL_CHARGES'
+          : 'ORDER_REFUND_FEE_RETAINED',
+        ...(feeTransferId ? { anchor_fee_transfer_id: feeTransferId, retained_fee_transferred: true } : {}),
         updated_at: nowIso,
       },
       supabase

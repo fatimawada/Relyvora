@@ -47,6 +47,35 @@ export async function runRetentionCleanup(
     if (buyerErr) throw new Error(`Buyer IP hash scrub failed: ${buyerErr.message}`);
     expiredIpRowsScrubbed += Array.isArray(buyerExpired) ? buyerExpired.length : 0;
 
+    // 1b. Scrub expired hashed signup IP/UA/device fingerprints on vendors
+    const { data: vendorExpired, error: vendorIpErr } = await supabase
+      .from('vendors')
+      .update({ signup_ip_hash: null, signup_ua_hash: null, signup_device_hash: null })
+      .lt('signup_ip_expires_at', nowIso)
+      .not('signup_ip_hash', 'is', null)
+      .select('id');
+    if (vendorIpErr) throw new Error(`Vendor signup IP hash scrub failed: ${vendorIpErr.message}`);
+    expiredIpRowsScrubbed += Array.isArray(vendorExpired) ? vendorExpired.length : 0;
+
+    // 1c. Scrub refund account ciphertext & sender bank details on closed transactions past retention window
+    const refundRetentionCutoffIso = new Date(
+      Date.now() - cfg.evidenceRetentionDays * 24 * 3600 * 1000
+    ).toISOString();
+    await supabase
+      .from('transactions')
+      .update({
+        refund_account_ciphertext: null,
+        refund_account_iv: null,
+        refund_account_auth_tag: null,
+        refund_destination_name: null,
+        sender_account_number: null,
+        sender_name: null,
+      })
+      .in('status', ['RELEASED', 'REFUNDED', 'CANCELLED', 'EXPIRED'])
+      .eq('review_hold', false)
+      .lt('updated_at', refundRetentionCutoffIso)
+      .not('refund_account_ciphertext', 'is', null);
+
     // 2. Purge evidence objects older than retention_delete_after (180d default)
     const { data: expiredFiles, error: evSelErr } = await supabase
       .from('order_evidence_files')

@@ -26,5 +26,17 @@ export const SAFE_TRANSACTION_PUBLIC_COLUMNS = `
   virtual_account_name,
   code_locked,
   failed_code_attempts,
-  code_expires_at
+  code_expires_at,
+  code_verified_at,
+  payout_available_at,
+  review_hold,
+  order_blocked,
+  transfer_status,
+  fee_transfer_status,
+  refund_transfer_status,
+  settlement_failure_reason,
+  buyer_terms_accepted_at,
+  buyer_terms_version,
+  buyer_age_confirmed,
+  pricing_snapshot
 `;

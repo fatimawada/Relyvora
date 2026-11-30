@@ -3,13 +3,14 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 import { verifyVendorOnboardingSession } from '@/lib/vendorAuth';
 import { saveVendorStep1AndWaitlistServer } from '@/lib/vendorWaitlist';
+import { hashSignalWithSalt } from '@/lib/riskEngine';
 
 /**
  * POST /api/vendor/waitlist
  *
  * Records the signed-in vendor's Step 1 account details (store name, email, WhatsApp number)
- * in `public.vendors` and `public.vendor_waitlist` without triggering KYC, Anchor calls,
- * or any outbound WhatsApp / email messages.
+ * and Step 1 legal consent in `public.vendors`, `public.vendor_waitlist`, and `public.legal_consent_log`
+ * without triggering KYC, Anchor calls, or any outbound WhatsApp / email messages.
  */
 export async function POST(request: NextRequest) {
   try {
@@ -33,6 +34,16 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
+    if (body?.acceptedTerms !== true) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'TERMS_ACCEPTANCE_REQUIRED',
+          error: 'Please accept the Relyvora Terms of Service, Privacy Policy, and Prohibited Items Policy to create your seller account.',
+        },
+        { status: 400 }
+      );
+    }
 
     const { data: authUserData } = await supabase.auth.admin
       .getUserById(session.user.id)
@@ -41,12 +52,16 @@ export async function POST(request: NextRequest) {
 
     const storeName = String(body?.storeName ?? meta.store_name ?? '').trim();
     const phoneNumber = String(body?.phoneNumber ?? meta.phone_number ?? '').trim();
+    const consentIpHash = hashSignalWithSalt(ip || 'unknown');
 
     const result = await saveVendorStep1AndWaitlistServer({
       userId: session.user.id,
       email: session.user.email,
       storeName,
       phoneNumber,
+      acceptedTerms: true,
+      privacyAcknowledged: body?.privacyAcknowledged !== false,
+      consentIpHash,
       source: 'open_signup',
       supabaseClient: supabase,
     });

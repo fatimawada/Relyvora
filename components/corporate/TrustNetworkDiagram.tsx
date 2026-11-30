@@ -73,7 +73,7 @@ export function TrustNetworkDiagram() {
 
             <div className="space-y-2">
               <div className="text-sm font-bold tracking-tight text-white">
-                Instant Escrow Protection
+                Protected Escrow Custody
               </div>
               <p className="text-xs text-[#94A3B8] leading-relaxed">
                 Money is safely locked in escrow until the customer inspects and approves the item.
@@ -90,7 +90,7 @@ export function TrustNetworkDiagram() {
                 <span className="text-white font-bold">Locked & Secure</span>
               </div>
               <div className="flex items-center justify-between text-[11px]">
-                <span className="text-[#94A3B8]">3. Instant Payout:</span>
+                <span className="text-[#94A3B8]">3. Payout Trigger:</span>
                 <span className="text-[#FCD34D]">6-Digit Release Key</span>
               </div>
             </div>
@@ -119,11 +119,11 @@ export function TrustNetworkDiagram() {
                 </div>
                 <div className="flex items-center gap-2 p-1.5 bg-white rounded border border-[#E7E4DC]/80">
                   <Lock className="w-3.5 h-3.5 text-[#047857] shrink-0" />
-                  <span>Instant Payout to Vendor</span>
+                  <span>Code-Confirmed Payout</span>
                 </div>
               </div>
               <p className="text-[10px] text-[#64748B] leading-tight">
-                Zero cash risks. Zero fake transfer alerts.
+                Protected until delivery confirmation.
               </p>
             </div>
           </div>

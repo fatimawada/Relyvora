@@ -253,11 +253,16 @@ export function maskWhatsappNumber(phone?: string | null): string {
  * Computes an irreversible HMAC-SHA256 digest for storing DNC / rate-limit keys without plaintext phones.
  */
 export function hashWhatsappPhone(e164Phone: string): string {
-  const pepper =
+  const configuredPepper =
     process.env.WHATSAPP_PHONE_PEPPER ||
     process.env.RELEASE_CODE_PEPPER ||
-    process.env.SUPABASE_SERVICE_ROLE_KEY ||
-    'relyvora_default_phone_pepper_v1';
+    process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (!configuredPepper && (process.env.PAYMENTS_MODE === 'live' || process.env.VERCEL_ENV === 'production')) {
+    throw new Error('CRITICAL SECURITY ERROR: WHATSAPP_PHONE_PEPPER, RELEASE_CODE_PEPPER, or SUPABASE_SERVICE_ROLE_KEY is required in live/production.');
+  }
+
+  const pepper = configuredPepper || 'relyvora_sandbox_phone_pepper_v1';
   return crypto.createHmac('sha256', pepper).update(e164Phone).digest('hex');
 }
 

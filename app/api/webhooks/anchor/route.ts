@@ -90,7 +90,41 @@ export async function POST(request: NextRequest) {
       payload?.attributes?.type === 'CREDIT';
 
     if (!isCreditEvent) {
-      return NextResponse.json({ success: true, message: 'Event ignored (not a credit)' }, { status: 200 });
+      // Record non-credit webhook event for auditability without inventing unconfirmed transfer event schemas
+      const supabaseAudit = getServiceSupabase();
+      const eventStr = String(eventType || '').toLowerCase();
+      try {
+        await supabaseAudit
+          .from('webhook_events')
+          .upsert(
+            [
+              {
+                event_id: eventId,
+                event_type: eventType,
+                resource_id: payload?.data?.id || null,
+                payload: { redacted: true, eventType, dataType: payload?.data?.type || null },
+                status: 'IGNORED_UNCONFIRMED_EVENT_TYPE',
+              },
+            ],
+            { onConflict: 'event_id', ignoreDuplicates: true }
+          );
+      } catch {
+        // Ignore audit insert race
+      }
+
+      if (eventStr.includes('transfer') && (eventStr.includes('fail') || eventStr.includes('revers'))) {
+        await sendSystemAlert({
+          type: 'PAYOUT_FAILURE',
+          severity: 'CRITICAL',
+          title: `Unconfirmed Anchor Transfer Webhook Received (${eventType})`,
+          details: { eventId, eventType, note: 'Requires manual Anchor transfer status reconciliation.' },
+        }).catch(() => {});
+      }
+
+      return NextResponse.json({
+        success: true,
+        message: 'Non-credit event logged; awaiting confirmed Anchor outgoing transfer webhook specification.',
+      }, { status: 200 });
     }
 
     const attributes = payload?.data?.attributes || payload?.attributes || {};
@@ -155,6 +189,27 @@ export async function POST(request: NextRequest) {
     const senderAccountNumber = rpcResult.sender_account_number || extractedSender.senderAccountNumber;
     const senderBankCode = rpcResult.sender_bank_code || extractedSender.senderBankCode;
     const senderName = rpcResult.sender_name || extractedSender.senderName;
+
+    // Minimize plaintext sender PII stored in webhook_events once deposit & encrypted refund state are processed
+    try {
+      await supabase
+        .from('webhook_events')
+        .update({
+          payload: {
+            redacted: true,
+            eventType,
+            eventId,
+            amountNaira,
+            senderBankCode: senderBankCode || null,
+            senderAccountMasked: senderAccountNumber
+              ? `${'*'.repeat(Math.max(4, String(senderAccountNumber).length - 4))}${String(senderAccountNumber).slice(-4)}`
+              : null,
+          },
+        })
+        .eq('event_id', eventId);
+    } catch {
+      // Non-blocking PII minimization
+    }
 
     // Persist encrypted verified refund destination strictly when sender details exist
     if (txId && senderAccountNumber && senderBankCode) {
@@ -351,9 +406,44 @@ export async function POST(request: NextRequest) {
         cfg.delivery,
         new Date(nowMs).toISOString()
       );
+      const dispatchDays =
+        deliveryType === 'interstate'
+          ? cfg.delivery.interstate_dispatch_deadline_days
+          : cfg.delivery.dispatch_deadline_days;
       const dispatchDeadlineAt = new Date(
-        nowMs + cfg.delivery.dispatch_deadline_days * 24 * 3600 * 1000
+        nowMs + dispatchDays * 24 * 3600 * 1000
       ).toISOString();
+
+      // Unsolicited deposit exception guard: if deposit arrives BEFORE buyer accepted Terms, do NOT treat deposit as consent or release code!
+      if (!txMeta.buyer_terms_accepted_at) {
+        await updateTransactionStrict(
+          txId,
+          {
+            review_hold: true,
+            review_hold_reason: 'UNSOLICITED_PRE_CONSENT_DEPOSIT: Deposit arrived before buyer verified and accepted Terms of Service.',
+            release_code_hash: null,
+            code_expires_at: null,
+            dispatch_deadline_at: dispatchDeadlineAt,
+            delivery_deadline_at: expiryInfo.deliveryDeadlineAt,
+            updated_at: new Date().toISOString(),
+          },
+          supabase
+        );
+        await sendSystemAlert({
+          type: 'RISK_HOLD',
+          severity: 'CRITICAL',
+          title: 'Unsolicited Deposit Before Buyer Terms Acceptance (Held for Exception Review)',
+          transactionId: txId,
+          vendorHandle: txMeta.vendor_handle,
+          details: { amountNaira, eventId, policyNote: 'Held without issuing release code until verified consent or verified refund.' },
+        }).catch(() => {});
+        return NextResponse.json({
+          success: true,
+          status: 'HELD_PRE_CONSENT',
+          transactionId: txId,
+          message: 'Deposit held safely for exception handling because buyer Terms acceptance was not recorded.',
+        }, { status: 200 });
+      }
 
       const rawCode = generateCryptographicReleaseCode();
       const hmacHash = computeReleaseCodeHmac(txId, rawCode);

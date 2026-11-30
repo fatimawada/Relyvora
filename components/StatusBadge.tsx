@@ -1,5 +1,6 @@
 import React from 'react';
-import { TransactionStatus } from '@/lib/types';
+import { Transaction, TransactionStatus } from '@/lib/types';
+import { deriveAccurateTransactionDisplay } from '@/lib/transactionStatus';
 import {
   Clock,
   Lock,
@@ -11,104 +12,69 @@ import {
 
 interface StatusBadgeProps {
   status: TransactionStatus;
+  transaction?: Partial<Transaction>;
   size?: 'sm' | 'md' | 'lg';
 }
 
-export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
-  const configs: Record<TransactionStatus, {
-    label: string;
-    bg: string;
-    text: string;
-    border: string;
-    icon: React.ReactNode;
-  }> = {
-    AWAITING_PAYMENT: {
-      label: 'Awaiting Payment',
+export function StatusBadge({ status, transaction, size = 'md' }: StatusBadgeProps) {
+  const derived = deriveAccurateTransactionDisplay({
+    ...transaction,
+    status,
+  });
+
+  const toneStyles = {
+    amber: {
       bg: 'bg-amber-50',
       text: 'text-amber-800',
       border: 'border-amber-200',
       icon: <Clock className="w-3.5 h-3.5 text-amber-700" />,
     },
-    PARTIALLY_FUNDED: {
-      label: 'Part Payment Received',
-      bg: 'bg-amber-50',
-      text: 'text-amber-800',
-      border: 'border-amber-200',
-      icon: <Clock className="w-3.5 h-3.5 text-amber-700" />,
-    },
-    FUNDS_LOCKED: {
-      label: 'Paid into Escrow',
+    accent: {
       bg: 'bg-accent/10',
       text: 'text-accent',
       border: 'border-accent/20',
-      icon: <Lock className="w-3.5 h-3.5 text-accent" />,
+      icon: derived.stage === 'SELLER_PAID' ? (
+        <CheckCircle2 className="w-3.5 h-3.5 text-accent" />
+      ) : (
+        <Lock className="w-3.5 h-3.5 text-accent" />
+      ),
     },
-    DISPATCHED: {
-      label: 'Dispatched',
+    blue: {
       bg: 'bg-blue-50',
       text: 'text-blue-800',
       border: 'border-blue-200',
       icon: <Truck className="w-3.5 h-3.5 text-blue-700" />,
     },
-    RELEASING: {
-      label: 'Payout in Progress',
+    indigo: {
       bg: 'bg-indigo-50',
       text: 'text-indigo-800',
       border: 'border-indigo-200',
       icon: <Clock className="w-3.5 h-3.5 text-indigo-700" />,
     },
-    VENDOR_PAID: {
-      label: 'Vendor Paid',
-      bg: 'bg-accent/10',
-      text: 'text-accent',
-      border: 'border-accent/20',
-      icon: <CheckCircle2 className="w-3.5 h-3.5 text-accent" />,
-    },
-    RELEASED: {
-      label: 'Completed & Released',
-      bg: 'bg-accent/10',
-      text: 'text-accent',
-      border: 'border-accent/20',
-      icon: <CheckCircle2 className="w-3.5 h-3.5 text-accent" />,
-    },
-    DISPUTED: {
-      label: 'Disputed: Held',
+    rose: {
       bg: 'bg-rose-50',
       text: 'text-rose-800',
       border: 'border-rose-200',
-      icon: <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />,
+      icon:
+        derived.stage === 'CANCELLED' ? (
+          <XCircle className="w-3.5 h-3.5 text-rose-700" />
+        ) : (
+          <AlertTriangle className="w-3.5 h-3.5 text-rose-700" />
+        ),
     },
-    RESOLVING: {
-      label: 'Dispute Settlement Running',
-      bg: 'bg-rose-50',
-      text: 'text-rose-800',
-      border: 'border-rose-200',
-      icon: <Clock className="w-3.5 h-3.5 text-rose-700" />,
-    },
-    REFUNDED: {
-      label: 'Refunded to Buyer',
+    muted: {
       bg: 'bg-site',
       text: 'text-muted',
       border: 'border-border',
-      icon: <CheckCircle2 className="w-3.5 h-3.5 text-muted" />,
+      icon:
+        derived.stage === 'REFUNDED' ? (
+          <CheckCircle2 className="w-3.5 h-3.5 text-muted" />
+        ) : (
+          <Clock className="w-3.5 h-3.5 text-muted" />
+        ),
     },
-    EXPIRED: {
-      label: 'Payment Link Expired',
-      bg: 'bg-site',
-      text: 'text-muted',
-      border: 'border-border',
-      icon: <Clock className="w-3.5 h-3.5 text-muted" />,
-    },
-    CANCELLED: {
-      label: 'Order Cancelled',
-      bg: 'bg-rose-50',
-      text: 'text-rose-800',
-      border: 'border-rose-200',
-      icon: <XCircle className="w-3.5 h-3.5 text-rose-700" />,
-    },
-  };
+  }[derived.tone];
 
-  const config = configs[status] || configs.AWAITING_PAYMENT;
   const sizeClasses = {
     sm: 'px-2 py-0.5 text-xs gap-1',
     md: 'px-2.5 py-1 text-xs sm:text-sm gap-1.5',
@@ -117,10 +83,10 @@ export function StatusBadge({ status, size = 'md' }: StatusBadgeProps) {
 
   return (
     <span
-      className={`inline-flex items-center font-medium rounded-full border shadow-xs ${config.bg} ${config.text} ${config.border} ${sizeClasses[size]}`}
+      className={`inline-flex items-center font-medium rounded-full border shadow-xs ${toneStyles.bg} ${toneStyles.text} ${toneStyles.border} ${sizeClasses[size]}`}
     >
-      {config.icon}
-      <span>{config.label}</span>
+      {toneStyles.icon}
+      <span>{derived.label}</span>
     </span>
   );
 }

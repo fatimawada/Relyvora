@@ -9,10 +9,23 @@ const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3Mi
  * STRICTLY SERVER-SIDE: Never import in client components.
  */
 export function getServiceSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || DEFAULT_SUPABASE_URL;
-  const key = process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+  const isStrictEnv =
+    (process.env.PAYMENTS_MODE === 'live' || process.env.VERCEL_ENV === 'production') &&
+    process.env.NEXT_PHASE !== 'phase-production-build';
 
-  return createClient(url, key, {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  if (isStrictEnv && (!url || !serviceKey)) {
+    throw new Error(
+      'CRITICAL CONFIGURATION ERROR: NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY must be set in live/production runtime.'
+    );
+  }
+
+  const resolvedUrl = url || DEFAULT_SUPABASE_URL;
+  const resolvedKey = serviceKey || process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || DEFAULT_SUPABASE_ANON_KEY;
+
+  return createClient(resolvedUrl, resolvedKey, {
     auth: {
       persistSession: false,
       autoRefreshToken: false,

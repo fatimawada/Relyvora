@@ -5,6 +5,7 @@ import {
   expireUnpaidOrders,
   flagOverdueDispatchesAndSendReminders,
   retryStuckSettlementLegs,
+  settleEligibleCoolingOrders,
 } from '@/lib/orderLifecycle';
 import { runRetentionCleanup } from '@/lib/retentionCleanup';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -53,6 +54,7 @@ async function handleCronReconcile(request: NextRequest) {
     // 2. Run automated order lifecycle & retention jobs
     const expired = await expireUnpaidOrders();
     const reminders = await flagOverdueDispatchesAndSendReminders();
+    const coolingSettled = await settleEligibleCoolingOrders();
     const stuckRetry = await retryStuckSettlementLegs();
 
     // 3. Execute Daily Reconciliation & Integrity Audit
@@ -71,6 +73,7 @@ async function handleCronReconcile(request: NextRequest) {
       lifecycle: {
         expired,
         reminders,
+        coolingSettled,
         stuckRetry,
         retention,
       },

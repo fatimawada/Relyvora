@@ -5,10 +5,10 @@ const ITEMS: { icon?: React.ReactNode; text: string }[] = [
   { icon: <MessageCircle className="w-5 h-5" />, text: 'WhatsApp' },
   { text: 'Trusted by 1,200+ Social Merchants' },
   { icon: <Camera className="w-5 h-5" />, text: 'Instagram' },
-  { text: 'Zero Payment-on-Delivery Losses' },
+  { text: 'Protected Social Commerce' },
   { icon: <Music2 className="w-5 h-5" />, text: 'TikTok' },
-  { text: 'Instant Settlement' },
-  { text: '100% Escrow Protection' },
+  { text: 'Code-Confirmed Payout' },
+  { text: 'Escrow Protection Until Delivery' },
 ];
 
 function Row({ hidden = false }: { hidden?: boolean }) {

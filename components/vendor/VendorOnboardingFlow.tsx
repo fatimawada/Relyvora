@@ -56,6 +56,7 @@ export type Step1FormData = z.infer<typeof step1Schema>;
 
 // STEP 2 SCHEMA: Active ONLY when KYC_ENABLED is true
 export const step2Schema = z.object({
+  vendorEntityType: z.enum(['individual', 'sole_proprietor', 'registered_business']),
   legalFirstName: z
     .string()
     .trim()
@@ -85,6 +86,14 @@ export const step2Schema = z.object({
     .string()
     .trim()
     .min(5, { message: 'Residential or business address must be at least 5 characters.' }),
+  city: z
+    .string()
+    .trim()
+    .min(2, { message: 'City is required.' }),
+  state: z
+    .string()
+    .trim()
+    .min(2, { message: 'State is required.' }),
   idType: z.enum(['BVN', 'NIN'], {
     message: 'Please select BVN or NIN.',
   }),
@@ -130,6 +139,7 @@ export function VendorOnboardingFlow({
 
   const [captchaToken, setCaptchaToken] = useState<string>('');
   const [captchaResetKey, setCaptchaResetKey] = useState<number>(0);
+  const [step1AcceptedTerms, setStep1AcceptedTerms] = useState(false);
   const [acceptedTermsAndProhibitedItems, setAcceptedTermsAndProhibitedItems] = useState(false);
   const [emailConfirmationNotice, setEmailConfirmationNotice] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -174,12 +184,16 @@ export function VendorOnboardingFlow({
     mode: 'onBlur',
     reValidateMode: 'onChange',
     defaultValues: {
+      vendorEntityType: 'individual',
       idType: 'BVN',
       gender: 'FEMALE',
+      city: '',
+      state: '',
     },
   });
 
   const selectedIdType = watchStep2('idType');
+  const selectedEntityType = watchStep2('vendorEntityType');
 
   const syncWaitlistProfile = useCallback(
     async (profile: { storeName: string; phoneNumber: string }, accessToken?: string | null) => {
@@ -197,6 +211,8 @@ export function VendorOnboardingFlow({
           body: JSON.stringify({
             storeName: profile.storeName.trim(),
             phoneNumber: profile.phoneNumber.trim(),
+            acceptedTerms: true,
+            privacyAcknowledged: true,
           }),
         });
         const json = await res.json().catch(() => ({}));
@@ -396,6 +412,10 @@ export function VendorOnboardingFlow({
     setEmailConfirmationNotice(null);
 
     try {
+      if (!step1AcceptedTerms) {
+        setServerError('Please accept the Terms of Service, Privacy Policy, and Prohibited Items Policy and confirm you are 18+.');
+        return;
+      }
       const targetEmail = data.email.trim().toLowerCase();
       const { data: sessionData } = await supabase.auth.getSession();
       const activeEmail = sessionData?.session?.user?.email?.trim().toLowerCase();
@@ -829,6 +849,35 @@ export function VendorOnboardingFlow({
                 )}
               </div>
 
+              <div className="p-3.5 rounded-xl bg-site border border-border">
+                <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-snug">
+                  <input
+                    type="checkbox"
+                    checked={step1AcceptedTerms}
+                    onChange={(e) => {
+                      setStep1AcceptedTerms(e.target.checked);
+                      if (e.target.checked) setServerError(null);
+                    }}
+                    className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
+                  />
+                  <span>
+                    I confirm I am at least 18 years old and agree to Relyvora&apos;s{' '}
+                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                      Terms of Service
+                    </Link>
+                    ,{' '}
+                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                      Privacy Policy
+                    </Link>
+                    , and{' '}
+                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                      Prohibited Items Policy
+                    </Link>
+                    .
+                  </span>
+                </label>
+              </div>
+
               {/* Invisible / interaction-only Turnstile */}
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
@@ -1065,6 +1114,27 @@ export function VendorOnboardingFlow({
                 </button>
               </div>
 
+              {/* Entity Type Selector */}
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
+                  <span>Seller account category</span>
+                  <span className="text-rose-600">*</span>
+                </label>
+                <select
+                  {...registerStep2('vendorEntityType')}
+                  className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-xs sm:text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                >
+                  <option value="individual">Individual Seller (Personal BVN/NIN)</option>
+                  <option value="sole_proprietor">Sole Proprietor / Business Name (Personal BVN/NIN)</option>
+                  <option value="registered_business">Registered Limited Company (CAC / Corporate KYB)</option>
+                </select>
+                {selectedEntityType === 'registered_business' && (
+                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+                    Corporate CAC BusinessCustomer KYB is not yet activated. Select Individual or Sole Proprietor to verify with your personal BVN or NIN, or check back after corporate KYB activation.
+                  </p>
+                )}
+              </div>
+
               {/* Legal Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-1">
@@ -1185,6 +1255,54 @@ export function VendorOnboardingFlow({
                 )}
               </div>
 
+              {/* City & State */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
+                    <span>City</span>
+                    <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    {...registerStep2('city')}
+                    placeholder="e.g. Ikeja, Abuja, Port Harcourt"
+                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                      errorsStep2.city && (touchedStep2.city || isSubmittedStep2)
+                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                        : 'border-border focus:border-accent focus:ring-accent/20'
+                    }`}
+                  />
+                  {errorsStep2.city && (touchedStep2.city || isSubmittedStep2) && (
+                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{errorsStep2.city.message}</span>
+                    </p>
+                  )}
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
+                    <span>State</span>
+                    <span className="text-rose-600">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    {...registerStep2('state')}
+                    placeholder="e.g. Lagos, FCT, Rivers"
+                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                      errorsStep2.state && (touchedStep2.state || isSubmittedStep2)
+                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                        : 'border-border focus:border-accent focus:ring-accent/20'
+                    }`}
+                  />
+                  {errorsStep2.state && (touchedStep2.state || isSubmittedStep2) && (
+                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
+                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{errorsStep2.state.message}</span>
+                    </p>
+                  )}
+                </div>
+              </div>
+
               {/* ID Type & ID Number */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="space-y-1">
@@ -1285,7 +1403,7 @@ export function VendorOnboardingFlow({
               </div>
 
               {/* Terms Checkbox */}
-              <div className="p-3.5 rounded-xl bg-site border border-border">
+              <div className="p-3.5 rounded-xl bg-site border border-border space-y-2">
                 <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-snug">
                   <input
                     type="checkbox"
@@ -1297,13 +1415,13 @@ export function VendorOnboardingFlow({
                     className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
                   />
                   <span>
-                    I confirm my business complies with the{' '}
+                    I confirm I am at least 18 years old and my store complies with the{' '}
                     <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
                       Terms of Service
                     </Link>
                     ,{' '}
-                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Privacy Policy
+                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                      Dispute Policy
                     </Link>
                     , and{' '}
                     <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
@@ -1312,6 +1430,13 @@ export function VendorOnboardingFlow({
                     .
                   </span>
                 </label>
+                <p className="text-[11px] text-muted leading-snug pt-1.5 border-t border-border">
+                  <strong>Privacy Notice:</strong> Identity verification details (BVN/NIN and date of birth) are transmitted directly to our regulated banking partner and never stored by Relyvora. See our{' '}
+                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                    Privacy Policy
+                  </Link>
+                  .
+                </p>
               </div>
 
               <TurnstileWidget
@@ -1328,7 +1453,7 @@ export function VendorOnboardingFlow({
 
               <button
                 type="submit"
-                disabled={isSubmitting}
+                disabled={isSubmitting || selectedEntityType === 'registered_business'}
                 className="w-full py-4 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
               >
                 {isSubmitting ? (

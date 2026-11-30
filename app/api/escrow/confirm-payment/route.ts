@@ -93,6 +93,17 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    if (!existing.buyer_terms_accepted_at || !existing.buyer_age_confirmed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'TERMS_ACCEPTANCE_REQUIRED',
+          error: 'Buyer must explicitly accept the Terms of Service and confirm 18+ eligibility before completing payment.',
+        },
+        { status: 400 }
+      );
+    }
+
     // 3. Generate cryptographic release code & delivery window deadlines (never stored plaintext in DB)
     const cfg = await getDeliveryAndLifecycleConfig(supabase);
     const deliveryType = existing.delivery_type === 'interstate' ? 'interstate' : 'same_city';
@@ -100,8 +111,12 @@ export async function POST(request: NextRequest) {
     const hmacHash = computeReleaseCodeHmac(transactionId, rawCode);
     const expiryInfo = calculateDeliveryWindowCodeExpiration(deliveryType, cfg.delivery);
     const now = new Date().toISOString();
+    const dispatchDays =
+      deliveryType === 'interstate'
+        ? cfg.delivery.interstate_dispatch_deadline_days
+        : cfg.delivery.dispatch_deadline_days;
     const dispatchDeadlineAt = new Date(
-      Date.now() + cfg.delivery.dispatch_deadline_days * 24 * 3600 * 1000
+      Date.now() + dispatchDays * 24 * 3600 * 1000
     ).toISOString();
     const sandboxBuyerPhone = existing.buyer_phone || '+2348000000000';
 

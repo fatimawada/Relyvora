@@ -137,15 +137,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // 5. Status & Post-Code Acceptance Eligibility
+    // 5. Status & Post-Code Acceptance Eligibility (unified with WhatsApp cooling-window rules)
+    const nowMs = Date.now();
+    const coolingStillActive = Boolean(
+      existing.payout_available_at && new Date(existing.payout_available_at).getTime() > nowMs
+    );
     if (
       existing.status === 'RELEASED' ||
       existing.status === 'RELEASING' ||
       existing.status === 'VENDOR_PAID' ||
-      existing.code_verified_at
+      (existing.code_verified_at && !coolingStillActive)
     ) {
       return NextResponse.json(
-        { success: false, error: 'Cannot dispute a transaction after the release code has been accepted.' },
+        { success: false, error: 'Cannot dispute a transaction after settlement or once the cooling hold has elapsed.' },
         { status: 400 }
       );
     }
@@ -332,7 +336,7 @@ export async function POST(request: NextRequest) {
         amount: Number(existing.total_amount) || 0,
         currency: 'NGN',
         fromAccount: 'Relyvora Escrow Vault',
-        toAccount: 'Dispute Arbitration Vault',
+        toAccount: 'Dispute Review Vault',
         idempotencyKey: `ledger_${transactionId}_DISPUTE_FREEZE`,
         metadata: {
           reason: cleanReason,
@@ -425,7 +429,7 @@ export async function POST(request: NextRequest) {
       },
       uploadedEvidenceIds,
       disputeResponseDeadlineAt: deadlineIso,
-      message: 'Escrow funds have been safely frozen under dispute arbitration.',
+      message: 'Escrow funds have been safely frozen pending dispute review.',
     });
   } catch (err: any) {
     console.error('Unhandled error raising verified dispute:', err);

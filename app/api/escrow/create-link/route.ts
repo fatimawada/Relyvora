@@ -4,7 +4,8 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { calculatePricing } from '@/lib/pricing';
 import { isLiveMode, getServerPaymentsMode } from '@/lib/paymentsMode';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
-import { createAnchorCollectionAccount, RELYVORA_FBO_ACCOUNT_ID } from '@/lib/anchor';
+import { getAnchorFboAccountId } from '@/lib/anchor';
+import { AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
 import {
   getVendorAllowlistModeServer,
   validateOrderCreationServer,
@@ -82,6 +83,7 @@ export async function POST(request: NextRequest) {
       itemName,
       itemPrice,
       deliveryFee = 0,
+      deliveryIncludedInPrice = false,
       deliveryType = 'same_city',
       buyerPhone,
       buyerWhatsappConsent,
@@ -105,16 +107,33 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Valid positive item price is required.' }, { status: 400 });
     }
 
-    const deliveryNum =
+    const rawDeliveryNum =
       deliveryFee === undefined || deliveryFee === null || deliveryFee === ''
         ? 0
         : Number(deliveryFee);
-    if (!Number.isFinite(deliveryNum) || deliveryNum < 0) {
+    if (!Number.isFinite(rawDeliveryNum) || rawDeliveryNum < 0) {
       return NextResponse.json({ success: false, error: 'Delivery fee must be zero or positive.' }, { status: 400 });
     }
 
+    // Prevent duplicate charging when seller explicitly marked delivery as already included in agreed item price
+    const isDeliveryIncluded = deliveryIncludedInPrice === true;
+    const deliveryNum = isDeliveryIncluded ? 0 : rawDeliveryNum;
+
     // Server computes exact fee & total (never trust client protectionFee/totalAmount/status)
     const pricing = calculatePricing(priceNum, deliveryNum);
+    const pricingSnapshot = {
+      item_price: priceNum,
+      delivery_fee: deliveryNum,
+      delivery_included_in_price: isDeliveryIncluded,
+      order_amount: priceNum + deliveryNum,
+      protection_fee: pricing.protectionFee,
+      total_amount: pricing.totalAmount,
+      fee_rate: 0.03,
+      minimum_fee: 500,
+      fee_payer: 'buyer',
+      currency: 'NGN',
+      policy_version: AUTHORITATIVE_POLICY_VERSIONS.terms,
+    };
     const normalizedBuyerPhone = normalizeWhatsappPhone(buyerPhone);
     const hasWhatsappConsent = buyerWhatsappConsent === true;
     const serverMode = getServerPaymentsMode();
@@ -192,36 +211,11 @@ export async function POST(request: NextRequest) {
       ? calculateDeliveryWindowCodeExpiration(deliveryType, lcConfig.delivery).codeExpiresAt
       : null;
 
-    let virtualNubanId: string | null = null;
-    let virtualAccountNumber: string | null = null;
-    let virtualBankName: string | null = null;
-    let virtualAccountName: string | null = null;
-
-    if (isLive || Boolean((process.env.ANCHOR_SECRET_KEY || '').trim())) {
-      try {
-        const collection = await createAnchorCollectionAccount({
-          settlementAccountId: RELYVORA_FBO_ACCOUNT_ID,
-          metadata: {
-            transactionId: txId,
-            vendorHandle: activeHandle,
-            totalAmount: pricing.totalAmount,
-          },
-        });
-        virtualNubanId = collection.virtualNubanId;
-        virtualAccountNumber = collection.accountNumber;
-        virtualBankName = collection.bankName;
-        virtualAccountName = collection.accountName;
-      } catch (anchorErr: any) {
-        if (isLive) {
-          console.error('Failed to create Anchor collection account:', anchorErr);
-          return NextResponse.json(
-            { success: false, error: 'Failed to provision banking collection rails: ' + anchorErr.message },
-            { status: 502 }
-          );
-        }
-        console.warn('Anchor sandbox virtual-nuban creation warning:', anchorErr?.message || anchorErr);
-      }
-    }
+    // Collection Virtual NUBAN is activated only after buyer verification + explicit Terms acceptance (Phase F).
+    const virtualNubanId: string | null = null;
+    const virtualAccountNumber: string | null = null;
+    const virtualBankName: string | null = null;
+    const virtualAccountName: string | null = null;
 
     const { data, error } = await supabase
       .from('transactions')
@@ -234,6 +228,8 @@ export async function POST(request: NextRequest) {
           delivery_fee: deliveryNum,
           protection_fee: pricing.protectionFee,
           total_amount: pricing.totalAmount,
+          pricing_snapshot: pricingSnapshot,
+          vendor_terms_version: safetyCheck.vendor.terms_version || AUTHORITATIVE_POLICY_VERSIONS.terms,
           amount_paid: 0,
           excess_amount: 0,
           vendor_handle: activeHandle,

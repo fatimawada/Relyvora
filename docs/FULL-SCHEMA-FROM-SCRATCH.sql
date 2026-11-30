@@ -142,6 +142,13 @@ CREATE TABLE IF NOT EXISTS public.vendors (
     prohibited_items_accepted_at TIMESTAMPTZ,
     prohibited_items_version TEXT,
     signup_consent_ip_hash TEXT,
+    privacy_accepted_at TIMESTAMPTZ,
+    privacy_version TEXT,
+    step1_terms_accepted_at TIMESTAMPTZ,
+    step1_terms_version TEXT,
+    vendor_entity_type TEXT NOT NULL DEFAULT 'individual',
+    cac_rc_number TEXT,
+    kyb_status TEXT NOT NULL DEFAULT 'not_applicable',
     daily_volume_ngn NUMERIC(15, 2) NOT NULL DEFAULT 0,
     daily_volume_reset_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
@@ -265,6 +272,19 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     buyer_terms_accepted_at TIMESTAMPTZ,
     buyer_terms_version TEXT,
     buyer_consent_ip_hash TEXT,
+    buyer_age_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
+    buyer_privacy_acknowledged_at TIMESTAMPTZ,
+    buyer_privacy_version TEXT,
+    vendor_terms_version TEXT,
+    pricing_snapshot JSONB,
+    refund_classification TEXT,
+    retained_fee_transferred BOOLEAN NOT NULL DEFAULT FALSE,
+    transfer_status TEXT,
+    fee_transfer_status TEXT,
+    refund_transfer_status TEXT,
+    support_complaint_notes TEXT,
+    support_complaint_logged_at TIMESTAMPTZ,
+    settlement_failure_reason TEXT,
     whatsapp_retry_count INT NOT NULL DEFAULT 0,
     idempotency_key TEXT UNIQUE,
     CONSTRAINT transactions_status_check CHECK (
@@ -510,6 +530,50 @@ CREATE TABLE IF NOT EXISTS public.rate_limit_buckets (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
 );
 
+-- 3.17 Durable Transfer Intent Registry (Pre-Launch Remediation Phase A)
+CREATE TABLE IF NOT EXISTS public.transfer_intents (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    transaction_id UUID NOT NULL REFERENCES public.transactions(id) ON DELETE CASCADE,
+    leg_type TEXT NOT NULL,
+    reference TEXT NOT NULL UNIQUE,
+    source_account_id TEXT,
+    destination_account_id TEXT,
+    amount_kobo BIGINT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'PENDING_SUBMISSION',
+    anchor_transfer_id TEXT,
+    provider_status TEXT,
+    error_message TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
+-- 3.18 Policy Version Archive & Immutable Legal Consent Audit Log (Phase F)
+CREATE TABLE IF NOT EXISTS public.policy_versions (
+    policy_type TEXT NOT NULL,
+    version TEXT NOT NULL,
+    effective_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    summary TEXT NOT NULL,
+    content_hash TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
+    PRIMARY KEY (policy_type, version)
+);
+
+CREATE TABLE IF NOT EXISTS public.legal_consent_log (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    actor_role TEXT NOT NULL,
+    vendor_id UUID REFERENCES public.vendors(id) ON DELETE SET NULL,
+    transaction_id UUID REFERENCES public.transactions(id) ON DELETE SET NULL,
+    policy_type TEXT NOT NULL,
+    policy_version TEXT NOT NULL,
+    consent_type TEXT NOT NULL,
+    accepted BOOLEAN NOT NULL DEFAULT TRUE,
+    pricing_snapshot JSONB DEFAULT NULL,
+    ip_hash TEXT,
+    metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now())
+);
+
 -- -------------------------------------------------------------------------
 -- SECTION 4: TRIGGERS
 -- -------------------------------------------------------------------------
@@ -575,6 +639,36 @@ CREATE TRIGGER trg_prevent_ledger_truncate
     FOR EACH STATEMENT
     EXECUTE FUNCTION public.prevent_ledger_modification();
 
+DROP TRIGGER IF EXISTS update_transfer_intents_modtime ON public.transfer_intents;
+CREATE TRIGGER update_transfer_intents_modtime
+    BEFORE UPDATE ON public.transfer_intents
+    FOR EACH ROW
+    EXECUTE FUNCTION public.update_modified_column();
+
+DROP TRIGGER IF EXISTS trg_prevent_admin_audit_mutation ON public.admin_audit_log;
+CREATE TRIGGER trg_prevent_admin_audit_mutation
+    BEFORE UPDATE OR DELETE ON public.admin_audit_log
+    FOR EACH ROW
+    EXECUTE FUNCTION public.prevent_ledger_modification();
+
+DROP TRIGGER IF EXISTS trg_prevent_admin_audit_truncate ON public.admin_audit_log;
+CREATE TRIGGER trg_prevent_admin_audit_truncate
+    BEFORE TRUNCATE ON public.admin_audit_log
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION public.prevent_ledger_modification();
+
+DROP TRIGGER IF EXISTS trg_prevent_legal_consent_mutation ON public.legal_consent_log;
+CREATE TRIGGER trg_prevent_legal_consent_mutation
+    BEFORE UPDATE OR DELETE ON public.legal_consent_log
+    FOR EACH ROW
+    EXECUTE FUNCTION public.prevent_ledger_modification();
+
+DROP TRIGGER IF EXISTS trg_prevent_legal_consent_truncate ON public.legal_consent_log;
+CREATE TRIGGER trg_prevent_legal_consent_truncate
+    BEFORE TRUNCATE ON public.legal_consent_log
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION public.prevent_ledger_modification();
+
 -- -------------------------------------------------------------------------
 -- SECTION 5: PERFORMANCE INDEXES
 -- -------------------------------------------------------------------------
@@ -624,6 +718,10 @@ CREATE INDEX IF NOT EXISTS idx_rate_limit_buckets_reset ON public.rate_limit_buc
 CREATE INDEX IF NOT EXISTS idx_vendor_waitlist_email ON public.vendor_waitlist(email);
 CREATE INDEX IF NOT EXISTS idx_vendor_waitlist_user_id ON public.vendor_waitlist(user_id);
 CREATE INDEX IF NOT EXISTS idx_vendor_waitlist_status_created ON public.vendor_waitlist(status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_transfer_intents_tx_id ON public.transfer_intents(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_transfer_intents_status ON public.transfer_intents(status);
+CREATE INDEX IF NOT EXISTS idx_legal_consent_log_tx_id ON public.legal_consent_log(transaction_id);
+CREATE INDEX IF NOT EXISTS idx_legal_consent_log_vendor_id ON public.legal_consent_log(vendor_id);
 
 -- -------------------------------------------------------------------------
 -- SECTION 6: INITIAL SYSTEM SETTINGS SEEDS (OPEN SIGNUP + TIERS + RISK CONFIG)
@@ -645,8 +743,9 @@ VALUES
     ('risk_engine_config', '{"review_hold_threshold":3,"block_threshold":6,"amount_review_threshold_ngn":500000,"near_cap_ratio_min":0.85,"velocity_window_minutes":60,"velocity_max_orders":5,"repeat_pair_window_hours":24,"repeat_pair_max_orders":3,"spike_multiplier":3,"spike_min_baseline_ngn":50000,"ip_hash_retention_hours":72,"weights":{"ABOVE_REVIEW_AMOUNT":2,"HIGH_VELOCITY_VENDOR":2,"REPEATED_BUYER_VENDOR_PAIR":2,"REPEATED_NEAR_CAP_ORDER":2,"SUDDEN_AMOUNT_SPIKE":2,"SHARED_DEVICE_OR_IP":3,"MISSING_DEPOSIT_SENDER_NAME":3,"DEPOSIT_EXCEEDS_TIER_CAP":3,"SETTLEMENT_HOLD_ACTIVE":3,"SHARED_PHONE_VENDOR_BUYER":6,"SELF_DEALING_NAME_MATCH":6,"SELF_DEALING_ACCOUNT_MATCH":6}}'::jsonb, 'Configurable risk scoring thresholds, windows, retention hours, and signal weights', 'system'),
     ('cooling_window_config', '{"hours_by_tier":{"NEW":2,"ESTABLISHED":0,"TRUSTED":0},"high_value_cooling_hours":2,"notify_buyer_on_code_use":true}'::jsonb, 'Configurable payout cooling delay hours per vendor tier', 'system'),
     ('admin_safety_config', '{"session_max_age_minutes":15,"high_value_confirm_threshold_ngn":500000,"require_typed_confirmation":true,"alert_on_every_admin_action":true}'::jsonb, 'Admin session freshness, typed confirmation thresholds, and audit alerting rules', 'system'),
-    ('delivery_window_config', '{"same_city_days":3,"interstate_days":7,"grace_days":3,"hard_max_days":14,"dispatch_deadline_days":3,"reminder_hours_before_expiry":24}'::jsonb, 'Configurable delivery window days, dispatch deadlines, code lifetime grace, and reminders', 'system'),
-    ('dispute_policy_config', '{"timezone":"Africa/Lagos","start_hour":8,"end_hour":20,"work_days":[1,2,3,4,5,6]}'::jsonb, 'Business-hour dispute SLA clock configuration', 'system'),
+    ('delivery_window_config', '{"same_city_days":3,"interstate_days":7,"grace_days":3,"hard_max_days":14,"dispatch_deadline_days":3,"interstate_dispatch_deadline_days":7,"reminder_hours_before_expiry":24}'::jsonb, 'Same-city (3d) and interstate (7d) delivery/dispatch review deadlines', 'system'),
+    ('dispute_policy_config', '{"timezone":"Africa/Lagos","start_hour":8,"end_hour":20,"work_days":[1,2,3,4,5],"holidays":[],"buyer_report_business_days":2,"counterparty_response_business_days":2,"acknowledgement_business_days":1,"decision_target_business_days":5}'::jsonb, 'Dispute SLA business calendar (Mon-Fri WAT, 2 business day reporting/response, 1d ack, 5d decision target)', 'system'),
+    ('refund_fee_rules_config', '{"policy_version":"2026-11-v2","retain_fee_on_dispute_refund":true,"refund_fee_on_relyvora_error":true,"refund_fee_on_vendor_cancel":true,"deduct_fee_from_vendor_partial":false}'::jsonb, 'Configurable, versioned protection fee refund rules (pending final founder/consumer-protection approval)', 'system'),
     ('dispatch_proof_config', '{"require_upload":true,"require_courier_name":true,"require_courier_phone":true,"require_tracking_for_interstate":true}'::jsonb, 'Configurable mandatory proof-of-delivery requirements at dispatch', 'system'),
     ('order_lifecycle_config', '{"payment_expiry_hours":24,"stuck_settlement_minutes":15,"refund_fee_on_vendor_cancel":true}'::jsonb, 'Unpaid order expiry window, stuck transfer recovery cadence, and cancellation fee rule', 'system'),
     ('retention_and_storage_config', '{"evidence_retention_days":180,"ip_hash_retention_days":90,"whatsapp_message_log_retention_days":180,"max_image_bytes":10485760,"max_video_bytes":26214400,"signed_url_ttl_seconds":300}'::jsonb, 'NDPA data retention windows and private evidence storage limits', 'system'),
@@ -654,6 +753,14 @@ VALUES
     ('release_code_template_approved', 'false'::jsonb, 'Option B gate: must be true after Meta release_code_v1 template approval before payment links open.', 'system'),
     ('launch_status', '"launching"'::jsonb, 'Public launch status (launching | live) synced with LAUNCH_STATUS runtime check.', 'system')
 ON CONFLICT (key) DO NOTHING;
+
+INSERT INTO public.policy_versions (policy_type, version, summary)
+VALUES
+    ('terms', '2026-11-v2', 'Pre-launch baseline Terms of Service aligned pending founder/legal publication'),
+    ('privacy', '2026-11-v2', 'Pre-launch baseline Privacy Notice aligned pending founder/legal publication'),
+    ('disputes', '2026-11-v2', 'Pre-launch Dispute & Refund schedule pending founder/legal publication'),
+    ('prohibited_items', '2026-11-v2', 'Pre-launch Prohibited Items schedule')
+ON CONFLICT (policy_type, version) DO NOTHING;
 
 -- -------------------------------------------------------------------------
 -- SECTION 7: HARDENED RPC FUNCTIONS (SECURITY DEFINER + search_path)
@@ -747,7 +854,8 @@ BEGIN
         );
     END IF;
 
-    IF v_tx.code_expires_at IS NOT NULL AND v_now > v_tx.code_expires_at THEN
+    -- Do not expire an order whose release code was ALREADY validly verified during cooling hold
+    IF v_tx.code_verified_at IS NULL AND v_tx.code_expires_at IS NOT NULL AND v_now > v_tx.code_expires_at THEN
         RETURN jsonb_build_object('success', false, 'error', 'Release code has expired while funds stay safely held. Buyer can request a fresh code via the resend flow.', 'status_code', 410);
     END IF;
 
@@ -906,6 +1014,105 @@ BEGIN
             'status_code', CASE WHEN v_is_locked THEN 423 ELSE 400 END
         );
     END IF;
+END;
+$$;
+
+-- 7.1b AUTOMATIC COOLING-HOLD SETTLEMENT RPC
+CREATE OR REPLACE FUNCTION public.rpc_auto_settle_after_cooling(
+    p_transaction_id UUID
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+DECLARE
+    v_tx RECORD;
+    v_vendor RECORD;
+    v_now TIMESTAMPTZ := timezone('utc'::text, now());
+    v_vendor_payout_amount NUMERIC(15, 2);
+    v_payouts_enabled BOOLEAN := TRUE;
+    v_allowlist_mode BOOLEAN := FALSE;
+    v_setting JSONB;
+BEGIN
+    SELECT value INTO v_setting FROM public.system_settings WHERE key = 'payouts_enabled';
+    IF FOUND AND v_setting IS NOT NULL AND jsonb_typeof(v_setting) = 'boolean' THEN
+        v_payouts_enabled := (v_setting::text)::boolean;
+    END IF;
+    IF NOT v_payouts_enabled THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Payouts are currently paused.', 'status_code', 503);
+    END IF;
+
+    SELECT value INTO v_setting FROM public.system_settings WHERE key = 'vendor_allowlist_mode';
+    IF FOUND AND v_setting IS NOT NULL AND jsonb_typeof(v_setting) = 'boolean' THEN
+        v_allowlist_mode := (v_setting::text)::boolean;
+    END IF;
+
+    SELECT * INTO v_tx
+    FROM public.transactions
+    WHERE id = p_transaction_id
+    FOR UPDATE;
+
+    IF NOT FOUND THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Transaction not found', 'status_code', 404);
+    END IF;
+
+    IF v_tx.status NOT IN ('FUNDS_LOCKED', 'DISPATCHED') THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Order is in status ' || v_tx.status || ', not eligible for cooling release.', 'status_code', 400);
+    END IF;
+
+    IF v_tx.code_verified_at IS NULL OR v_tx.payout_available_at IS NULL THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Release code has not been verified yet.', 'status_code', 400);
+    END IF;
+
+    IF v_now < v_tx.payout_available_at THEN
+        RETURN jsonb_build_object('success', true, 'cooling_active', true, 'payout_available_at', v_tx.payout_available_at, 'error', 'Cooling hold period has not elapsed yet.', 'status_code', 202);
+    END IF;
+
+    IF COALESCE(v_tx.order_blocked, false) OR COALESCE(v_tx.review_hold, false) THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Transaction is under risk hold or blocked.', 'status_code', 423);
+    END IF;
+
+    IF v_tx.anchor_deposit_id IS NULL OR v_tx.amount_paid < v_tx.total_amount THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Order is not fully funded.', 'status_code', 402);
+    END IF;
+
+    SELECT * INTO v_vendor
+    FROM public.vendors
+    WHERE id = v_tx.vendor_id
+    FOR UPDATE;
+
+    IF NOT FOUND OR COALESCE(v_vendor.is_suspended, false) OR v_vendor.kyc_status <> 'verified'
+       OR (v_allowlist_mode AND NOT COALESCE(v_vendor.is_allowlisted, false))
+       OR NOT COALESCE(v_vendor.payout_account_verified, false)
+       OR NOT COALESCE(v_vendor.settlement_account_name_matched, false)
+       OR (v_vendor.payout_hold_until IS NOT NULL AND v_now < v_vendor.payout_hold_until)
+       OR v_vendor.anchor_deposit_account_id IS NULL OR TRIM(v_vendor.anchor_deposit_account_id) = '' THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Vendor payout eligibility checks failed.', 'status_code', 422);
+    END IF;
+
+    v_vendor_payout_amount := v_tx.total_amount - v_tx.protection_fee;
+
+    UPDATE public.transactions
+    SET
+        status = 'RELEASING',
+        releasing_at = v_now,
+        updated_at = v_now
+    WHERE id = p_transaction_id;
+
+    RETURN jsonb_build_object(
+        'success', true,
+        'cooling_active', false,
+        'transaction_id', v_tx.id,
+        'item_price', v_tx.item_price,
+        'delivery_fee', v_tx.delivery_fee,
+        'protection_fee', v_tx.protection_fee,
+        'total_amount', v_tx.total_amount,
+        'vendor_payout_amount', v_vendor_payout_amount,
+        'vendor_id', v_vendor.id,
+        'vendor_handle', v_vendor.store_name,
+        'vendor_anchor_account_id', v_vendor.anchor_deposit_account_id
+    );
 END;
 $$;
 
@@ -1426,7 +1633,8 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_prepare_dispute_resolution(
     p_override_reason TEXT DEFAULT NULL,
     p_override_confirmed BOOLEAN DEFAULT FALSE,
     p_override_buyer_refund NUMERIC DEFAULT NULL,
-    p_override_vendor_payout NUMERIC DEFAULT NULL
+    p_override_vendor_payout NUMERIC DEFAULT NULL,
+    p_refund_classification TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1444,9 +1652,11 @@ DECLARE
     v_vendor_amt NUMERIC(15, 2) := 0;
     v_scenario_name TEXT;
     v_action TEXT;
+    v_classification TEXT;
     v_has_override BOOLEAN := FALSE;
     v_refund_dest_acc TEXT;
     v_refund_dest_bank TEXT;
+    v_can_prepare BOOLEAN := FALSE;
 BEGIN
     SELECT * INTO v_tx
     FROM public.transactions
@@ -1461,11 +1671,16 @@ BEGIN
         );
     END IF;
 
-    IF v_tx.status NOT IN ('DISPUTED', 'RESOLVING') THEN
+    v_can_prepare := (
+        v_tx.status IN ('DISPUTED', 'RESOLVING')
+        OR (v_tx.status = 'FUNDS_LOCKED' AND COALESCE(v_tx.review_hold, FALSE) = TRUE AND v_tx.dispute_scenario = 6)
+    );
+
+    IF NOT v_can_prepare THEN
         RETURN jsonb_build_object(
             'success', false,
             'error', 'INVALID_TRANSACTION_STATUS',
-            'message', 'Cannot prepare dispute resolution: status is ' || v_tx.status || ', expected DISPUTED or RESOLVING',
+            'message', 'Cannot prepare dispute resolution: status is ' || v_tx.status || ', expected DISPUTED, RESOLVING, or overdue dispatch under admin review',
             'current_status', v_tx.status
         );
     END IF;
@@ -1482,6 +1697,14 @@ BEGIN
     v_fee_amt := COALESCE(v_tx.protection_fee, GREATEST(ROUND(v_tx.total_amount * 0.03), 500));
     v_delivery_fee := COALESCE(v_tx.delivery_fee, 0);
     v_item_price := COALESCE(v_tx.item_price, v_net_escrow - v_fee_amt - v_delivery_fee);
+
+    IF p_scenario_number = 5 AND p_override_buyer_refund IS NULL AND p_override_vendor_payout IS NULL THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'error', 'EVIDENCE_BASED_SPLIT_REQUIRED',
+            'message', 'Partial acceptance (Scenario 5) requires explicit evidence-backed buyer refund and seller payout amounts rather than an arbitrary 50/50 split.'
+        );
+    END IF;
 
     IF p_override_buyer_refund IS NOT NULL OR p_override_vendor_payout IS NOT NULL THEN
         IF p_override_reason IS NULL OR LENGTH(TRIM(p_override_reason)) < 10 THEN
@@ -1502,52 +1725,103 @@ BEGIN
 
         v_buyer_amt := COALESCE(p_override_buyer_refund, 0);
         v_vendor_amt := COALESCE(p_override_vendor_payout, 0);
+        IF v_buyer_amt < 0 OR v_vendor_amt < 0 OR (v_buyer_amt + v_vendor_amt) > v_net_escrow THEN
+            RETURN jsonb_build_object(
+                'success', false,
+                'error', 'SOLVENCY_CONSTRAINT_VIOLATION',
+                'message', 'Override amounts cannot be negative or exceed net escrow.'
+            );
+        END IF;
         v_fee_amt := v_net_escrow - v_buyer_amt - v_vendor_amt;
         v_has_override := TRUE;
-        v_scenario_name := 'Admin Documented Override';
-        v_action := 'CUSTOM_SPLIT';
+        v_scenario_name := CASE WHEN p_scenario_number = 5 THEN 'Partial Acceptance (Evidence-Based Split)' ELSE 'Admin Documented Override' END;
+        v_action := CASE
+            WHEN v_vendor_amt = 0 AND v_buyer_amt = v_net_escrow THEN 'FULL_REFUND_INCL_FEE'
+            WHEN v_vendor_amt = 0 AND v_buyer_amt > 0 THEN 'FULL_REFUND_BUYER'
+            WHEN v_buyer_amt = 0 AND v_vendor_amt > 0 THEN 'FULL_PAYOUT_VENDOR'
+            ELSE 'CUSTOM_SPLIT'
+        END;
+        v_classification := COALESCE(NULLIF(TRIM(p_refund_classification), ''), CASE
+            WHEN v_vendor_amt = 0 AND v_buyer_amt = v_net_escrow THEN 'FULL_REFUND_ALL_CHARGES'
+            WHEN v_vendor_amt = 0 AND v_fee_amt > 0 THEN 'ORDER_REFUND_FEE_RETAINED'
+            ELSE 'PARTIAL_REFUND'
+        END);
     ELSE
         CASE p_scenario_number
             WHEN 1 THEN
                 v_scenario_name := 'Quality Mismatch ("What I Ordered vs. What I Got")';
-                v_action := 'FULL_REFUND_BUYER';
-                v_buyer_amt := v_net_escrow - v_fee_amt;
-                v_vendor_amt := 0;
+                IF p_refund_classification = 'RELYVORA_PROCESSING_ERROR' OR p_refund_classification = 'FULL_REFUND_ALL_CHARGES' THEN
+                    v_action := 'FULL_REFUND_INCL_FEE';
+                    v_buyer_amt := v_net_escrow;
+                    v_fee_amt := 0;
+                    v_vendor_amt := 0;
+                    v_classification := COALESCE(p_refund_classification, 'FULL_REFUND_ALL_CHARGES');
+                ELSE
+                    v_action := 'FULL_REFUND_BUYER';
+                    v_buyer_amt := v_net_escrow - v_fee_amt;
+                    v_vendor_amt := 0;
+                    v_classification := 'ORDER_REFUND_FEE_RETAINED';
+                END IF;
             WHEN 2 THEN
-                v_scenario_name := 'Buyer Refuses Delivery / Unreachable ("Buyer Ghosts")';
+                v_scenario_name := 'Buyer Refuses Delivery / Unreachable';
                 v_action := 'SPLIT_MINUS_DELIVERY';
                 v_vendor_amt := v_delivery_fee;
                 v_buyer_amt := v_net_escrow - v_fee_amt - v_delivery_fee;
+                v_classification := 'PARTIAL_REFUND';
             WHEN 3 THEN
-                v_scenario_name := 'The "Hostage" Situation (Item Taken, Code Withheld)';
+                v_scenario_name := 'Item Taken, Code Withheld';
                 v_action := 'FULL_PAYOUT_VENDOR';
                 v_buyer_amt := 0;
                 v_vendor_amt := v_net_escrow - v_fee_amt;
+                v_classification := 'SELLER_PAYOUT_NO_REFUND';
             WHEN 4 THEN
                 v_scenario_name := 'Item Damaged in Transit';
-                v_action := 'FULL_REFUND_BUYER';
-                v_buyer_amt := v_net_escrow - v_fee_amt;
-                v_vendor_amt := 0;
-            WHEN 5 THEN
-                v_scenario_name := 'Partial Acceptance (Multi-Item Orders)';
-                v_action := 'CUSTOM_SPLIT';
-                v_vendor_amt := ROUND((v_item_price / 2.0), 2) + v_delivery_fee;
-                v_buyer_amt := v_net_escrow - v_fee_amt - v_vendor_amt;
+                IF p_refund_classification = 'RELYVORA_PROCESSING_ERROR' OR p_refund_classification = 'FULL_REFUND_ALL_CHARGES' THEN
+                    v_action := 'FULL_REFUND_INCL_FEE';
+                    v_buyer_amt := v_net_escrow;
+                    v_fee_amt := 0;
+                    v_vendor_amt := 0;
+                    v_classification := COALESCE(p_refund_classification, 'FULL_REFUND_ALL_CHARGES');
+                ELSE
+                    v_action := 'FULL_REFUND_BUYER';
+                    v_buyer_amt := v_net_escrow - v_fee_amt;
+                    v_vendor_amt := 0;
+                    v_classification := 'ORDER_REFUND_FEE_RETAINED';
+                END IF;
             WHEN 6 THEN
                 v_scenario_name := 'Vendor Failure to Deliver ("Vendor MIA")';
-                v_action := 'FULL_REFUND_BUYER';
-                v_buyer_amt := v_net_escrow - v_fee_amt;
-                v_vendor_amt := 0;
+                IF p_refund_classification = 'RELYVORA_PROCESSING_ERROR' OR p_refund_classification = 'FULL_REFUND_ALL_CHARGES' THEN
+                    v_action := 'FULL_REFUND_INCL_FEE';
+                    v_buyer_amt := v_net_escrow;
+                    v_fee_amt := 0;
+                    v_vendor_amt := 0;
+                    v_classification := COALESCE(p_refund_classification, 'FULL_REFUND_ALL_CHARGES');
+                ELSE
+                    v_action := 'FULL_REFUND_BUYER';
+                    v_buyer_amt := v_net_escrow - v_fee_amt;
+                    v_vendor_amt := 0;
+                    v_classification := 'ORDER_REFUND_FEE_RETAINED';
+                END IF;
             WHEN 7 THEN
                 v_scenario_name := 'Buyer''s Remorse at the Door';
                 v_action := 'SPLIT_MINUS_DELIVERY';
                 v_vendor_amt := v_delivery_fee;
                 v_buyer_amt := v_net_escrow - v_fee_amt - v_delivery_fee;
+                v_classification := 'PARTIAL_REFUND';
             WHEN 8 THEN
                 v_scenario_name := 'Lost or Stolen in Transit (Rider Absconds)';
-                v_action := 'FULL_REFUND_BUYER';
-                v_buyer_amt := v_net_escrow - v_fee_amt;
-                v_vendor_amt := 0;
+                IF p_refund_classification = 'RELYVORA_PROCESSING_ERROR' OR p_refund_classification = 'FULL_REFUND_ALL_CHARGES' THEN
+                    v_action := 'FULL_REFUND_INCL_FEE';
+                    v_buyer_amt := v_net_escrow;
+                    v_fee_amt := 0;
+                    v_vendor_amt := 0;
+                    v_classification := COALESCE(p_refund_classification, 'FULL_REFUND_ALL_CHARGES');
+                ELSE
+                    v_action := 'FULL_REFUND_BUYER';
+                    v_buyer_amt := v_net_escrow - v_fee_amt;
+                    v_vendor_amt := 0;
+                    v_classification := 'ORDER_REFUND_FEE_RETAINED';
+                END IF;
             ELSE
                 RETURN jsonb_build_object(
                     'success', false,
@@ -1571,22 +1845,12 @@ BEGIN
     v_refund_dest_acc := v_tx.refund_destination_account;
     v_refund_dest_bank := v_tx.refund_destination_bank;
 
-    IF v_buyer_amt > 0 THEN
-        IF v_refund_dest_acc IS NULL OR v_refund_dest_bank IS NULL THEN
-            SELECT sender_account_number, sender_bank_code INTO v_refund_dest_acc, v_refund_dest_bank
-            FROM public.deposits
-            WHERE transaction_id = p_transaction_id AND sender_account_number IS NOT NULL
-            ORDER BY created_at DESC
-            LIMIT 1;
-
-            IF v_refund_dest_acc IS NULL OR v_refund_dest_bank IS NULL THEN
-                RETURN jsonb_build_object(
-                    'success', false,
-                    'error', 'NO_VERIFIED_REFUND_DESTINATION',
-                    'message', 'Cannot issue refund: No verified sender bank account was reported by Anchor on the deposit webhook. Per anti-money-laundering rules, refunds cannot be routed to unverified accounts.'
-                );
-            END IF;
-        END IF;
+    IF v_buyer_amt > 0 AND (v_refund_dest_acc IS NULL OR v_refund_dest_bank IS NULL) THEN
+        SELECT sender_account_number, sender_bank_code INTO v_refund_dest_acc, v_refund_dest_bank
+        FROM public.deposits
+        WHERE transaction_id = p_transaction_id AND sender_account_number IS NOT NULL
+        ORDER BY created_at DESC
+        LIMIT 1;
     END IF;
 
     UPDATE public.transactions
@@ -1596,6 +1860,7 @@ BEGIN
         dispute_scenario = p_scenario_number,
         resolution_action = v_action,
         resolution_notes = p_resolution_notes,
+        refund_classification = v_classification,
         refund_destination_account = v_refund_dest_acc,
         refund_destination_bank = v_refund_dest_bank,
         updated_at = v_now
@@ -1608,6 +1873,7 @@ BEGIN
         'scenario_number', p_scenario_number,
         'scenario_name', v_scenario_name,
         'resolution_action', v_action,
+        'refund_classification', v_classification,
         'buyer_refund_amount', v_buyer_amt,
         'vendor_payout_amount', v_vendor_amt,
         'relyvora_fee', v_fee_amt,
@@ -1617,6 +1883,7 @@ BEGIN
         'refund_destination_bank', v_refund_dest_bank,
         'existing_refund_transfer_id', v_tx.refund_transfer_id,
         'existing_payout_transfer_id', v_tx.payout_transfer_id,
+        'existing_fee_transfer_id', v_tx.anchor_fee_transfer_id,
         'prepared_at', v_now
     );
 END;
@@ -1637,7 +1904,8 @@ CREATE OR REPLACE FUNCTION public.rpc_admin_finalize_dispute_resolution(
     p_resolution_notes TEXT,
     p_override_reason TEXT DEFAULT NULL,
     p_override_confirmed BOOLEAN DEFAULT FALSE,
-    p_ip_address TEXT DEFAULT NULL
+    p_ip_address TEXT DEFAULT NULL,
+    p_anchor_fee_transfer_id TEXT DEFAULT NULL
 )
 RETURNS JSONB
 LANGUAGE plpgsql
@@ -1689,6 +1957,8 @@ BEGIN
         resolution_notes = p_resolution_notes,
         refund_transfer_id = COALESCE(p_anchor_refund_transfer_id, v_tx.refund_transfer_id),
         payout_transfer_id = COALESCE(p_anchor_payout_transfer_id, v_tx.payout_transfer_id),
+        anchor_fee_transfer_id = COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id),
+        retained_fee_transferred = (v_fee_amt > 0 AND COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id) IS NOT NULL),
         updated_at = v_now
     WHERE id = p_transaction_id;
 
@@ -1714,8 +1984,8 @@ BEGIN
             anchor_transfer_id, idempotency_key, metadata, created_at
         ) VALUES (
             p_transaction_id,
-            CASE WHEN p_resolution_action = 'FULL_REFUND_BUYER' THEN 'REFUND_BUYER' ELSE 'SPLIT_BUYER' END,
-            v_buyer_amt, 'NGN', 'Relyvora Escrow Vault',
+            CASE WHEN p_resolution_action IN ('FULL_REFUND_BUYER', 'FULL_REFUND_INCL_FEE') THEN 'REFUND_BUYER' ELSE 'SPLIT_BUYER' END,
+            v_buyer_amt, 'NGN', 'Relyvora Escrow FBO',
             'Buyer Verified Account (' || COALESCE(v_tx.refund_destination_account, 'Verified Bank') || ')',
             p_anchor_refund_transfer_id,
             'ledger_dispute_buyer_' || p_transaction_id::text || '_' || v_resolution_id::text,
@@ -1736,7 +2006,7 @@ BEGIN
         ) VALUES (
             p_transaction_id,
             CASE WHEN p_resolution_action = 'FULL_PAYOUT_VENDOR' THEN 'PAYOUT_VENDOR' ELSE 'SPLIT_VENDOR' END,
-            v_vendor_amt, 'NGN', 'Relyvora Escrow Vault',
+            v_vendor_amt, 'NGN', 'Relyvora Escrow FBO',
             'Vendor (' || v_tx.vendor_handle || ')',
             p_anchor_payout_transfer_id,
             'ledger_dispute_vendor_' || p_transaction_id::text || '_' || v_resolution_id::text,
@@ -1750,18 +2020,20 @@ BEGIN
         ) ON CONFLICT (idempotency_key) DO NOTHING;
     END IF;
 
-    IF v_fee_amt > 0 THEN
+    IF v_fee_amt > 0 AND COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id) IS NOT NULL THEN
         INSERT INTO public.transaction_ledger (
             transaction_id, entry_type, amount, currency, from_account, to_account,
-            idempotency_key, metadata, created_at
+            anchor_transfer_id, idempotency_key, metadata, created_at
         ) VALUES (
             p_transaction_id, 'FEE_REVENUE', v_fee_amt, 'NGN',
-            'Relyvora Escrow Vault', 'Relyvora Revenue Account',
+            'Relyvora Escrow FBO', 'Relyvora Revenue Account',
+            COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id),
             'ledger_dispute_fee_' || p_transaction_id::text || '_' || v_resolution_id::text,
             jsonb_build_object(
                 'scenario_number', p_scenario_number,
                 'resolution_id', v_resolution_id,
-                'fee_protection', true
+                'fee_protection', true,
+                'anchor_transfer_id', COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id)
             ),
             v_now
         ) ON CONFLICT (idempotency_key) DO NOTHING;
@@ -1782,6 +2054,7 @@ BEGIN
             'final_status', v_final_status,
             'anchor_refund_transfer_id', p_anchor_refund_transfer_id,
             'anchor_payout_transfer_id', p_anchor_payout_transfer_id,
+            'anchor_fee_transfer_id', COALESCE(p_anchor_fee_transfer_id, v_tx.anchor_fee_transfer_id),
             'override_reason', p_override_reason,
             'override_confirmed', p_override_confirmed,
             'resolution_id', v_resolution_id
@@ -1834,8 +2107,8 @@ BEGIN
         RETURN jsonb_build_object('success', false, 'status_code', 404, 'error', 'Transaction not found.');
     END IF;
 
-    IF v_tx.status = 'RELEASED' OR v_tx.code_verified_at IS NOT NULL THEN
-        RETURN jsonb_build_object('success', false, 'status_code', 400, 'error', 'Cannot dispute a transaction after the release code has been accepted.');
+    IF v_tx.status IN ('RELEASED', 'RELEASING', 'VENDOR_PAID') THEN
+        RETURN jsonb_build_object('success', false, 'status_code', 400, 'error', 'Cannot open an in-escrow dispute after settlement has been initiated or completed.');
     END IF;
 
     IF v_tx.status = 'DISPUTED' THEN
@@ -1844,6 +2117,11 @@ BEGIN
 
     IF v_tx.status NOT IN ('FUNDS_LOCKED', 'DISPATCHED') THEN
         RETURN jsonb_build_object('success', false, 'status_code', 400, 'error', 'Cannot raise dispute in status ' || v_tx.status || '.');
+    END IF;
+
+    -- Allow fraud/security dispute during active cooling hold; block only once cooling elapsed or immediate settlement started
+    IF v_tx.code_verified_at IS NOT NULL AND (v_tx.payout_available_at IS NULL OR v_now >= v_tx.payout_available_at) THEN
+        RETURN jsonb_build_object('success', false, 'status_code', 400, 'error', 'Cannot dispute a transaction after the release code has been accepted and cooling hold has elapsed.');
     END IF;
 
     UPDATE public.transactions
@@ -1855,7 +2133,7 @@ BEGIN
         dispute_scenario = COALESCE(p_scenario_id, dispute_scenario),
         dispute_reason = COALESCE(NULLIF(TRIM(p_reason), ''), dispute_reason),
         dispute_raised_by = v_role,
-        dispute_response_deadline_at = COALESCE(p_response_deadline_at, v_now + interval '12 hours'),
+        dispute_response_deadline_at = COALESCE(p_response_deadline_at, v_now + interval '48 hours'),
         dispute_otp_hash = NULL,
         dispute_otp_expires_at = NULL,
         dispute_otp_attempts = 0,
@@ -1867,7 +2145,7 @@ BEGIN
         'status', 'DISPUTED',
         'review_hold', true,
         'disputed_at', v_now,
-        'dispute_response_deadline_at', COALESCE(p_response_deadline_at, v_now + interval '12 hours'),
+        'dispute_response_deadline_at', COALESCE(p_response_deadline_at, v_now + interval '48 hours'),
         'transaction_id', p_transaction_id
     );
 END;
@@ -1943,7 +2221,10 @@ DECLARE
         'vendor_waitlist',
         'risk_flags',
         'order_evidence_files',
-        'rate_limit_buckets'
+        'rate_limit_buckets',
+        'transfer_intents',
+        'policy_versions',
+        'legal_consent_log'
     ];
 BEGIN
     FOR r IN (

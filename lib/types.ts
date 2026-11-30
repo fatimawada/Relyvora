@@ -123,11 +123,24 @@ export interface Transaction {
   code_verified_at?: string | null;
   payout_available_at?: string | null;
   cooling_window_hours?: number | null;
-  risk_score?: number;
-  risk_signals?: any[];
   review_hold?: boolean;
   review_hold_reason?: string | null;
   order_blocked?: boolean;
+  transfer_status?: string | null;
+  fee_transfer_status?: string | null;
+  refund_transfer_status?: string | null;
+  settlement_failure_reason?: string | null;
+  refund_classification?: string | null;
+  support_complaint_notes?: string | null;
+  support_complaint_logged_at?: string | null;
+  buyer_terms_accepted_at?: string | null;
+  buyer_terms_version?: string | null;
+  buyer_age_confirmed?: boolean;
+  buyer_privacy_acknowledged_at?: string | null;
+  buyer_privacy_version?: string | null;
+  pricing_snapshot?: Record<string, unknown> | null;
+  risk_score?: number;
+  risk_signals?: any[];
   order_block_reason?: string | null;
   sender_name?: string | null;
   sender_account_number?: string | null;
@@ -158,8 +171,6 @@ export interface Transaction {
   virtual_account_closed?: boolean;
   excess_refund_amount?: number;
   excess_refund_transfer_id?: string | null;
-  buyer_terms_accepted_at?: string | null;
-  buyer_terms_version?: string | null;
   whatsapp_retry_count?: number;
 }
 

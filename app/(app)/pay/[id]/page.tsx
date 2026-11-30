@@ -45,6 +45,7 @@ export default function BuyerCheckoutPage() {
   const [resendWhatsappNotice, setResendWhatsappNotice] = useState<string | null>(null);
   const [resendWhatsappError, setResendWhatsappError] = useState<string | null>(null);
   const [buyerTermsAccepted, setBuyerTermsAccepted] = useState(false);
+  const [buyerAgeConfirmed, setBuyerAgeConfirmed] = useState(false);
   const [isSavingConsent, setIsSavingConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
   const [storedReleaseCode, setStoredReleaseCode] = useState<string | null>(null);
@@ -80,6 +81,9 @@ export default function BuyerCheckoutPage() {
         setTransaction(data);
         if (data.buyer_terms_accepted_at) {
           setBuyerTermsAccepted(true);
+        }
+        if ((data as any).buyer_age_confirmed) {
+          setBuyerAgeConfirmed(true);
         }
       } else if (code === 'AUTH_REQUIRED' && transactionPreview?.status) {
         router.push(`/order/${encodeURIComponent(id)}`);
@@ -122,17 +126,23 @@ export default function BuyerCheckoutPage() {
     router,
   ]);
 
-  const handleTermsConsentChange = async (checked: boolean) => {
-    setBuyerTermsAccepted(checked);
+  const submitBuyerConsent = async (termsChecked: boolean, ageChecked: boolean) => {
+    setBuyerTermsAccepted(termsChecked);
+    setBuyerAgeConfirmed(ageChecked);
     setConsentError(null);
-    if (!checked || !transaction) return;
+    if (!termsChecked || !ageChecked || !transaction) return;
 
     setIsSavingConsent(true);
     try {
       const res = await fetch(`/api/escrow/${encodeURIComponent(transaction.id)}/consent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedTerms: true }),
+        body: JSON.stringify({
+          action: 'accept_terms',
+          acceptedTerms: true,
+          buyerAgeConfirmed: true,
+          privacyAcknowledged: true,
+        }),
       });
       const json = await res.json();
       if (json.success && json.acceptedAt) {
@@ -142,6 +152,10 @@ export default function BuyerCheckoutPage() {
                 ...prev,
                 buyer_terms_accepted_at: json.acceptedAt,
                 buyer_terms_version: json.termsVersion,
+                buyer_age_confirmed: true,
+                virtual_account_number: json.virtual_account_number || prev.virtual_account_number,
+                virtual_bank_name: json.virtual_bank_name || prev.virtual_bank_name,
+                virtual_account_name: json.virtual_account_name || prev.virtual_account_name,
               }
             : prev
         );
@@ -163,18 +177,15 @@ export default function BuyerCheckoutPage() {
       const res = await fetch(`/api/escrow/${encodeURIComponent(transaction.id)}/consent`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ acceptedTerms: true, sandboxConfirmOrder: true }),
+        body: JSON.stringify({ action: 'sandbox_confirm_phone' }),
       });
       const json = await res.json();
       if (res.ok && json.success) {
-        setBuyerTermsAccepted(true);
         setTransaction((prev) =>
           prev
             ? {
                 ...prev,
                 buyer_phone_verified: true,
-                buyer_terms_accepted_at: json.acceptedAt || new Date().toISOString(),
-                buyer_terms_version: json.termsVersion || prev.buyer_terms_version,
               }
             : prev
         );
@@ -190,8 +201,8 @@ export default function BuyerCheckoutPage() {
 
   const handleConfirmPayment = async (method: string) => {
     if (!transaction) return;
-    if (!buyerTermsAccepted && !transaction.buyer_terms_accepted_at) {
-      setConsentError('Please accept the Terms and Privacy Policy before paying.');
+    if ((!buyerTermsAccepted || !buyerAgeConfirmed) && !transaction.buyer_terms_accepted_at) {
+      setConsentError('Please accept the Terms and confirm you are 18+ before paying.');
       return;
     }
 
@@ -314,7 +325,9 @@ export default function BuyerCheckoutPage() {
   const isExpired = transaction.status === 'EXPIRED';
   const isCancelled = transaction.status === 'CANCELLED';
   const isAlreadyPaid = !isExpired && !isCancelled && transaction.status !== 'AWAITING_PAYMENT';
-  const consentRecorded = buyerTermsAccepted || Boolean(transaction.buyer_terms_accepted_at);
+  const consentRecorded =
+    (buyerTermsAccepted && buyerAgeConfirmed) ||
+    Boolean(transaction.buyer_terms_accepted_at && (transaction as any).buyer_age_confirmed !== false);
 
   return (
     <div className="max-w-xl mx-auto px-4 py-6 sm:py-10 space-y-6 w-full">
@@ -346,7 +359,7 @@ export default function BuyerCheckoutPage() {
               </span>
             </div>
           </div>
-          <StatusBadge status={transaction.status} size="sm" />
+          <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
         </div>
 
         <div className="p-6 sm:p-7 space-y-6">
@@ -372,15 +385,24 @@ export default function BuyerCheckoutPage() {
               </span>
             </div>
 
+            {Number(transaction.delivery_fee || 0) > 0 && (
+              <div className="flex items-center justify-between text-xs sm:text-sm text-muted">
+                <span>Agreed Delivery Fee:</span>
+                <span className="font-semibold text-main">
+                  {formatNaira(Number(transaction.delivery_fee))}
+                </span>
+              </div>
+            )}
+
             <div className="flex items-center justify-between text-xs sm:text-sm text-muted">
               <div>
                 <span className="flex items-center gap-1 font-medium">
                   <span>Relyvora Protection Fee (3%):</span>
-                  <span title="3% buyer protection fee (minimum ₦500)">
+                  <span title="3% buyer protection fee (minimum ₦500), paid by the buyer">
                     <HelpCircle className="w-3.5 h-3.5 text-muted" />
                   </span>
                 </span>
-                <p className="text-[10px] text-muted">Held until delivery inspection</p>
+                <p className="text-[10px] text-muted">Paid by buyer • Seller receives the agreed order amount</p>
               </div>
               <span className="font-semibold text-accent">
                 +{formatNaira(Number(transaction.protection_fee))}
@@ -389,8 +411,16 @@ export default function BuyerCheckoutPage() {
 
             <div className="pt-3 border-t border-border flex items-center justify-between">
               <div>
-                <span className="text-xs sm:text-sm font-bold text-main">Total Payable in Escrow:</span>
-                <p className="text-[11px] text-accent font-medium">Funds held safely in custody</p>
+                <span className="text-xs sm:text-sm font-bold text-main">Total Payable by Bank Transfer:</span>
+                <p className="text-[11px] text-accent font-medium">
+                  Valid until{' '}
+                  {transaction.expires_at
+                    ? new Date(transaction.expires_at).toLocaleString('en-NG', {
+                        dateStyle: 'medium',
+                        timeStyle: 'short',
+                      })
+                    : '24 hours from creation'}
+                </p>
               </div>
               <span className="text-xl sm:text-2xl font-heading font-bold text-main">
                 {formatNaira(Number(transaction.total_amount))}
@@ -632,25 +662,25 @@ export default function BuyerCheckoutPage() {
             </div>
           ) : (
             <div className="space-y-4 pt-1">
-              {/* Mandatory Buyer Terms & Privacy Consent Gate */}
-              <div className="bg-site border border-border rounded-2xl p-4 space-y-2">
+              {/* Mandatory Buyer Terms, Age Eligibility & Privacy Notice Gate */}
+              <div className="bg-site border border-border rounded-2xl p-4 space-y-3">
                 <label htmlFor="buyerTermsConsent" className="flex items-start gap-2.5 cursor-pointer text-xs text-main">
                   <input
                     id="buyerTermsConsent"
                     type="checkbox"
-                    checked={consentRecorded}
+                    checked={buyerTermsAccepted || Boolean(transaction.buyer_terms_accepted_at)}
                     disabled={isSavingConsent}
-                    onChange={(e) => handleTermsConsentChange(e.target.checked)}
+                    onChange={(e) => submitBuyerConsent(e.target.checked, buyerAgeConfirmed)}
                     className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0 cursor-pointer"
                   />
                   <span className="leading-snug">
-                    By paying you agree to the{' '}
+                    I agree to Relyvora&apos;s{' '}
                     <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
                       Terms of Service
                     </Link>
                     ,{' '}
-                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Privacy Policy
+                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                      Dispute Policy
                     </Link>
                     , and{' '}
                     <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
@@ -659,6 +689,29 @@ export default function BuyerCheckoutPage() {
                     .
                   </span>
                 </label>
+
+                <label htmlFor="buyerAgeEligibility" className="flex items-start gap-2.5 cursor-pointer text-xs text-main">
+                  <input
+                    id="buyerAgeEligibility"
+                    type="checkbox"
+                    checked={buyerAgeConfirmed || Boolean((transaction as any).buyer_age_confirmed)}
+                    disabled={isSavingConsent}
+                    onChange={(e) => submitBuyerConsent(buyerTermsAccepted, e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0 cursor-pointer"
+                  />
+                  <span className="leading-snug">
+                    I confirm that I am at least 18 years old and legally able to enter this transaction.
+                  </span>
+                </label>
+
+                <p className="text-[11px] text-muted leading-snug pt-1 border-t border-border">
+                  <strong>Privacy Notice:</strong> Relyvora processes your WhatsApp number, order metadata, and verification logs to deliver this protected transaction in accordance with our{' '}
+                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                    Privacy Policy
+                  </Link>
+                  .
+                </p>
+
                 {consentError && (
                   <p className="text-[11px] text-rose-700">{consentError}</p>
                 )}
@@ -666,7 +719,7 @@ export default function BuyerCheckoutPage() {
 
               {!consentRecorded ? (
                 <div className="bg-site border border-dashed border-border rounded-2xl p-4 text-center text-xs text-muted">
-                  Tick the agreement checkbox above to reveal bank transfer details and complete escrow checkout.
+                  Confirm both checkboxes above to generate your bank transfer details and complete checkout.
                 </div>
               ) : (
                 <div className="space-y-4">

@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceSupabase } from './supabaseServer';
 import { hashPhoneSignal } from './riskEngine';
 import { sendSystemAlert } from './alerts';
+import { appendLegalConsentLog, AUTHORITATIVE_POLICY_VERSIONS } from './policyVersions';
 
 export const NIGERIAN_PHONE_REGEX = /^(?:\+234|0)[789][01]\d{8}$/;
 
@@ -23,6 +24,9 @@ export interface SaveVendorStep1Input {
   email: string;
   storeName: string;
   phoneNumber: string;
+  acceptedTerms?: boolean;
+  privacyAcknowledged?: boolean;
+  consentIpHash?: string | null;
   source?: string;
   supabaseClient?: SupabaseClient;
 }
@@ -73,7 +77,7 @@ export async function saveVendorStep1AndWaitlistServer(
 
   const { data: existingVendor, error: vendorLookupErr } = await supabase
     .from('vendors')
-    .select('id, user_id, email, kyc_status, is_suspended, is_allowlisted')
+    .select('id, user_id, email, kyc_status, is_suspended, is_allowlisted, step1_terms_accepted_at, privacy_accepted_at, signup_consent_ip_hash')
     .eq('email', normalizedEmail)
     .maybeSingle();
 
@@ -109,6 +113,21 @@ export async function saveVendorStep1AndWaitlistServer(
 
   let vendorId = existingVendor?.id as string | undefined;
   let kycStatus = (existingVendor?.kyc_status as string | undefined) || 'pending';
+  const consentPatch = input.acceptedTerms
+    ? {
+        step1_terms_accepted_at: existingVendor?.step1_terms_accepted_at || nowIso,
+        step1_terms_version: AUTHORITATIVE_POLICY_VERSIONS.terms,
+        ...(input.privacyAcknowledged !== false
+          ? {
+              privacy_accepted_at: existingVendor?.privacy_accepted_at || nowIso,
+              privacy_version: AUTHORITATIVE_POLICY_VERSIONS.privacy,
+            }
+          : {}),
+        ...(input.consentIpHash
+          ? { signup_consent_ip_hash: existingVendor?.signup_consent_ip_hash || input.consentIpHash }
+          : {}),
+      }
+    : {};
 
   if (existingVendor?.id) {
     const { data: updatedVendor, error: updErr } = await supabase
@@ -118,6 +137,7 @@ export async function saveVendorStep1AndWaitlistServer(
         store_name: cleanStoreName,
         phone_number: cleanPhone,
         phone_hash: phoneHash,
+        ...consentPatch,
         updated_at: nowIso,
       })
       .eq('id', existingVendor.id)
@@ -146,6 +166,7 @@ export async function saveVendorStep1AndWaitlistServer(
           kyc_status: 'pending',
           is_allowlisted: false,
           tier: 'NEW',
+          ...consentPatch,
           updated_at: nowIso,
         },
         { onConflict: 'email' }
@@ -162,6 +183,38 @@ export async function saveVendorStep1AndWaitlistServer(
     }
     vendorId = insertedVendor.id;
     kycStatus = insertedVendor.kyc_status || 'pending';
+  }
+
+  if (input.acceptedTerms && vendorId) {
+    await appendLegalConsentLog(
+      [
+        {
+          actorRole: 'VENDOR',
+          vendorId,
+          policyType: 'terms',
+          policyVersion: AUTHORITATIVE_POLICY_VERSIONS.terms,
+          consentType: 'TERMS_ACCEPTANCE',
+          accepted: true,
+          ipHash: input.consentIpHash || null,
+          metadata: { stage: 'step1_waitlist', source: input.source || 'open_signup' },
+        },
+        ...(input.privacyAcknowledged !== false
+          ? [
+              {
+                actorRole: 'VENDOR' as const,
+                vendorId,
+                policyType: 'privacy' as const,
+                policyVersion: AUTHORITATIVE_POLICY_VERSIONS.privacy,
+                consentType: 'PRIVACY_ACKNOWLEDGEMENT' as const,
+                accepted: true,
+                ipHash: input.consentIpHash || null,
+                metadata: { stage: 'step1_waitlist' },
+              },
+            ]
+          : []),
+      ],
+      supabase
+    );
   }
 
   // Optional live pre-launch waitlist sync (tolerate pre-migration / absent table in sandbox mode)

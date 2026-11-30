@@ -239,7 +239,7 @@ export async function evaluateOrderCreationRisk(params: {
   }
 
   // 5. Recent vendor orders: velocity, repeated pairs, structuring near cap, sudden spike
-  const maxLookbackHours = Math.max(riskCfg.repeat_pair_window_hours, 24);
+  const maxLookbackHours = Math.max(Number(riskCfg.repeat_pair_window_hours) || 24, 24);
   const lookbackIso = new Date(now.getTime() - maxLookbackHours * 3600_000).toISOString();
 
   const { data: recentOrders, error: recentErr } = await supabase

@@ -950,7 +950,12 @@ async function main() {
       new NextRequest(`https://staging.relyvora.com/api/escrow/${orderId}/consent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': '102.89.55.3' },
-        body: JSON.stringify({ acceptedTerms: true, sandboxConfirmOrder: true }),
+        body: JSON.stringify({
+          acceptedTerms: true,
+          buyerAgeConfirmed: true,
+          privacyAcknowledged: true,
+          sandboxConfirmOrder: true,
+        }),
       }),
       { params: Promise.resolve({ id: orderId }) }
     );
@@ -1057,6 +1062,22 @@ async function main() {
     const orderBId = createBJson.transaction?.id;
     if (!orderBId) {
       console.error('DEBUG createResB:', createResB.status, createBJson);
+    }
+
+    if (orderBId) {
+      await consentPost(
+        new NextRequest(`https://staging.relyvora.com/api/escrow/${orderBId}/consent`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': '102.89.55.7' },
+          body: JSON.stringify({
+            acceptedTerms: true,
+            buyerAgeConfirmed: true,
+            privacyAcknowledged: true,
+            sandboxConfirmOrder: true,
+          }),
+        }),
+        { params: Promise.resolve({ id: orderBId }) }
+      );
     }
 
     const fundResB = await confirmPaymentPost(

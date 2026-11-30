@@ -278,21 +278,21 @@ async function runPhaseG2Tests() {
   // Test 4.1: Exactly 8 policy scenarios defined
   assert(DISPUTE_SCENARIOS.length === 8, `Exactly 8 dispute policy scenarios exist (found: ${DISPUTE_SCENARIOS.length})`);
 
-  // Test 4.2: Verify SLA windows (2h, 6h, 12h)
+  // Test 4.2: Verify business-day SLA windows (Mon-Fri WAT, 2 business days = 24 business hours)
   const slaWindows = new Set(DISPUTE_SCENARIOS.map(s => s.slaHours));
-  assert(slaWindows.has(2) && slaWindows.has(6) && slaWindows.has(12),
-    `SLA windows include 2h, 6h, and 12h (found: ${Array.from(slaWindows).join('h, ')}h)`);
+  assert(slaWindows.has(24) && DISPUTE_SCENARIOS.every(s => s.slaBusinessDays === 2),
+    `SLA windows standardized to 2 business days / 24 business hours (found: ${Array.from(slaWindows).join('h, ')}h)`);
 
   // Test 4.3: Verify all 8 scenarios map to designated resolution types
   const expectedScenarios = [
-    { id: 1, name: 'Quality Mismatch', sla: 2, res: 'FULL_REFUND_BUYER' },
-    { id: 2, name: 'Buyer Refuses Delivery / Unreachable', sla: 6, res: 'SPLIT_MINUS_DELIVERY' },
-    { id: 3, name: 'The "Hostage" Situation', sla: 12, res: 'FULL_PAYOUT_VENDOR' },
-    { id: 4, name: 'Item Damaged in Transit', sla: 2, res: 'FULL_REFUND_BUYER' },
-    { id: 5, name: 'Partial Acceptance', sla: 6, res: 'CUSTOM_SPLIT' },
-    { id: 6, name: 'Vendor Failure to Deliver', sla: 6, res: 'FULL_REFUND_BUYER' },
-    { id: 7, name: "Buyer's Remorse at the Door", sla: 2, res: 'SPLIT_MINUS_DELIVERY' },
-    { id: 8, name: 'Lost or Stolen in Transit', sla: 12, res: 'FULL_REFUND_BUYER' },
+    { id: 1, name: 'Quality Mismatch', sla: 24, res: 'FULL_REFUND_BUYER' },
+    { id: 2, name: 'Buyer Refuses Delivery / Unreachable', sla: 24, res: 'SPLIT_MINUS_DELIVERY' },
+    { id: 3, name: 'The "Hostage" Situation', sla: 24, res: 'FULL_PAYOUT_VENDOR' },
+    { id: 4, name: 'Item Damaged in Transit', sla: 24, res: 'FULL_REFUND_BUYER' },
+    { id: 5, name: 'Partial Acceptance', sla: 24, res: 'CUSTOM_SPLIT' },
+    { id: 6, name: 'Vendor Failure to Deliver', sla: 24, res: 'FULL_REFUND_BUYER' },
+    { id: 7, name: "Buyer's Remorse at the Door", sla: 24, res: 'SPLIT_MINUS_DELIVERY' },
+    { id: 8, name: 'Lost or Stolen in Transit', sla: 24, res: 'FULL_REFUND_BUYER' },
   ];
 
   for (const exp of expectedScenarios) {
@@ -312,12 +312,14 @@ async function runPhaseG2Tests() {
     `2-Hour SLA with ~1h elapsed shows active countdown: ${countdown2h.formattedRemaining} (Expired: ${countdown2h.isExpired})`
   );
 
-  // Test 4.5: SLA Countdown calculation - Expired window
+  // Test 4.5: SLA Countdown calculation - Deadline passed window
   const threeHoursAgo = new Date(now.getTime() - 3 * 3600 * 1000).toISOString();
   const expired2h = calculateSlaCountdown(threeHoursAgo, 2);
   assert(
-    expired2h.isExpired === true && expired2h.formattedRemaining === 'EXPIRED' && expired2h.percentElapsed === 100,
-    `2-Hour SLA with 3h elapsed triggers EXPIRED state (percentElapsed: 100%)`
+    expired2h.isExpired === true &&
+      (expired2h.formattedRemaining === 'DEADLINE PASSED' || expired2h.formattedRemaining === 'EXPIRED') &&
+      expired2h.percentElapsed === 100,
+    `2-Hour SLA with 3h elapsed triggers passed deadline state (percentElapsed: 100%)`
   );
 
   // Test 4.6: 12-Hour Ultimatum countdown (1h elapsed on 12h SLA -> ~11h remaining)

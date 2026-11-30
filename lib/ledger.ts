@@ -4,7 +4,7 @@
  */
 
 import { getServiceSupabase } from './supabaseServer';
-import { getAnchorAccountBalance, RELYVORA_FBO_ACCOUNT_ID } from './anchor';
+import { getAnchorAccountBalance, getAnchorFboAccountId } from './anchor';
 import { sendSystemAlert } from './alerts';
 
 export type LedgerEntryType =
@@ -174,7 +174,7 @@ export async function runReconciliationReport(): Promise<ReconciliationReport> {
 
   const expectedEscrowBalance = totalDeposited - totalPaidToVendors - totalPlatformFees - totalRefundedToBuyers;
 
-  const anchorData = await getAnchorAccountBalance(RELYVORA_FBO_ACCOUNT_ID);
+  const anchorData = await getAnchorAccountBalance(getAnchorFboAccountId());
   if (anchorData?.availableBalance === undefined) {
     throw new Error('Anchor FBO balance query returned no availableBalance (FAILED_TO_VERIFY)');
   }

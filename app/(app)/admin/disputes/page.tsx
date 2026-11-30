@@ -135,14 +135,16 @@ export default function AdminDisputesPage() {
   const [editSettingJson, setEditSettingJson] = useState('');
   const [editSettingReason, setEditSettingReason] = useState('');
 
-  // Selected dispute for arbitration
+  // Selected dispute for review & determination
   const [selectedTx, setSelectedTx] = useState<(Transaction & Record<string, any>) | null>(null);
   const [selectedScenario, setSelectedScenario] = useState<DisputeScenario>(DISPUTE_SCENARIOS[0]);
   const [resolutionAction, setResolutionAction] = useState<string>('FULL_REFUND_BUYER');
+  const [refundClassification, setRefundClassification] = useState<string>('ORDER_REFUND_FEE_RETAINED');
+  const [isOverrideMode, setIsOverrideMode] = useState(false);
   const [buyerRefundAmount, setBuyerRefundAmount] = useState<number>(0);
   const [vendorPayoutAmount, setVendorPayoutAmount] = useState<number>(0);
   const [resolutionNotes, setResolutionNotes] = useState('');
-  const [arbitratorName, setArbitratorName] = useState('Senior Arbitrator');
+  const [arbitratorName, setArbitratorName] = useState('Trust & Safety Reviewer');
   const [typedConfirmation, setTypedConfirmation] = useState('');
   const [typedConfirmError, setTypedConfirmError] = useState<string | null>(null);
   const [isConfirmed, setIsConfirmed] = useState(false);
@@ -357,16 +359,73 @@ export default function AdminDisputesPage() {
     }
   };
 
+  const computeDefaultDistribution = (
+    tx: Transaction & Record<string, any>,
+    scenario: DisputeScenario,
+    classification: string
+  ) => {
+    const netEscrow = Math.max(
+      0,
+      (Number(tx.amount_paid) || Number(tx.total_amount) || 0) - (Number(tx.excess_amount) || 0)
+    );
+    const fee = Number(tx.protection_fee) || 500;
+    const deliveryFee = Number(tx.delivery_fee) || 0;
+    const orderAmt = Math.max(0, netEscrow - fee);
+
+    if (scenario.id === 5 || scenario.resolutionType === 'CUSTOM_SPLIT') {
+      return {
+        action: 'CUSTOM_SPLIT',
+        classification: 'PARTIAL_REFUND',
+        buyerRefund: 0,
+        vendorPayout: 0,
+        overrideRequired: true,
+      };
+    }
+
+    if (scenario.resolutionType === 'FULL_PAYOUT_VENDOR') {
+      return {
+        action: 'FULL_PAYOUT_VENDOR',
+        classification: 'SELLER_PAYOUT_NO_REFUND',
+        buyerRefund: 0,
+        vendorPayout: orderAmt,
+        overrideRequired: false,
+      };
+    }
+
+    if (scenario.resolutionType === 'SPLIT_MINUS_DELIVERY') {
+      return {
+        action: 'SPLIT_MINUS_DELIVERY',
+        classification: 'PARTIAL_REFUND',
+        buyerRefund: Math.max(0, orderAmt - deliveryFee),
+        vendorPayout: deliveryFee,
+        overrideRequired: false,
+      };
+    }
+
+    const refundFee =
+      classification === 'RELYVORA_PROCESSING_ERROR' || classification === 'FULL_REFUND_ALL_CHARGES';
+    return {
+      action: refundFee ? 'FULL_REFUND_INCL_FEE' : 'FULL_REFUND_BUYER',
+      classification: refundFee ? classification : 'ORDER_REFUND_FEE_RETAINED',
+      buyerRefund: refundFee ? netEscrow : orderAmt,
+      vendorPayout: 0,
+      overrideRequired: false,
+    };
+  };
+
   const handleSelectDispute = (tx: Transaction & Record<string, any>) => {
     setSelectedTx(tx);
-    const total = Number(tx.total_amount) || 0;
     const initialScenario =
       DISPUTE_SCENARIOS.find((s) => s.id === Number(tx.dispute_scenario)) || DISPUTE_SCENARIOS[0];
+    const initialClassification = 'ORDER_REFUND_FEE_RETAINED';
+    const dist = computeDefaultDistribution(tx, initialScenario, initialClassification);
     setSelectedScenario(initialScenario);
-    setResolutionAction('FULL_REFUND_BUYER');
-    setBuyerRefundAmount(total);
-    setVendorPayoutAmount(0);
-    setResolutionNotes(`Verified evidence for ${tx.item_name}. Binding arbitration decision.`);
+    setResolutionAction(dist.action);
+    setRefundClassification(dist.classification);
+    setIsOverrideMode(dist.overrideRequired);
+    setBuyerRefundAmount(dist.buyerRefund);
+    setVendorPayoutAmount(dist.vendorPayout);
+    setResolutionNotes(`Verified submitted evidence for ${tx.item_name} under Dispute Policy.`);
     setTypedConfirmation('');
     setTypedConfirmError(null);
     setIsConfirmed(false);
@@ -375,42 +434,35 @@ export default function AdminDisputesPage() {
   const handleScenarioChange = (scenario: DisputeScenario) => {
     setSelectedScenario(scenario);
     if (!selectedTx) return;
+    const dist = computeDefaultDistribution(selectedTx, scenario, refundClassification);
+    setResolutionAction(dist.action);
+    setRefundClassification(dist.classification);
+    setIsOverrideMode(dist.overrideRequired);
+    setBuyerRefundAmount(dist.buyerRefund);
+    setVendorPayoutAmount(dist.vendorPayout);
+  };
 
-    const total = Number(selectedTx.total_amount) || 0;
-    const fee = Number(selectedTx.protection_fee) || 500;
-    const itemPrice = Number(selectedTx.item_price) || total - fee;
-    const estimatedDelivery = Math.max(1500, Math.round(itemPrice * 0.1));
-
-    switch (scenario.resolutionType) {
-      case 'FULL_REFUND_BUYER':
-        setResolutionAction('FULL_REFUND_BUYER');
-        setBuyerRefundAmount(total);
-        setVendorPayoutAmount(0);
-        break;
-      case 'FULL_PAYOUT_VENDOR':
-        setResolutionAction('FULL_PAYOUT_VENDOR');
-        setBuyerRefundAmount(0);
-        setVendorPayoutAmount(itemPrice);
-        break;
-      case 'SPLIT_MINUS_DELIVERY':
-        setResolutionAction('SPLIT_MINUS_DELIVERY');
-        setBuyerRefundAmount(Math.max(0, itemPrice - estimatedDelivery));
-        setVendorPayoutAmount(estimatedDelivery);
-        break;
-      case 'CUSTOM_SPLIT':
-        setResolutionAction('CUSTOM_SPLIT');
-        setBuyerRefundAmount(Math.round(total / 2));
-        setVendorPayoutAmount(Math.round(total / 2));
-        break;
-    }
+  const handleClassificationChange = (nextClassification: string) => {
+    setRefundClassification(nextClassification);
+    if (!selectedTx || isOverrideMode) return;
+    const dist = computeDefaultDistribution(selectedTx, selectedScenario, nextClassification);
+    setResolutionAction(dist.action);
+    setBuyerRefundAmount(dist.buyerRefund);
+    setVendorPayoutAmount(dist.vendorPayout);
   };
 
   const handleResolveSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedTx) return;
 
-    if ((resolutionAction === 'FULL_REFUND_BUYER' || resolutionAction === 'FULL_PAYOUT_VENDOR') && !isConfirmed) {
+    if (!isConfirmed) {
       alert(`Executing ${resolutionAction} is irreversible and requires checking the authorization box.`);
+      return;
+    }
+
+    const useOverride = selectedScenario.id === 5 || isOverrideMode;
+    if (useOverride && (!resolutionNotes || resolutionNotes.trim().length < 10)) {
+      alert('Evidence-backed overrides and Scenario 5 partial acceptance require at least 10 characters of resolution notes.');
       return;
     }
 
@@ -428,11 +480,12 @@ export default function AdminDisputesPage() {
           scenarioId: selectedScenario.id,
           scenarioNumber: selectedScenario.id,
           resolutionAction,
+          refundClassification,
           resolutionNotes,
-          overrideReason: selectedScenario.id === 5 ? resolutionNotes || 'Partial acceptance split agreement' : undefined,
-          overrideConfirmed: isConfirmed,
-          overrideBuyerRefund: buyerRefundAmount,
-          overrideVendorPayout: vendorPayoutAmount,
+          overrideReason: useOverride ? resolutionNotes.trim() : undefined,
+          overrideConfirmed: useOverride ? isConfirmed : false,
+          overrideBuyerRefund: useOverride ? buyerRefundAmount : undefined,
+          overrideVendorPayout: useOverride ? vendorPayoutAmount : undefined,
           confirmed: isConfirmed,
           typedConfirmation: typedConfirmation.trim(),
         }),
@@ -1427,7 +1480,7 @@ export default function AdminDisputesPage() {
                 <div className="bg-surface text-main border-b border-border p-6 sticky top-0 z-10 flex items-center justify-between">
                   <div>
                     <span className="text-[11px] font-sans font-bold text-rose-600 uppercase tracking-wider block">
-                      Binding Arbitration Desk
+                      Administrative Dispute Review Desk
                     </span>
                     <h3 className="text-lg font-black text-main">Resolve Dispute: {selectedTx.item_name}</h3>
                   </div>
@@ -1460,7 +1513,7 @@ export default function AdminDisputesPage() {
 
                   <div className="space-y-3">
                     <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
-                      Step 1: Choose Binding Dispute Scenario (1 to 8):
+                      Step 1: Choose Dispute Scenario (1 to 8):
                     </label>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 max-h-60 overflow-y-auto pr-1">
                       {DISPUTE_SCENARIOS.map((sc) => {
@@ -1476,7 +1529,7 @@ export default function AdminDisputesPage() {
                             <div className="flex items-center justify-between mb-1">
                               <span className="text-[10px] font-sans font-bold text-slate-500 uppercase">Scenario {sc.id}</span>
                               <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">
-                                {sc.slaHours}h SLA
+                                {sc.slaBusinessDays} bus. days
                               </span>
                             </div>
                             <h4 className="text-xs font-bold text-slate-900 leading-snug line-clamp-1">{sc.name}</h4>
@@ -1489,7 +1542,7 @@ export default function AdminDisputesPage() {
 
                   <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2">
                     <div className="flex items-center justify-between text-xs">
-                      <span className="font-bold text-slate-900">Scenario {selectedScenario.id} Policy Mandate:</span>
+                      <span className="font-bold text-slate-900">Scenario {selectedScenario.id} Policy Guideline:</span>
                       <span className="text-[11px] font-heading tabular-nums px-2 py-0.5 rounded bg-rose-100 text-rose-800 font-bold">
                         {selectedScenario.slaLabel}
                       </span>
@@ -1500,18 +1553,54 @@ export default function AdminDisputesPage() {
                   </div>
 
                   <div className="space-y-4 pt-2 border-t border-slate-200">
-                    <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
-                      Step 2: Settlement Distribution (NGN):
-                    </label>
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <label className="block text-xs font-black uppercase tracking-wider text-slate-700">
+                        Step 2: Settlement Distribution (NGN):
+                      </label>
+                      {selectedScenario.id !== 5 && (
+                        <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={isOverrideMode}
+                            onChange={(e) => setIsOverrideMode(e.target.checked)}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-rose-600 cursor-pointer"
+                          />
+                          <span>Evidence-backed manual override</span>
+                        </label>
+                      )}
+                    </div>
+
+                    {selectedScenario.id === 5 && (
+                      <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2.5 font-medium">
+                        Partial acceptance requires evidence-backed buyer refund and seller payout figures matching accepted vs rejected items.
+                      </p>
+                    )}
+
+                    {selectedScenario.resolutionType === 'FULL_REFUND_BUYER' && !isOverrideMode && (
+                      <div>
+                        <label className="block text-xs font-bold text-slate-700 mb-1">Refund &amp; Fee Classification:</label>
+                        <select
+                          value={refundClassification}
+                          onChange={(e) => handleClassificationChange(e.target.value)}
+                          className="w-full bg-white border border-slate-300 rounded-xl p-2.5 text-xs font-semibold text-slate-900"
+                        >
+                          <option value="ORDER_REFUND_FEE_RETAINED">Refund agreed order amount (Retain Relyvora fee)</option>
+                          <option value="RELYVORA_PROCESSING_ERROR">Relyvora processing/platform error (Full refund incl. fee)</option>
+                          <option value="FULL_REFUND_ALL_CHARGES">Full refund including fee (Approved exception)</option>
+                        </select>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
                         <label className="block text-xs font-bold text-slate-700 mb-1">Refund to Buyer (NGN):</label>
                         <input
                           type="number"
                           min={0}
+                          readOnly={!isOverrideMode && selectedScenario.id !== 5}
                           value={buyerRefundAmount}
                           onChange={(e) => setBuyerRefundAmount(Number(e.target.value) || 0)}
-                          className="w-full bg-white border border-slate-300 rounded-xl p-3 text-sm font-heading tabular-nums font-bold text-slate-900"
+                          className="w-full bg-white border border-slate-300 rounded-xl p-3 text-sm font-heading tabular-nums font-bold text-slate-900 read-only:bg-slate-50"
                         />
                       </div>
                       <div>
@@ -1519,9 +1608,10 @@ export default function AdminDisputesPage() {
                         <input
                           type="number"
                           min={0}
+                          readOnly={!isOverrideMode && selectedScenario.id !== 5}
                           value={vendorPayoutAmount}
                           onChange={(e) => setVendorPayoutAmount(Number(e.target.value) || 0)}
-                          className="w-full bg-white border border-slate-300 rounded-xl p-3 text-sm font-heading tabular-nums font-bold text-slate-900"
+                          className="w-full bg-white border border-slate-300 rounded-xl p-3 text-sm font-heading tabular-nums font-bold text-slate-900 read-only:bg-slate-50"
                         />
                       </div>
                     </div>
@@ -1529,7 +1619,7 @@ export default function AdminDisputesPage() {
 
                   <div className="space-y-3 pt-2 border-t border-slate-200">
                     <div>
-                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">Arbitrator Identity:</label>
+                      <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">Reviewer Identity:</label>
                       <input
                         type="text"
                         required
@@ -1540,7 +1630,7 @@ export default function AdminDisputesPage() {
                     </div>
                     <div>
                       <label className="block text-xs font-bold text-slate-700 uppercase tracking-wide mb-1">
-                        Binding Resolution Notes:
+                        Written Determination Notes:
                       </label>
                       <textarea
                         rows={3}
@@ -1554,17 +1644,12 @@ export default function AdminDisputesPage() {
 
                   {(() => {
                     const actionVerb =
-                      resolutionAction === 'FULL_REFUND_BUYER'
+                      resolutionAction === 'FULL_REFUND_BUYER' || resolutionAction === 'FULL_REFUND_INCL_FEE'
                         ? 'REFUND'
                         : resolutionAction === 'FULL_PAYOUT_VENDOR'
                           ? 'RELEASE'
                           : 'SPLIT';
-                    const feeVal = Number(selectedTx.protection_fee) || 0;
-                    const netEscrowAmt = Math.max(0, (Number(selectedTx.total_amount) || 0) - feeVal);
-                    const previewAmt =
-                      selectedScenario.id === 5
-                        ? Number(buyerRefundAmount || 0) + Number(vendorPayoutAmount || 0)
-                        : netEscrowAmt;
+                    const previewAmt = Math.max(0, Number(buyerRefundAmount || 0) + Number(vendorPayoutAmount || 0));
                     const suggestedPhrase = `CONFIRM ${actionVerb} ${selectedTx.id.slice(0, 8).toUpperCase()} ${Math.round(previewAmt)}`;
                     return (
                       <div className="space-y-1.5 pt-1">
@@ -1600,7 +1685,7 @@ export default function AdminDisputesPage() {
                       className="mt-0.5 h-4 w-4 rounded border-rose-300 text-rose-600 cursor-pointer"
                     />
                     <label htmlFor="confirm-arbitration" className="text-xs text-rose-950 font-medium cursor-pointer leading-relaxed">
-                      <strong>Binding Arbitration Authorization:</strong> Authorize irreversible financial settlement under Scenario {selectedScenario.id}.
+                      <strong>Dispute Determination Authorization:</strong> Authorize platform settlement distribution under Scenario {selectedScenario.id}.
                     </label>
                   </div>
 
@@ -1614,7 +1699,7 @@ export default function AdminDisputesPage() {
                       className="px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs flex items-center gap-2 cursor-pointer"
                     >
                       <Scale className="w-4 h-4" />
-                      <span>{isSubmitting ? 'Settling...' : 'Commit Binding Arbitration Decision'}</span>
+                      <span>{isSubmitting ? 'Settling...' : 'Issue Dispute Determination'}</span>
                     </button>
                   </div>
                 </form>

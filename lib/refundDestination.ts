@@ -189,8 +189,10 @@ export async function saveVerifiedRefundDestination(params: {
     .from('transactions')
     .update({
       refund_destination_bank: cleanBank,
-      refund_destination_account: cleanAcc,
-      refund_destination_name: cleanName,
+      refund_destination_account: state.maskedAccount,
+      refund_destination_name: null,
+      sender_account_number: null,
+      sender_name: null,
       refund_account_ciphertext: encrypted.ciphertext,
       refund_account_iv: encrypted.iv,
       refund_account_auth_tag: encrypted.authTag,
@@ -284,7 +286,11 @@ export async function resolveVerifiedRefundDestination(
     };
   }
 
-  if (tx?.refund_destination_account && tx?.refund_destination_bank) {
+  if (
+    tx?.refund_destination_account &&
+    tx?.refund_destination_bank &&
+    !/\*/.test(String(tx.refund_destination_account))
+  ) {
     return {
       verified: true,
       bankCode: String(tx.refund_destination_bank),

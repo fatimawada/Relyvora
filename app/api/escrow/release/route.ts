@@ -16,10 +16,9 @@ import { checkVendorPayoutSafetyGate } from '@/lib/payoutSafety';
 import { recordCompletedOrderAndEvaluateTier } from '@/lib/vendorTiers';
 import { sendCoolingWindowWhatsappNotice } from '@/lib/whatsapp';
 import {
-  executeAnchorBookTransfer,
-  RELYVORA_FBO_ACCOUNT_ID,
-  RELYVORA_REVENUE_ACCOUNT_ID,
-} from '@/lib/anchor';
+  executeReleaseSettlementLegs,
+} from '@/lib/orderLifecycle';
+import { getAnchorRevenueAccountId } from '@/lib/anchor';
 
 export async function POST(request: NextRequest) {
   try {
@@ -306,262 +305,69 @@ export async function POST(request: NextRequest) {
     const vendorPayoutAmountNaira =
       Number(rpcResult.vendor_payout_amount) || (Number(rpcResult.total_amount) - Number(rpcResult.protection_fee));
     const protectionFeeNaira = Number(rpcResult.protection_fee) || 500;
+    const isLive = serverPaymentsMode === 'live';
 
-    // 8. Execution: Sandbox vs Live Split Transfers
-    if (serverPaymentsMode === 'sandbox') {
-      let vendorTransferId = `sandbox_vendor_transfer_${transactionId}`;
-      let feeTransferId = `sandbox_fee_transfer_${transactionId}`;
-      let anchorSandboxAttempted = false;
+    const settlementRes = await executeReleaseSettlementLegs({
+      transactionId,
+      vendorId: rpcResult.vendor_id || txMeta.vendor_id,
+      vendorHandle: rpcResult.vendor_handle || txMeta.vendor_handle,
+      vendorAnchorAccountId: rpcResult.vendor_anchor_account_id,
+      vendorPayoutAmountNaira,
+      protectionFeeNaira,
+      isLive,
+      preReleaseSalesCount,
+      supabaseClient: supabase,
+    });
 
-      if (
-        txMeta.anchor_deposit_id &&
-        !String(txMeta.anchor_deposit_id).startsWith('sandbox_deposit_') &&
-        rpcResult.vendor_anchor_account_id &&
-        process.env.ANCHOR_SECRET_KEY?.trim()
-      ) {
-        try {
-          anchorSandboxAttempted = true;
-          const vTr = await executeAnchorBookTransfer({
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            destinationAccountId: rpcResult.vendor_anchor_account_id,
-            amount: Math.round(vendorPayoutAmountNaira * 100),
-            reason: `Relyvora Sandbox Payout (${transactionId.slice(0, 8)})`,
-            reference: `rv_sbx_${transactionId}_leg1`,
-          });
-          vendorTransferId = vTr.transferId;
-          const fTr = await executeAnchorBookTransfer({
-            sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-            destinationAccountId: RELYVORA_REVENUE_ACCOUNT_ID,
-            amount: Math.round(protectionFeeNaira * 100),
-            reason: `Relyvora Sandbox Protection Fee (${transactionId.slice(0, 8)})`,
-            reference: `rv_sbx_${transactionId}_leg2`,
-          });
-          feeTransferId = fTr.transferId;
-        } catch (sbxAnchorErr: any) {
-          console.warn(
-            '[SANDBOX RELEASE] Anchor Sandbox BookTransfer fell back to ledger sandbox transfer IDs:',
-            sbxAnchorErr?.message || sbxAnchorErr
-          );
-        }
-      }
+    if (!settlementRes.success) {
+      return NextResponse.json(
+        {
+          success: false,
+          status: settlementRes.status,
+          transferStatus: settlementRes.transferStatus || null,
+          error: settlementRes.error || 'Settlement transfer failed.',
+        },
+        { status: settlementRes.statusCode || 502 }
+      );
+    }
 
-      const { error: step1Err } = await supabase.rpc('rpc_finalize_release_step', {
-        p_transaction_id: transactionId,
-        p_step: 'VENDOR_PAID',
-        p_transfer_id: vendorTransferId,
-        p_idempotency_key: `${transactionId}_PAYOUT_VENDOR`,
-      });
-      if (step1Err) {
-        await sendSystemAlert({
-          type: 'SYSTEM_FAILURE',
-          severity: 'CRITICAL',
-          title: 'RPC rpc_finalize_release_step (VENDOR_PAID) Failed',
-          transactionId,
-          details: { error: step1Err.message },
-        }).catch(() => {});
-        return NextResponse.json({ success: false, error: step1Err.message }, { status: 500 });
-      }
-
-      const { data: sandboxFinalStep, error: step2Err } = await supabase.rpc('rpc_finalize_release_step', {
-        p_transaction_id: transactionId,
-        p_step: 'RELEASED',
-        p_transfer_id: feeTransferId,
-        p_idempotency_key: `${transactionId}_FEE_REVENUE`,
-      });
-      if (step2Err) {
-        await sendSystemAlert({
-          type: 'SYSTEM_FAILURE',
-          severity: 'CRITICAL',
-          title: 'RPC rpc_finalize_release_step (RELEASED) Failed',
-          transactionId,
-          details: { error: step2Err.message },
-        }).catch(() => {});
-        return NextResponse.json({ success: false, error: step2Err.message }, { status: 500 });
-      }
-
-      if (rpcResult.vendor_id || txMeta.vendor_id) {
-        await recordCompletedOrderAndEvaluateTier({
-          vendorId: rpcResult.vendor_id || txMeta.vendor_id,
-          transactionId,
-          preReleaseSalesCount,
-          alreadyIncrementedInDb: Boolean(sandboxFinalStep?.vendor_sales_incremented),
-          supabaseClient: supabase,
-        });
-      }
-
-      const { data: finalTx, error: finalErr } = await supabase
-        .from('transactions')
-        .select(
-          `${SAFE_TRANSACTION_PUBLIC_COLUMNS}, vendor_paid_at, anchor_vendor_transfer_id, anchor_fee_transfer_id, anchor_transfer_id, anchor_revenue_transfer_id`
-        )
-        .eq('id', transactionId)
-        .single();
-      if (finalErr || !finalTx) {
-        return NextResponse.json(
-          { success: false, error: finalErr?.message || 'Failed loading released transaction.' },
-          { status: 500 }
-        );
-      }
+    if (settlementRes.status === 'VENDOR_PAID') {
       return NextResponse.json({
         success: true,
-        transaction: finalTx,
+        status: 'VENDOR_PAID',
+        transferStatus: settlementRes.transferStatus,
+        feeTransferStatus: settlementRes.feeTransferStatus,
+        warning: settlementRes.warning || 'Vendor payout completed. Platform revenue leg pending retry.',
+      });
+    }
+
+    if (!isLive) {
+      return NextResponse.json({
+        success: true,
+        transaction: settlementRes.transaction,
         payoutTransfer: {
           mode: 'sandbox',
           label: 'Test — Vendor Payout Transfer',
-          transferId: finalTx.anchor_vendor_transfer_id || vendorTransferId,
+          transferId: settlementRes.vendorTransferId,
           amountNaira: vendorPayoutAmountNaira,
           destinationAccountId: rpcResult.vendor_anchor_account_id || null,
-          anchorSandboxAttempted,
         },
         feeTransfer: {
           mode: 'sandbox',
           label: 'Test — Platform Fee Transfer',
-          transferId: finalTx.anchor_fee_transfer_id || feeTransferId,
+          transferId: settlementRes.feeTransferId,
           amountNaira: protectionFeeNaira,
-          destinationAccountId: RELYVORA_REVENUE_ACCOUNT_ID,
-          anchorSandboxAttempted,
+          destinationAccountId: getAnchorRevenueAccountId(),
         },
       });
     }
 
-    // LIVE PRODUCTION MULTI-LEG SETTLEMENT
-    const vendorAnchorAccountId = rpcResult.vendor_anchor_account_id;
-    if (!vendorAnchorAccountId) {
-      sendSystemAlert({
-        type: 'PAYOUT_FAILURE',
-        severity: 'CRITICAL',
-        title: 'Vendor Deposit Account Missing During Live Release',
-        transactionId,
-        vendorHandle: rpcResult.vendor_handle,
-        details: { message: 'Vendor has no linked anchor_deposit_account_id in vendors table.' },
-      }).catch(() => {});
-
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'Vendor does not have a verified Anchor payout deposit account linked. Escrow remains held in custody.',
-        },
-        { status: 422 }
-      );
-    }
-
-    const leg1IdempotencyKey = `relyvora_${transactionId}_leg1_vendor`;
-    const leg2IdempotencyKey = `relyvora_${transactionId}_leg2_fee`;
-
-    // LEG 1: Vendor Share BookTransfer
-    let leg1TransferId: string;
-    try {
-      const vendorTransfer = await executeAnchorBookTransfer({
-        sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-        destinationAccountId: vendorAnchorAccountId,
-        amount: Math.round(vendorPayoutAmountNaira * 100),
-        reason: `Relyvora Escrow Payout: ${rpcResult.vendor_handle} (${transactionId.slice(0, 8)})`,
-        reference: leg1IdempotencyKey,
-      });
-
-      leg1TransferId = vendorTransfer.transferId;
-
-      const { error: leg1RpcErr } = await supabase.rpc('rpc_finalize_release_step', {
-        p_transaction_id: transactionId,
-        p_step: 'VENDOR_PAID',
-        p_transfer_id: leg1TransferId,
-        p_idempotency_key: leg1IdempotencyKey,
-      });
-      if (leg1RpcErr) {
-        throw new Error(`rpc_finalize_release_step VENDOR_PAID failed: ${leg1RpcErr.message}`);
-      }
-    } catch (leg1Error: any) {
-      console.error('CRITICAL: Leg 1 Vendor Payout Failed:', leg1Error);
-      sendSystemAlert({
-        type: 'PAYOUT_FAILURE',
-        severity: 'CRITICAL',
-        title: 'Anchor Settlement Leg 1 Failure (Vendor Payout)',
-        transactionId,
-        vendorHandle: rpcResult.vendor_handle,
-        details: {
-          errorMessage: leg1Error.message,
-          amountNaira: vendorPayoutAmountNaira,
-          idempotencyKey: leg1IdempotencyKey,
-        },
-      }).catch(() => {});
-
-      return NextResponse.json(
-        {
-          success: false,
-          error: 'Code verified successfully, but banking transfer to vendor failed: ' + leg1Error.message,
-        },
-        { status: 502 }
-      );
-    }
-
-    // LEG 2: Relyvora Platform Protection Fee BookTransfer
-    let leg2TransferId: string;
-    try {
-      const feeTransfer = await executeAnchorBookTransfer({
-        sourceAccountId: RELYVORA_FBO_ACCOUNT_ID,
-        destinationAccountId: RELYVORA_REVENUE_ACCOUNT_ID,
-        amount: Math.round(protectionFeeNaira * 100),
-        reason: `Relyvora Protection Fee Collection (${transactionId.slice(0, 8)})`,
-        reference: leg2IdempotencyKey,
-      });
-
-      leg2TransferId = feeTransfer.transferId;
-
-      const { data: liveFinalStep, error: leg2RpcErr } = await supabase.rpc('rpc_finalize_release_step', {
-        p_transaction_id: transactionId,
-        p_step: 'RELEASED',
-        p_transfer_id: leg2TransferId,
-        p_idempotency_key: leg2IdempotencyKey,
-      });
-      if (leg2RpcErr) {
-        throw new Error(`rpc_finalize_release_step RELEASED failed: ${leg2RpcErr.message}`);
-      }
-
-      if (rpcResult.vendor_id || txMeta.vendor_id) {
-        await recordCompletedOrderAndEvaluateTier({
-          vendorId: rpcResult.vendor_id || txMeta.vendor_id,
-          transactionId,
-          preReleaseSalesCount,
-          alreadyIncrementedInDb: Boolean(liveFinalStep?.vendor_sales_incremented),
-          supabaseClient: supabase,
-        });
-      }
-    } catch (leg2Error: any) {
-      console.error('WARNING: Leg 2 Fee Collection Failed (Vendor was already paid!):', leg2Error);
-      sendSystemAlert({
-        type: 'PAYOUT_FAILURE',
-        severity: 'CRITICAL',
-        title: 'Anchor Settlement Leg 2 Failure (Fee Revenue)',
-        transactionId,
-        vendorHandle: rpcResult.vendor_handle,
-        details: {
-          errorMessage: leg2Error.message,
-          feeNaira: protectionFeeNaira,
-          idempotencyKey: leg2IdempotencyKey,
-          leg1VendorTransferId: leg1TransferId,
-          note: 'Vendor was successfully paid. Only platform fee collection requires retry.',
-        },
-      }).catch(() => {});
-
-      return NextResponse.json({
-        success: true,
-        status: 'VENDOR_PAID',
-        warning: 'Vendor payout completed. Platform revenue leg pending automated retry.',
-      });
-    }
-
-    const { data: finalTx, error: finalErr } = await supabase
-      .from('transactions')
-      .select(SAFE_TRANSACTION_PUBLIC_COLUMNS)
-      .eq('id', transactionId)
-      .single();
-    if (finalErr || !finalTx) {
-      return NextResponse.json(
-        { success: false, error: finalErr?.message || 'Failed loading released transaction.' },
-        { status: 500 }
-      );
-    }
-    return NextResponse.json({ success: true, transaction: finalTx });
+    return NextResponse.json({
+      success: true,
+      transaction: settlementRes.transaction,
+      transferStatus: settlementRes.transferStatus,
+      feeTransferStatus: settlementRes.feeTransferStatus,
+    });
   } catch (err: any) {
     console.error('Unhandled error in release route:', err);
     return NextResponse.json({ success: false, error: err.message || 'Internal Server Error' }, { status: 500 });

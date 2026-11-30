@@ -162,6 +162,14 @@ function EscrowTrackerContent() {
   const [isSendingResendOtp, setIsSendingResendOtp] = useState(false);
   const [isVerifyingResendOtp, setIsVerifyingResendOtp] = useState(false);
 
+  // Cooling settlement continuation & Post-settlement complaint
+  const [isSettlingCooling, setIsSettlingCooling] = useState(false);
+  const [coolingSettleError, setCoolingSettleError] = useState<string | null>(null);
+  const [complaintText, setComplaintText] = useState('');
+  const [isSubmittingComplaint, setIsSubmittingComplaint] = useState(false);
+  const [complaintSuccess, setComplaintSuccess] = useState<string | null>(null);
+  const [complaintError, setComplaintError] = useState<string | null>(null);
+
   const liveMode = isLiveMode() || transaction?.payments_mode === 'live';
 
   useEffect(() => {
@@ -745,6 +753,61 @@ function EscrowTrackerContent() {
     }
   };
 
+  const handleCompleteCoolingSettle = async () => {
+    if (!transaction) return;
+    setIsSettlingCooling(true);
+    setCoolingSettleError(null);
+    try {
+      const authHeaders = await getOrderAuthHeaders();
+      const res = await fetch('/api/escrow/settle', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ transactionId: transaction.id }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        setCoolingSettleError(json.error || 'Could not settle cooling order yet.');
+      } else {
+        await loadTransaction();
+      }
+    } catch (err: any) {
+      setCoolingSettleError(err?.message || 'Network error completing cooling settlement.');
+    } finally {
+      setIsSettlingCooling(false);
+    }
+  };
+
+  const handleSubmitComplaint = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!transaction || complaintText.trim().length < 10) return;
+    setIsSubmittingComplaint(true);
+    setComplaintError(null);
+    setComplaintSuccess(null);
+    try {
+      const authHeaders = await getOrderAuthHeaders();
+      const res = await fetch('/api/escrow/complaint', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({
+          transactionId: transaction.id,
+          complaintDetails: complaintText.trim(),
+        }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        setComplaintSuccess(json.message || 'Support complaint recorded.');
+        setComplaintText('');
+        await loadTransaction();
+      } else {
+        setComplaintError(json.error || 'Failed to record support complaint.');
+      }
+    } catch (err: any) {
+      setComplaintError(err?.message || 'Network error recording complaint.');
+    } finally {
+      setIsSubmittingComplaint(false);
+    }
+  };
+
   // Post-Dispute Evidence Upload
   const handleUploadDisputeEvidence = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1251,21 +1314,40 @@ function EscrowTrackerContent() {
       )}
 
       {(coolingNotice ||
-        (transaction.payout_available_at &&
+        (transaction.code_verified_at &&
+          transaction.payout_available_at &&
           !isReleased &&
-          new Date(transaction.payout_available_at).getTime() > Date.now())) && (
+          !isDisputed &&
+          !isTerminated)) && (
         <div
           role="status"
-          className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900"
+          className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
         >
-          <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-          <div className="space-y-1">
-            <p className="font-bold">Payout Cooling Window Active (2-Hour Safety Hold)</p>
-            <p>
-              {coolingNotice?.message ||
-                'Release code verified. Giving the code releases the money; payout enters a safety cooling hold so the buyer can flag any problem.'}
-            </p>
+          <div className="flex items-start gap-3">
+            <Lock className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-bold">
+                {transaction.payout_available_at && new Date(transaction.payout_available_at).getTime() <= Date.now()
+                  ? 'Cooling Window Elapsed — Ready for Settlement'
+                  : 'Delivery Confirmed — Cooling Window Active'}
+              </p>
+              <p>
+                {coolingNotice?.message ||
+                  `Release code verified (${transaction.payout_available_at ? `payout scheduled after ${new Date(transaction.payout_available_at).toLocaleString('en-NG', { dateStyle: 'short', timeStyle: 'short' })}` : 'cooling period active'}). Buyer may still raise a fraud/security dispute before payout completes.`}
+              </p>
+              {coolingSettleError && <p className="text-rose-700 font-semibold">{coolingSettleError}</p>}
+            </div>
           </div>
+          {transaction.payout_available_at && new Date(transaction.payout_available_at).getTime() <= Date.now() && (
+            <button
+              type="button"
+              onClick={handleCompleteCoolingSettle}
+              disabled={isSettlingCooling}
+              className="px-4 py-2 rounded-xl bg-accent hover:opacity-90 text-white font-bold text-xs shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              {isSettlingCooling ? 'Settling...' : 'Complete Settlement'}
+            </button>
+          )}
         </div>
       )}
 
@@ -1296,7 +1378,7 @@ function EscrowTrackerContent() {
               {formatNaira(Number(transaction.total_amount))}
             </span>
             <div className="mt-1">
-              <StatusBadge status={transaction.status} size="sm" />
+              <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
             </div>
           </div>
         </div>
@@ -1373,7 +1455,7 @@ function EscrowTrackerContent() {
               {transaction.dispute_sla && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 border border-rose-200 text-[11px] font-heading tabular-nums font-bold text-rose-800">
                   <Clock className="w-3.5 h-3.5" />
-                  <span>SLA Remaining (08:00–20:00 WAT, Mon–Sat): {transaction.dispute_sla.formattedRemaining}</span>
+                  <span>SLA Remaining (08:00–20:00 WAT, Mon–Fri): {transaction.dispute_sla.formattedRemaining}</span>
                 </div>
               )}
             </div>
@@ -1605,6 +1687,34 @@ function EscrowTrackerContent() {
                       {formatNaira(Number(transaction.protection_fee))} • {transaction.anchor_fee_transfer_id || 'Recorded'}
                     </span>
                   </div>
+                </div>
+
+                {/* Post-Settlement Support Complaint Pathway */}
+                <div className="bg-surface border border-border rounded-xl p-4 text-left space-y-2.5 max-w-md mx-auto mt-3">
+                  <h4 className="text-xs font-bold text-main">Need help after settlement? Log a Support Complaint</h4>
+                  <p className="text-[11px] text-muted leading-snug">
+                    Once seller payout has settled, funds cannot be clawed back automatically through in-escrow disputes. You can still log a post-settlement support complaint for Trust &amp; Safety review.
+                  </p>
+                  {complaintSuccess && <p className="text-xs font-semibold text-emerald-700">{complaintSuccess}</p>}
+                  {complaintError && <p className="text-xs font-semibold text-rose-700">{complaintError}</p>}
+                  <form onSubmit={handleSubmitComplaint} className="space-y-2">
+                    <textarea
+                      rows={2}
+                      minLength={10}
+                      required
+                      placeholder="Describe the post-settlement issue (min 10 characters)..."
+                      value={complaintText}
+                      onChange={(e) => setComplaintText(e.target.value)}
+                      className="w-full bg-site border border-border rounded-xl p-2.5 text-xs text-main"
+                    />
+                    <button
+                      type="submit"
+                      disabled={isSubmittingComplaint || complaintText.trim().length < 10}
+                      className="px-4 py-2 rounded-xl bg-site hover:bg-border/40 border border-border text-main font-bold text-xs cursor-pointer disabled:opacity-50"
+                    >
+                      {isSubmittingComplaint ? 'Submitting...' : 'Submit Post-Settlement Complaint'}
+                    </button>
+                  </form>
                 </div>
               </div>
             )}

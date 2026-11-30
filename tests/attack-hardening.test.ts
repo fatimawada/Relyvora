@@ -270,6 +270,18 @@ async function runAttackSuite() {
       const txId = linkJson.transaction.id as string;
       createdTxIds.push(txId);
 
+      // Simulate explicit buyer consent & phone verification before sandbox payment confirmation
+      await supabase
+        .from('transactions')
+        .update({
+          buyer_terms_accepted_at: new Date().toISOString(),
+          buyer_terms_version: '2026-11-v2',
+          buyer_age_confirmed: true,
+          buyer_phone_verified: true,
+          buyer_phone_verified_at: new Date().toISOString(),
+        })
+        .eq('id', txId);
+
       // Fund via confirm-payment
       const fundRes = await confirmPaymentPost(
         new NextRequest('http://localhost/api/escrow/confirm-payment', {

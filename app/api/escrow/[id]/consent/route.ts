@@ -5,8 +5,8 @@ import { hashSignalWithSalt } from '@/lib/riskEngine';
 import { updateTransactionStrict } from '@/lib/orderLifecycle';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { isLiveMode } from '@/lib/paymentsMode';
-
-const CURRENT_TERMS_VERSION = '2026-11-v1';
+import { createAnchorCollectionAccount, getAnchorFboAccountId } from '@/lib/anchor';
+import { appendLegalConsentLog, AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
 
 export async function POST(
   request: NextRequest,
@@ -15,15 +15,10 @@ export async function POST(
   try {
     const { id } = await context.params;
     const body = await request.json().catch(() => ({}));
-    const acceptedTerms = body?.acceptedTerms !== false;
-    const sandboxConfirmOrder = body?.sandboxConfirmOrder === true;
-    const termsVersion = String(body?.termsVersion || CURRENT_TERMS_VERSION).slice(0, 64);
+    const action = typeof body?.action === 'string' ? body.action : 'accept_terms';
 
-    if (!id || !acceptedTerms) {
-      return NextResponse.json(
-        { success: false, error: 'Explicit agreement to Terms and Privacy Policy is required.' },
-        { status: 400 }
-      );
+    if (!id) {
+      return NextResponse.json({ success: false, error: 'Order ID is required.' }, { status: 400 });
     }
 
     const supabase = getServiceSupabase();
@@ -39,7 +34,9 @@ export async function POST(
 
     const { data: tx, error: txErr } = await supabase
       .from('transactions')
-      .select('id, vendor_id, whatsapp_blocked, buyer_phone_verified')
+      .select(
+        'id, vendor_id, vendor_handle, item_price, delivery_fee, protection_fee, total_amount, pricing_snapshot, whatsapp_blocked, buyer_phone_verified, virtual_nuban_id, virtual_account_number, virtual_bank_name, virtual_account_name, buyer_terms_accepted_at'
+      )
       .eq('id', id)
       .maybeSingle();
 
@@ -66,15 +63,8 @@ export async function POST(
       );
     }
 
-    const patch: Record<string, unknown> = {
-      buyer_terms_accepted_at: nowIso,
-      buyer_terms_version: termsVersion,
-      buyer_consent_ip_hash: consentIpHash,
-      updated_at: nowIso,
-    };
-
-    // In sandbox only, allow browser confirmation when WhatsApp could not be sent (non-allowlisted / omitted phone)
-    if (sandboxConfirmOrder) {
+    // Separate sandbox phone verification so test mode NEVER auto-accepts Terms of Service on buyer's behalf
+    if (action === 'sandbox_confirm_phone' || (body?.sandboxConfirmOrder === true && body?.acceptedTerms !== true)) {
       if (isLiveMode() || process.env.VERCEL_ENV === 'production') {
         return NextResponse.json(
           { success: false, error: 'Browser order confirmation override is disabled in live/production.' },
@@ -87,8 +77,133 @@ export async function POST(
           { status: 403 }
         );
       }
+      const updPhone = await updateTransactionStrict(
+        id,
+        {
+          buyer_phone_verified: true,
+          buyer_phone_verified_at: nowIso,
+          updated_at: nowIso,
+        },
+        supabase
+      );
+      if (!updPhone.success) {
+        return NextResponse.json({ success: false, error: updPhone.error || 'Failed to verify test phone.' }, { status: 500 });
+      }
+      return NextResponse.json({
+        success: true,
+        transactionId: id,
+        buyerPhoneVerified: true,
+        termsAccepted: Boolean(tx.buyer_terms_accepted_at),
+      });
+    }
+
+    // Strict explicit acceptance — NEVER interpret undefined as true, NEVER trust client termsVersion
+    const acceptedTerms = body?.acceptedTerms === true;
+    const buyerAgeConfirmed = body?.buyerAgeConfirmed === true;
+    const privacyAcknowledged = body?.privacyAcknowledged !== false; // Notice acknowledgement paired with contractual basis
+
+    if (!acceptedTerms) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'EXPLICIT_TERMS_REQUIRED',
+          error: 'You must explicitly agree to the Terms of Service, Dispute Policy, and Prohibited Items Policy.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!buyerAgeConfirmed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'AGE_ELIGIBILITY_REQUIRED',
+          error: 'You must confirm that you are at least 18 years old to proceed.',
+        },
+        { status: 400 }
+      );
+    }
+
+    if (!tx.buyer_phone_verified && !(body?.sandboxConfirmOrder === true && !isLiveMode() && process.env.VERCEL_ENV !== 'production')) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'BUYER_PHONE_VERIFICATION_REQUIRED',
+          error: 'Verify this order via WhatsApp before accepting terms and activating payment details.',
+        },
+        { status: 403 }
+      );
+    }
+
+    const authoritativeTermsVersion = AUTHORITATIVE_POLICY_VERSIONS.terms;
+    const authoritativePrivacyVersion = AUTHORITATIVE_POLICY_VERSIONS.privacy;
+
+    const pricingSnapshot = tx.pricing_snapshot || {
+      item_price: Number(tx.item_price) || 0,
+      delivery_fee: Number(tx.delivery_fee) || 0,
+      order_amount: (Number(tx.item_price) || 0) + (Number(tx.delivery_fee) || 0),
+      protection_fee: Number(tx.protection_fee) || 0,
+      total_amount: Number(tx.total_amount) || 0,
+      fee_rate: 0.03,
+      minimum_fee: 500,
+      fee_payer: 'buyer',
+      currency: 'NGN',
+      policy_version: authoritativeTermsVersion,
+    };
+
+    const patch: Record<string, unknown> = {
+      buyer_terms_accepted_at: tx.buyer_terms_accepted_at || nowIso,
+      buyer_terms_version: authoritativeTermsVersion,
+      buyer_age_confirmed: true,
+      buyer_privacy_acknowledged_at: privacyAcknowledged ? nowIso : null,
+      buyer_privacy_version: authoritativePrivacyVersion,
+      buyer_consent_ip_hash: consentIpHash,
+      pricing_snapshot: pricingSnapshot,
+      updated_at: nowIso,
+    };
+
+    if (body?.sandboxConfirmOrder === true && !isLiveMode() && process.env.VERCEL_ENV !== 'production' && !tx.buyer_phone_verified) {
+      if (tx.whatsapp_blocked) {
+        return NextResponse.json(
+          { success: false, error: 'Order is blocked because recipient opted out on WhatsApp.' },
+          { status: 403 }
+        );
+      }
       patch.buyer_phone_verified = true;
       patch.buyer_phone_verified_at = nowIso;
+    }
+
+    // Activate / provision collection Virtual NUBAN ONLY after buyer verification + explicit Terms consent
+    let virtualAccountNumber = tx.virtual_account_number || null;
+    let virtualBankName = tx.virtual_bank_name || null;
+    let virtualAccountName = tx.virtual_account_name || null;
+
+    if (!virtualAccountNumber && (isLiveMode() || Boolean((process.env.ANCHOR_SECRET_KEY || '').trim()))) {
+      try {
+        const collection = await createAnchorCollectionAccount({
+          settlementAccountId: getAnchorFboAccountId(),
+          metadata: {
+            transactionId: id,
+            vendorHandle: tx.vendor_handle,
+            totalAmount: tx.total_amount,
+            termsVersion: authoritativeTermsVersion,
+          },
+        });
+        patch.virtual_nuban_id = collection.virtualNubanId;
+        patch.virtual_account_number = collection.accountNumber;
+        patch.virtual_bank_name = collection.bankName;
+        patch.virtual_account_name = collection.accountName;
+        virtualAccountNumber = collection.accountNumber;
+        virtualBankName = collection.bankName;
+        virtualAccountName = collection.accountName;
+      } catch (anchorErr: any) {
+        if (isLiveMode()) {
+          return NextResponse.json(
+            { success: false, error: 'Failed to provision banking collection account: ' + anchorErr.message },
+            { status: 502 }
+          );
+        }
+      }
     }
 
     const upd = await updateTransactionStrict(id, patch, supabase);
@@ -99,11 +214,57 @@ export async function POST(
       );
     }
 
+    await appendLegalConsentLog(
+      [
+        {
+          actorRole: 'BUYER',
+          transactionId: id,
+          vendorId: tx.vendor_id,
+          policyType: 'bundle',
+          policyVersion: authoritativeTermsVersion,
+          consentType: 'TERMS_ACCEPTANCE',
+          accepted: true,
+          pricingSnapshot,
+          ipHash: consentIpHash,
+        },
+        {
+          actorRole: 'BUYER',
+          transactionId: id,
+          vendorId: tx.vendor_id,
+          policyType: 'terms',
+          policyVersion: authoritativeTermsVersion,
+          consentType: 'AGE_ELIGIBILITY',
+          accepted: true,
+          ipHash: consentIpHash,
+        },
+        ...(privacyAcknowledged
+          ? [
+              {
+                actorRole: 'BUYER' as const,
+                transactionId: id,
+                vendorId: tx.vendor_id,
+                policyType: 'privacy' as const,
+                policyVersion: authoritativePrivacyVersion,
+                consentType: 'PRIVACY_ACKNOWLEDGEMENT' as const,
+                accepted: true,
+                ipHash: consentIpHash,
+              },
+            ]
+          : []),
+      ],
+      supabase
+    );
+
     return NextResponse.json({
       success: true,
       transactionId: id,
-      termsVersion,
-      acceptedAt: nowIso,
+      termsVersion: authoritativeTermsVersion,
+      privacyVersion: authoritativePrivacyVersion,
+      acceptedAt: patch.buyer_terms_accepted_at,
+      virtual_account_number: virtualAccountNumber,
+      virtual_bank_name: virtualBankName,
+      virtual_account_name: virtualAccountName,
+      pricing_snapshot: pricingSnapshot,
     });
   } catch (err: any) {
     return NextResponse.json(

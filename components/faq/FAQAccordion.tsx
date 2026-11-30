@@ -25,12 +25,12 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'How much does Relyvora cost and who pays the fee?',
     answer:
-      'The buyer pays 3% of what they pay into escrow, with a minimum fee of ₦500. The fee is shown before they pay. There are no other Relyvora fees and no subscriptions.',
+      'The buyer always pays 3% of the agreed order amount (including delivery where delivery is included in that amount), with a minimum fee of ₦500. The fee is added on top and shown clearly before payment. Sellers receive the agreed order amount without fee deduction.',
   },
   {
     question: 'Are there any other charges?',
     answer:
-      'Relyvora charges only the 3% fee (minimum ₦500) to the buyer. Delivery is a separate cost agreed between buyer and seller.',
+      'Relyvora charges only the 3% protection fee (minimum ₦500) to the buyer. Delivery can be included in the agreed order price or listed separately on the payment link, and the protection fee applies once to that agreed total.',
   },
   {
     question: 'Where is the money held?',
@@ -55,10 +55,10 @@ export const FAQ_ITEMS: FAQItem[] = [
           with the transaction reference. The money stays frozen while Relyvora Support reviews it.
         </p>
         <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm text-muted">
-          <li><strong>Wrong or damaged item:</strong> Full refund after the item is returned to the seller.</li>
-          <li><strong>Lost in transit:</strong> Full refund to the buyer.</li>
-          <li><strong>Buyer unreachable or refuses delivery:</strong> Refund less the delivery fee, with the delivery fee paid to the seller.</li>
-          <li><strong>Seller does not deliver:</strong> Seller has 6 hours to provide valid proof, otherwise a full refund is issued.</li>
+          <li><strong>Wrong or damaged item:</strong> Eligible order refund after evidence review in line with the Dispute Policy.</li>
+          <li><strong>Lost in transit:</strong> Eligible order refund to the buyer after dispatch verification.</li>
+          <li><strong>Buyer unreachable or refuses delivery:</strong> Order refund less the agreed delivery fee, with the delivery fee paid to the seller.</li>
+          <li><strong>Seller does not dispatch:</strong> Same-city orders not dispatched within 3 calendar days (7 days for interstate) are escalated for review, and sellers have 2 business days to respond once a dispute is opened.</li>
         </ul>
         <p className="pt-1">
           <Link
@@ -77,13 +77,13 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'What happens if a buyer loses their six\u2011digit release code?',
     answer:
-      'Buyers can look up their code directly on their active order status page, or email support@relyvora.com with their transaction reference for immediate assistance.',
+      'Buyers receive their private six-digit code on WhatsApp and can request a fresh code on their verified order page using WhatsApp verification, or email support@relyvora.com with their transaction reference.',
   },
   {
     question: 'Which payment methods are supported in Nigeria?',
     answer: (
       <>
-        Payments are made via instant bank transfer and dedicated virtual accounts{' '}
+        Payments are made via bank transfer to an order-specific temporary virtual NUBAN{' '}
         <AnchorBrandText>powered by Anchor</AnchorBrandText>.
       </>
     ),
@@ -91,7 +91,7 @@ export const FAQ_ITEMS: FAQItem[] = [
   {
     question: 'How quickly does the seller receive their payout after the code is confirmed?',
     answer:
-      'Once the buyer enters their six-digit delivery code, the payout is triggered automatically through our banking partner to the seller\'s commercial bank account.',
+      'Once delivery is confirmed with the six-digit release code and any applicable security cooling window for new sellers has passed, payout is initiated to the seller\'s verified commercial bank account.',
   },
   {
     question: 'Which countries is Relyvora available in?',

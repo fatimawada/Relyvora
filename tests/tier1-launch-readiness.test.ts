@@ -622,7 +622,7 @@ async function runTier1Suite() {
       new NextRequest(`http://localhost/api/escrow/${txId}/consent`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': t1SuiteIp },
-        body: JSON.stringify({ acceptedTerms: true, termsVersion: '2026-11-v1' }),
+        body: JSON.stringify({ acceptedTerms: true, buyerAgeConfirmed: true, privacyAcknowledged: true }),
       }),
       { params: Promise.resolve({ id: txId }) }
     );

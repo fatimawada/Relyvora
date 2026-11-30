@@ -89,6 +89,12 @@ export async function POST(request: NextRequest) {
           { status: 400 }
         );
       }
+      if (tx.code_verified_at) {
+        return NextResponse.json(
+          { success: false, error: 'Cannot reissue code after delivery confirmation / code verification.' },
+          { status: 400 }
+        );
+      }
 
       const cfg = await getDeliveryAndLifecycleConfig(supabase);
       const life = calculateDeliveryWindowCodeExpiration(
