@@ -12,10 +12,10 @@ import { LAUNCH_STATUS, calculateFee } from '@/lib/feeConfig';
 import { getNigeriaAppHref } from '@/lib/appUrls';
 
 export const metadata: Metadata = {
-  title: 'Relyvora | Safe payments for WhatsApp and Instagram commerce',
+  title: 'Relyvora | Safe payments for online and social commerce',
   description: isAnchorBrandApproved()
-    ? 'Pay sellers on WhatsApp and Instagram without the fear. Your money is held until your order arrives and you confirm with a six\u2011digit code. Payments powered by Anchor.'
-    : 'Pay sellers on WhatsApp and Instagram without the fear. Your money is held until your order arrives and you confirm with a six\u2011digit code.',
+    ? 'Buy and sell online with peace of mind. Payments are securely held until the buyer receives their order and confirms delivery with a six\u2011digit code. Payments powered by Anchor.'
+    : 'Buy and sell online with peace of mind. Payments are securely held until the buyer receives their order and confirms delivery with a six\u2011digit code.',
   alternates: { canonical: '/' },
 };
 
@@ -88,8 +88,8 @@ export default function HomePage() {
             </h1>
 
             <p className="text-muted text-base sm:text-lg max-w-xl leading-relaxed">
-              Buy and sell on WhatsApp and Instagram with peace of mind. Payments are securely held until the buyer receives
-              their order and confirms delivery with a {SIX_DIGIT} code.
+              Buy and sell online with peace of mind. Payments are securely held until the buyer receives their order and
+              confirms delivery with a {SIX_DIGIT} code.
             </p>
 
             <div className="pt-1 flex flex-wrap items-center gap-3 sm:gap-4">
@@ -205,7 +205,7 @@ export default function HomePage() {
         <div className="max-w-2xl space-y-3.5">
           <h2 className="text-main">Safe for the buyer. Fair for the seller.</h2>
           <p className="text-muted text-base sm:text-lg">
-            Relyvora works through a secure link you share in your WhatsApp or Instagram chat.
+            Relyvora works through a secure payment link you share in your preferred messaging platform.
           </p>
         </div>
 

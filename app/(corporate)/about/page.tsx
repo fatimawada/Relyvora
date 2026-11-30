@@ -7,7 +7,7 @@ import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 export const metadata: Metadata = {
   title: 'About Relyvora | Founder & Mission',
   description:
-    'Relyvora builds payment protection for WhatsApp and Instagram commerce in Africa, founded by Fatima Binta Wada.',
+    'Relyvora builds payment protection for online and social commerce across Africa, founded by Fatima Binta Wada.',
   alternates: { canonical: '/about' },
 };
 
@@ -19,8 +19,8 @@ export default function AboutPage() {
           <p className="section-label">About</p>
           <h1 className="page-h1 text-main">Payment protection built for social commerce.</h1>
           <p className="text-muted text-lg sm:text-xl leading-relaxed">
-            Everyday buying and selling across Africa happens in WhatsApp and Instagram chats. Relyvora gives buyers and
-            sellers a safe way to pay and get paid without guessing who can be trusted.
+            Everyday buying and selling across Africa happens across social platforms, messaging apps, and independent online
+            stores. Relyvora gives online buyers and sellers a safe way to pay and get paid without guessing who can be trusted.
           </p>
         </div>
 

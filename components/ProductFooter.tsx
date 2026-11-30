@@ -11,7 +11,7 @@ export function ProductFooter() {
           <div className="flex items-center gap-2">
             <span className="font-semibold text-main">Relyvora Nigeria</span>
             <span>•</span>
-            <span className="text-muted">Safe payments for WhatsApp and Instagram orders</span>
+            <span className="text-muted">Safe payments for online and social commerce</span>
           </div>
           <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-muted">
             <Link href="/about" className="hover:text-main transition-colors font-medium text-main">

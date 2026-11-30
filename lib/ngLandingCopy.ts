@@ -107,7 +107,7 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     headline: 'Payment protection for',
     headlineAccent: 'Nigerian social commerce.',
     subline:
-      'For WhatsApp and Instagram orders across Nigeria, buyer funds are held safely in a dedicated bank account while the seller dispatches the order. At delivery, the buyer inspects the package and hands over a 6-digit release code to pay the seller.',
+      'For online and social commerce orders across Nigeria—whether agreed on WhatsApp, Instagram, TikTok, or any messaging channel—buyer funds are held safely in a dedicated bank account while the seller dispatches the order. At delivery, the buyer inspects the package and hands over a 6-digit release code to pay the seller.',
     primaryCtaLabel: 'Create your seller account',
     primaryCtaHref: '/vendor/onboarding',
     secondaryCtaLabel: 'See how a payment works',
@@ -137,7 +137,7 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     {
       title: 'Built for Nigerian social commerce',
       description:
-        'Designed for everyday orders agreed on WhatsApp and Instagram and paid by standard Nigerian bank transfer.',
+        'Designed for everyday online orders agreed across social platforms and messaging apps and paid by standard Nigerian bank transfer.',
     },
   ],
   howItWorks: {
@@ -148,13 +148,13 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
         stepNumber: '1',
         title: 'Seller creates a payment link',
         description:
-          'The seller enters the item name, agreed price, and delivery window in their dashboard and shares the link in chat.',
+          'The seller enters the item name, agreed price, and delivery window in their dashboard and shares the secure link in chat.',
       },
       {
         stepNumber: '2',
-        title: 'Buyer pays into a dedicated bank account',
+        title: 'Buyer pays and payment is protected',
         description:
-          'The buyer reviews the order details and transfers the exact amount to the dedicated bank account shown on the payment page.',
+          'The buyer reviews the order details and transfers the exact amount to the dedicated bank account shown on the payment page, where funds stay securely held until delivery.',
       },
       {
         stepNumber: '3',
@@ -193,7 +193,7 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
         'Stop losing rider fees and stock to buyers who cancel or refuse payment at the door.',
       points: [
         'Confirm that the full order amount is locked before handing your item to a dispatch rider.',
-        'Create and share a payment link in seconds inside any WhatsApp or Instagram conversation.',
+        'Create and share a secure payment link in seconds across WhatsApp, Instagram, or your preferred messaging platform.',
         'Enter the buyer release code at handover to unlock payout to your Nigerian bank account.',
         'Submit dispatch and handover proof if a buyer is unreachable or withholds the code.',
       ],

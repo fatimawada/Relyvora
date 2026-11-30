@@ -5,9 +5,9 @@ import { ArrowRight, ArrowUpRight, CheckCircle2 } from 'lucide-react';
 import { HowItWorksSwitcher } from '@/components/how-it-works/HowItWorksSwitcher';
 
 export const metadata: Metadata = {
-  title: 'How It Works | Relyvora Social Commerce Escrow',
+  title: 'How It Works | Relyvora Payment Protection',
   description:
-    'A step\u2011by\u2011step guide to safe buying and selling on WhatsApp and Instagram with Relyvora and our six\u2011digit doorstep release code.',
+    'A step\u2011by\u2011step guide to safe online buying and selling with Relyvora secure payment links and our six\u2011digit doorstep release code.',
   alternates: { canonical: '/how-it-works' },
 };
 
@@ -16,14 +16,14 @@ const STAGE_VISUALS = [
     step: 'Stage 01',
     title: 'Secure payment link',
     description:
-      'The seller creates a Relyvora payment link for the agreed order and shares it directly in the WhatsApp or Instagram conversation.',
+      'The seller creates a secure Relyvora payment link for the agreed order and shares it across their preferred messaging platform—such as WhatsApp, Instagram, or TikTok.',
     imageSrc: '/media/images/secure-payment.webp',
     imageAlt:
       'A sealed kraft parcel wrapped with an emerald satin ribbon and padlock beside a smartphone showing a payment message card.',
   },
   {
     step: 'Stage 02',
-    title: 'Money held',
+    title: 'Payment protected',
     description:
       'The buyer pays into a dedicated order account. Funds are held safely with our regulated banking partner until delivery is confirmed.',
     imageSrc: '/media/images/payment-protection.webp',
@@ -57,8 +57,8 @@ export default function HowItWorksPage() {
         <p className="section-label">How it works</p>
         <h1 className="page-h1 text-main">Four steps, from chat to delivery.</h1>
         <p className="text-muted text-lg sm:text-xl leading-relaxed">
-          Relyvora works through a secure link you share in your WhatsApp or Instagram chat. Your money is held until your
-          order arrives and you confirm with a <span className="nowrap">six-digit</span> code.
+          Relyvora works through a secure payment link you share across your preferred messaging platform. Payments are
+          securely held until your order arrives and you confirm delivery with a <span className="nowrap">six-digit</span> code.
         </p>
       </div>
 

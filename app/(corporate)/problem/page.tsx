@@ -7,7 +7,7 @@ import { ArrowRight, CheckCircle2, ShoppingBag, Store } from 'lucide-react';
 export const metadata: Metadata = {
   title: 'The Social Commerce Trust Gap | Relyvora',
   description:
-    'Why buying and selling on WhatsApp and Instagram feels risky in Africa, three everyday scenarios where trust breaks down, and practical steps to stay safe.',
+    'Why buying and selling in online chats feels risky across Africa, three everyday scenarios where trust breaks down, and practical steps to stay safe.',
   alternates: { canonical: '/problem' },
 };
 
@@ -28,8 +28,9 @@ export default function ProblemPage() {
         <p className="section-label">The problem</p>
         <h1 className="page-h1 text-main">Buying in the DMs still runs on trust you cannot check.</h1>
         <p className="text-muted text-lg sm:text-xl leading-relaxed">
-          People across Nigeria buy and sell every day through WhatsApp and Instagram chats. Without a safe way to hold the
-          payment between agreement and delivery, one side always has to go first. They simply have to hope the other follows through.
+          Online buyers and sellers across Africa agree orders every day through social platforms and messaging apps like
+          WhatsApp, Instagram, TikTok, and Facebook. Without a safe way to hold payment between agreement and delivery, one
+          side always has to go first.
         </p>
       </div>
 
@@ -53,7 +54,7 @@ export default function ProblemPage() {
             Three everyday scenarios where trust breaks down
           </h2>
           <p className="text-muted text-base">
-            These are the common situations buyers and sellers run into when trading in WhatsApp and Instagram chats.
+            These are the common situations online buyers and sellers run into when trading across social platforms and messaging apps.
           </p>
         </div>
 

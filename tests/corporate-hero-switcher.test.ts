@@ -147,14 +147,15 @@ async function runSuite() {
   const homeInnerText = stripHtmlTagsToInnerText(homeHtml);
   assert.ok(
     homeInnerText.includes(
-      'Buy and sell on WhatsApp and Instagram with peace of mind. Payments are securely held until the buyer receives their order and confirms delivery with a six-digit code.'
+      'Buy and sell online with peace of mind. Payments are securely held until the buyer receives their order and confirms delivery with a six-digit code.'
     ) &&
       homeHtml.includes('/media/videos/relyvora-notification.mp4') &&
       homeHtml.includes('/media/posters/relyvora-notification-poster.webp') &&
       homeHtml.includes('/media/images/secure-payment.webp') &&
       homeHtml.includes('Buyer protection. Seller confidence.') &&
+      !homeHtml.includes('Buy and sell on WhatsApp and Instagram with peace of mind.') &&
       !homeHtml.includes('Payment held until delivery is confirmed with a six-digit release code.'),
-    'Homepage hero must render updated buyer+seller description, relyvora-notification.mp4, secure-payment.webp fallback, and "Buyer protection. Seller confidence." caption'
+    'Homepage hero must render platform-independent description, relyvora-notification.mp4, secure-payment.webp fallback, and "Buyer protection. Seller confidence." caption'
   );
 
   // Verify Problem cards (delivery-no-show, fake-transfer-alert, buyer-payment-concern)
@@ -295,6 +296,8 @@ async function runSuite() {
   const switcherHtml = renderToStaticMarkup(React.createElement(HowItWorksSwitcher));
   const computed = calculateFee(SAMPLE_ITEM_PRICE_NGN, 0);
   assert.equal(HOW_IT_WORKS_TABS.length, 4);
+  assert.equal(HOW_IT_WORKS_TABS[1].stepTitle, 'Buyer pays and payment is protected');
+  assert.equal(HOW_IT_WORKS_TABS[1].statusPillText, 'Payment protected');
   assert.equal(SAMPLE_STORE_NAME, 'GadgetStore');
   assert.equal(SAMPLE_ITEM_NAME, 'Wireless Headphones');
   assert.equal(SAMPLE_ORDER_LABEL, 'Order');
@@ -303,16 +306,20 @@ async function runSuite() {
   assert.equal(computed.formattedFeeAmount, '₦1,350');
   assert.equal(computed.formattedTotalAmount, '₦46,350');
 
-  // Verify Step 1 and Step 3 messages are rendered inside HowItWorksSwitcher, zero lower summary cards exist inside the phone mockups, and no "Secured by Relyvora", "WHATSAPP" badge, "Sample Store", or "Sample item" appears
+  // Verify Step 1, Step 2, and Step 3 messages/statuses are rendered inside HowItWorksSwitcher
   assert.ok(
     switcherHtml.includes(expectedStep1Body) &&
       switcherHtml.includes('Not expecting this? Tap &#x27;Not my order.&#x27;') &&
       switcherHtml.includes('Continue') &&
       switcherHtml.includes('Not my order') &&
       switcherHtml.includes('Open payment page') &&
+      switcherHtml.includes('Payment protected') &&
+      switcherHtml.includes('Your payment is confirmed and securely held while <strong class="text-[#0A1B3D] dark:text-white">GadgetStore</strong> prepares your order for dispatch.') &&
+      switcherHtml.includes('Step 2 of 4 · Awaiting dispatch') &&
+      !switcherHtml.includes('Money held with our banking partner') &&
+      !switcherHtml.includes('Funds locked until delivery') &&
       switcherHtml.includes(step3Rendered.bodyText) &&
       switcherHtml.includes('Track Order') &&
-      switcherHtml.includes('while <strong class="text-[#0A1B3D] dark:text-white">GadgetStore</strong> prepares your order for dispatch') &&
       !switcherHtml.includes('Sample Store') &&
       !switcherHtml.includes('Sample item') &&
       !switcherHtml.includes('data-testid="hiw-step1-summary-card"') &&
@@ -320,7 +327,7 @@ async function runSuite() {
       !switcherHtml.includes('data-testid="hiw-step3-summary-card"') &&
       !switcherHtml.includes('data-testid="hiw-step4-summary-card"') &&
       !switcherHtml.includes('phone-order-summary-card'),
-    'HowItWorksSwitcher must render GadgetStore & Wireless Headphones consistently across all stages with zero Sample Store/Sample item leftovers'
+    'HowItWorksSwitcher must render Step 2 "Payment protected" + "Step 2 of 4 · Awaiting dispatch" and GadgetStore & Wireless Headphones consistently across all stages'
   );
   assert.equal(
     switcherHtml.includes('Secured by Relyvora') || switcherHtml.includes('>WhatsApp<'),
@@ -341,6 +348,7 @@ async function runSuite() {
   assert.equal(NG_LANDING_COPY.whatsappPreview.footerText, "Not expecting this? Tap 'Not my order.'");
   assert.deepEqual(NG_LANDING_COPY.whatsappPreview.quickReplies, ['Continue', 'Not my order']);
   assert.equal(NG_LANDING_COPY.whatsappPreview.urlButtonLabel, 'Open payment page');
+  assert.equal(NG_LANDING_COPY.howItWorks.steps[1].title, 'Buyer pays and payment is protected');
   assert.ok(
     ngHtml.includes(expectedStep1Body) &&
       ngHtml.includes('Continue') &&

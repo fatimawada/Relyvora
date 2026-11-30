@@ -6,7 +6,7 @@ import { ProductFooter } from '@/components/ProductFooter';
 
 export const metadata = {
   title: 'Relyvora Nigeria — Safe Payments for Social Commerce',
-  description: 'Safe payments for WhatsApp and Instagram orders in Nigeria. Funds are held safely until your order arrives and you confirm with a six-digit release code.',
+  description: 'Safe payments for online and social commerce in Nigeria. Funds are securely held until your order arrives and you confirm delivery with a six-digit release code.',
 };
 
 const NG_LIGHT_THEME_VARS = {

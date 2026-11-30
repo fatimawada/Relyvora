@@ -55,8 +55,8 @@ export function Footer() {
           <div className="sm:col-span-2 lg:col-span-4 space-y-3.5">
             <Logo variant="full" height={34} withLink={true} />
             <p className="text-muted text-[14px] leading-relaxed max-w-sm">
-              Payment protection for WhatsApp and Instagram commerce. Your money is held until your order arrives and you
-              confirm with a <span className="nowrap">six-digit</span> code.
+              Payment protection for online and social commerce. Payments are securely held until your order arrives and you
+              confirm delivery with a <span className="nowrap">six-digit</span> code.
             </p>
             {isAnchorBrandApproved() && (
               <p className="text-xs font-medium text-main">

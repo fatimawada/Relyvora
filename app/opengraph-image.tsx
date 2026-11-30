@@ -2,7 +2,7 @@ import { ImageResponse } from 'next/og';
 import { isAnchorBrandApproved } from '@/lib/anchorBrand';
 
 export const runtime = 'edge';
-export const alt = 'Relyvora: Safe payments for WhatsApp and Instagram commerce';
+export const alt = 'Relyvora: Safe payments for online and social commerce';
 export const size = {
   width: 1200,
   height: 630,
@@ -70,7 +70,7 @@ export default async function Image() {
             Trade with confidence.
           </div>
           <div style={{ fontSize: '24px', color: '#B4C2DA', lineHeight: 1.5, maxWidth: '850px' }}>
-            Payment protection for WhatsApp and Instagram commerce. Your money is held until your order arrives and you confirm with a six‑digit code.
+            Buy and sell online with peace of mind. Payments are securely held until the buyer receives their order and confirms delivery with a six‑digit code.
           </div>
         </div>
 

@@ -66,7 +66,7 @@ export default function MarketsPage() {
             </div>
 
             <p className="text-muted text-sm leading-relaxed">
-              Payment protection for buyers and sellers on WhatsApp and Instagram in Nigeria.{' '}
+              Payment protection for online buyers and sellers across social platforms and messaging channels in Nigeria.{' '}
               <AnchorBrandText>Payments powered by Anchor.</AnchorBrandText>
             </p>
           </div>

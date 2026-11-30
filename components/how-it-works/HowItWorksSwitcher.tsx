@@ -4,7 +4,6 @@ import React, { useId, useRef, useState } from 'react';
 import {
   CheckCircle2,
   KeyRound,
-  Lock,
   ShieldCheck,
 } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
@@ -37,16 +36,16 @@ export const HOW_IT_WORKS_TABS: readonly HowItWorksTabDefinition[] = [
     tabLabel: '1. Link created',
     stepTitle: 'Seller creates a link and shares it in chat',
     stepSummary:
-      'The seller enters the item and agreed price, then shares the Relyvora payment link in WhatsApp or Instagram.',
+      'The seller enters the item and agreed price, then shares the secure Relyvora payment link across their preferred messaging platform.',
     statusPillText: 'WhatsApp message',
   },
   {
     id: 'money-held',
     tabLabel: '2. Money held',
-    stepTitle: 'Buyer pays and money is held safely',
+    stepTitle: 'Buyer pays and payment is protected',
     stepSummary:
       'The buyer reviews the order summary and pays. The money is held with our banking partner, not sent to the seller yet.',
-    statusPillText: 'Money held with our banking partner',
+    statusPillText: 'Payment protected',
   },
   {
     id: 'order-dispatched',
@@ -280,17 +279,16 @@ export function HowItWorksSwitcher() {
                         <div className="flex-1 p-4 flex flex-col justify-center">
                           <div className="rounded-[20px] bg-white dark:bg-[#112242] p-5 border border-[#E6ECF2] dark:border-[#1F3A68] shadow-sm text-center space-y-4">
                             <div className="w-12 h-12 rounded-2xl bg-accent/10 text-accent flex items-center justify-center mx-auto">
-                              <Lock className="w-5 h-5" aria-hidden="true" />
+                              <ShieldCheck className="w-6 h-6" aria-hidden="true" />
                             </div>
 
                             <div className="space-y-2">
-                              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 text-accent text-[11px] font-semibold">
-                                <ShieldCheck className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                                <span>Money held with our banking partner</span>
+                              <div className="text-[14px] font-heading font-semibold text-accent">
+                                Payment protected
                               </div>
 
-                              <p className="text-[13px] text-[#5A6880] dark:text-[#94A3B8] leading-relaxed pt-1">
-                                Payment is confirmed and held safely while{' '}
+                              <p className="text-[13px] text-[#5A6880] dark:text-[#94A3B8] leading-relaxed">
+                                Your payment is confirmed and securely held while{' '}
                                 <strong className="text-[#0A1B3D] dark:text-white">{SAMPLE_STORE_NAME}</strong> prepares your order for dispatch.
                               </p>
                             </div>
@@ -304,7 +302,7 @@ export function HowItWorksSwitcher() {
                                 <span className="h-1 rounded-full bg-[#DCE4EE] dark:bg-[#1E355E]" />
                               </div>
                               <p className="text-[10.5px] font-medium text-[#64748B] dark:text-[#94A3B8]">
-                                Step 2 of 4 · Funds locked until delivery
+                                Step 2 of 4 · Awaiting dispatch
                               </p>
                             </div>
                           </div>

@@ -60,7 +60,7 @@ export default function FAQPage() {
         <p className="section-label">Questions</p>
         <h1 className="page-h1 text-main">Frequently asked questions.</h1>
         <p className="text-muted text-lg sm:text-xl leading-relaxed">
-          Clear answers on how Relyvora works for buyers and sellers on WhatsApp and Instagram.
+          Clear answers on how Relyvora protects online buyers and sellers across social commerce and messaging channels.
         </p>
       </div>
 
