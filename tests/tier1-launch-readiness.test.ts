@@ -195,10 +195,10 @@ async function runTier1Suite() {
         otpTplPayload.category === 'AUTHENTICATION' &&
         !('message_send_ttl_seconds' in otpTplPayload) &&
         otpTplPayload.components.some((c) => c.type === 'BODY' && c.add_security_recommendation === false) &&
-        WHATSAPP_TEMPLATES.payment_link_v1.footerText === 'Secured by Relyvora Escrow' &&
+        WHATSAPP_TEMPLATES.payment_link_v1.footerText === 'Not expecting this? Tap “Not my order.”' &&
         WHATSAPP_TEMPLATES.payment_link_v1.buttons?.[0]?.text === 'Continue' &&
         WHATSAPP_TEMPLATES.payment_link_v1.buttons?.[1]?.text === 'Not my order' &&
-        WHATSAPP_TEMPLATES.payment_link_v1.buttons?.[2]?.text === 'Open payment page' &&
+        WHATSAPP_TEMPLATES.payment_link_v1.buttons?.[2]?.text === 'Review and pay' &&
         !WHATSAPP_TEMPLATES.order_dispatched_v1.bodyText.includes('*') &&
         WHATSAPP_TEMPLATES.order_dispatched_v1.bodyText.includes('(Ref: {{3}}) as dispatched with {{4}}') &&
         WHATSAPP_TEMPLATES.settlement_change_confirm_v1.bodyText.includes('account ending in {{2}} at {{3}}') &&

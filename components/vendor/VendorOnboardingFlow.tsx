@@ -31,6 +31,46 @@ export { NIGERIAN_BANKS };
 
 const nigerianPhoneRegex = /^(?:\+234|0)[789][01]\d{8}$/;
 
+export const NIGERIAN_STATES = [
+  'Abia',
+  'Adamawa',
+  'Akwa Ibom',
+  'Anambra',
+  'Bauchi',
+  'Bayelsa',
+  'Benue',
+  'Borno',
+  'Cross River',
+  'Delta',
+  'Ebonyi',
+  'Edo',
+  'Ekiti',
+  'Enugu',
+  'FCT - Abuja',
+  'Gombe',
+  'Imo',
+  'Jigawa',
+  'Kaduna',
+  'Kano',
+  'Katsina',
+  'Kebbi',
+  'Kogi',
+  'Kwara',
+  'Lagos',
+  'Nasarawa',
+  'Niger',
+  'Ogun',
+  'Ondo',
+  'Osun',
+  'Oyo',
+  'Plateau',
+  'Rivers',
+  'Sokoto',
+  'Taraba',
+  'Yobe',
+  'Zamfara',
+] as const;
+
 // STEP 1 SCHEMA: Open Sign-Up (Store name, Email, WhatsApp number ONLY)
 export const step1Schema = z.object({
   storeName: z
@@ -187,7 +227,7 @@ export function VendorOnboardingFlow({
     defaultValues: {
       vendorEntityType: 'individual',
       idType: 'BVN',
-      gender: 'FEMALE',
+      gender: '' as unknown as Step2FormData['gender'],
       city: '',
       state: '',
     },
@@ -264,12 +304,31 @@ export function VendorOnboardingFlow({
           try {
             const raw = window.localStorage.getItem('relyvora_pending_onboarding_profile');
             if (raw) {
-              savedProfile = JSON.parse(raw);
+              const parsed = JSON.parse(raw);
+              // Only reuse local draft if it strictly belongs to the currently authenticated email
+              if (
+                confirmedEmail &&
+                typeof parsed?.email === 'string' &&
+                parsed.email.trim().toLowerCase() === confirmedEmail
+              ) {
+                savedProfile = parsed;
+              }
             }
           } catch {
             savedProfile = null;
           }
         }
+
+        const syncStepUrl = (resolvedStep: 1 | 2) => {
+          if (typeof window === 'undefined') return;
+          const url = new URL(window.location.href);
+          if (resolvedStep === 1) {
+            url.searchParams.delete('step');
+          } else {
+            url.searchParams.set('step', '2');
+          }
+          window.history.replaceState({}, '', url.toString());
+        };
 
         const accountStoreName =
           String(
@@ -310,6 +369,7 @@ export function VendorOnboardingFlow({
             setIsAlreadyVerified(true);
             setIsSuccess(true);
             setCurrentStep(2);
+            syncStepUrl(2);
             return;
           }
 
@@ -327,21 +387,28 @@ export function VendorOnboardingFlow({
             }
             if (cancelled) return;
             setCurrentStep(2);
+            syncStepUrl(2);
             if (confirmedParam) {
               setEmailConfirmationNotice(`Email confirmed (${confirmedEmail}).`);
             }
             return;
           }
 
+          setCurrentStep(1);
+          syncStepUrl(1);
           if (confirmedParam) {
             setEmailConfirmationNotice(
               `Email confirmed (${confirmedEmail}). Enter your store name and WhatsApp number below to continue.`
             );
           }
-        } else if (confirmedParam) {
-          setEmailConfirmationNotice(
-            'Your email address has been confirmed. Enter your email to receive a 6-digit sign-in code or continue.'
-          );
+        } else {
+          setCurrentStep(1);
+          syncStepUrl(1);
+          if (confirmedParam) {
+            setEmailConfirmationNotice(
+              'Your email address has been confirmed. Enter your email to receive a 6-digit sign-in code or continue.'
+            );
+          }
         }
       } catch {
         // Ignore mount hydration failures cleanly
@@ -594,6 +661,11 @@ export function VendorOnboardingFlow({
   };
 
   const handleSignOutOnboarding = async () => {
+    try {
+      window.localStorage.removeItem('relyvora_pending_onboarding_profile');
+    } catch {
+      // ignore storage errors
+    }
     await supabase.auth.signOut();
     setStep1Data(null);
     setCurrentStep(1);
@@ -601,6 +673,12 @@ export function VendorOnboardingFlow({
     setWaitlistRecorded(false);
     setEmailConfirmationNotice(null);
     setServerError(null);
+    if (typeof window !== 'undefined') {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('step');
+      url.searchParams.delete('confirmed');
+      window.history.replaceState({}, '', url.toString());
+    }
   };
 
   if (isHydrating) {
@@ -699,7 +777,7 @@ export function VendorOnboardingFlow({
               </p>
             </div>
             <p className="text-[11px] text-slate-300 leading-relaxed">
-              Protected under NDPA 2023 and CBN AML standards. Relyvora does not store BVN, NIN, or date of birth details on its servers.
+              Identity and payout bank details are collected to verify your seller account and enable bank settlement through our regulated banking partner.
             </p>
           </div>
         </aside>
@@ -1321,13 +1399,21 @@ export function VendorOnboardingFlow({
                         <span>Date of birth</span>
                         <span className="text-rose-600" aria-hidden="true">*</span>
                       </label>
+                      <p id="onboard-dob-hint" className="text-[11px] text-muted">
+                        Format: DD/MM/YYYY (must be 18 or older).
+                      </p>
                       <div className="relative">
                         <Calendar className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
                         <input
                           id="onboard-dob"
                           type="date"
+                          max={new Date(new Date().setFullYear(new Date().getFullYear() - 18)).toISOString().slice(0, 10)}
                           aria-invalid={Boolean(errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2))}
-                          aria-describedby={errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2) ? 'onboard-dob-error' : undefined}
+                          aria-describedby={
+                            errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2)
+                              ? 'onboard-dob-error onboard-dob-hint'
+                              : 'onboard-dob-hint'
+                          }
                           {...registerStep2('dateOfBirth')}
                           className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
                             errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2)
@@ -1349,8 +1435,17 @@ export function VendorOnboardingFlow({
                         <span>Gender</span>
                         <span className="text-rose-600" aria-hidden="true">*</span>
                       </label>
+                      <p id="onboard-gender-hint" className="text-[11px] text-muted">
+                        Select as listed on your identity record.
+                      </p>
                       <select
                         id="onboard-gender"
+                        aria-invalid={Boolean(errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2))}
+                        aria-describedby={
+                          errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2)
+                            ? 'onboard-gender-error onboard-gender-hint'
+                            : 'onboard-gender-hint'
+                        }
                         {...registerStep2('gender')}
                         className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
                           errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2)
@@ -1358,10 +1453,17 @@ export function VendorOnboardingFlow({
                             : 'border-border focus:border-accent focus:ring-accent/20'
                         }`}
                       >
+                        <option value="">Select gender</option>
                         <option value="FEMALE">Female</option>
                         <option value="MALE">Male</option>
                         <option value="OTHER">Other</option>
                       </select>
+                      {errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2) && (
+                        <p id="onboard-gender-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.gender.message}</span>
+                        </p>
+                      )}
                     </div>
                   </div>
 
@@ -1424,19 +1526,24 @@ export function VendorOnboardingFlow({
                         <span>State</span>
                         <span className="text-rose-600" aria-hidden="true">*</span>
                       </label>
-                      <input
+                      <select
                         id="onboard-state"
-                        type="text"
                         aria-invalid={Boolean(errorsStep2.state && (touchedStep2.state || isSubmittedStep2))}
                         aria-describedby={errorsStep2.state && (touchedStep2.state || isSubmittedStep2) ? 'onboard-state-error' : undefined}
                         {...registerStep2('state')}
-                        placeholder="e.g. Lagos, FCT, Rivers"
-                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
                           errorsStep2.state && (touchedStep2.state || isSubmittedStep2)
                             ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
                             : 'border-border focus:border-accent focus:ring-accent/20'
                         }`}
-                      />
+                      >
+                        <option value="">Select state</option>
+                        {NIGERIAN_STATES.map((st) => (
+                          <option key={st} value={st}>
+                            {st}
+                          </option>
+                        ))}
+                      </select>
                       {errorsStep2.state && (touchedStep2.state || isSubmittedStep2) && (
                         <p id="onboard-state-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
                           <AlertCircle className="w-3.5 h-3.5 shrink-0" />
@@ -1600,7 +1707,7 @@ export function VendorOnboardingFlow({
                       </span>
                     </label>
                     <p className="text-[11px] text-muted leading-relaxed pt-2 border-t border-border">
-                      <strong className="text-main">Privacy Notice:</strong> Identity verification details (BVN/NIN and date of birth) are transmitted directly to our regulated banking partner and never stored by Relyvora. See our{' '}
+                      <strong className="text-main">Verification notice:</strong> Your identity and settlement bank details are used to verify your seller account and set up bank payouts through our regulated banking partner. See our{' '}
                       <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
                         Privacy Policy
                       </Link>
@@ -1640,7 +1747,7 @@ export function VendorOnboardingFlow({
 
                   <div className="pt-3 text-center border-t border-border">
                     <p className="text-[11px] text-muted font-sans">
-                      Processed in compliance with NDPA 2023 and CBN AML requirements.{' '}
+                      Seller verification and bank settlement are processed through our regulated banking partner.{' '}
                       <AnchorBrandText>Verification powered by Anchor</AnchorBrandText>
                     </p>
                   </div>

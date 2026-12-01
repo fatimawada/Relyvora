@@ -37,7 +37,7 @@ export default function BuyerCheckoutPage() {
 
   const [transaction, setTransaction] = useState<Transaction | null>(null);
   const [isLoading, setIsLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const [errorKind, setErrorKind] = useState<'unavailable' | 'temporary' | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
@@ -72,11 +72,12 @@ export default function BuyerCheckoutPage() {
     }
   }, [id, liveMode]);
 
-  useEffect(() => {
-    async function load() {
-      if (!id) return;
-      setIsLoading(true);
-      const { data, error, code, transactionPreview } = await getTransactionById(id);
+  const loadTransaction = async () => {
+    if (!id) return;
+    setIsLoading(true);
+    setErrorKind(null);
+    try {
+      const { data, status, code, transactionPreview } = await getTransactionById(id);
       if (data) {
         setTransaction(data);
         if (data.buyer_terms_accepted_at) {
@@ -87,12 +88,21 @@ export default function BuyerCheckoutPage() {
         }
       } else if (code === 'AUTH_REQUIRED' && transactionPreview?.status) {
         router.push(`/order/${encodeURIComponent(id)}`);
+      } else if (code === 'TEMPORARILY_UNAVAILABLE' || (typeof status === 'number' && status >= 500)) {
+        setErrorKind('temporary');
       } else {
-        setError(error || 'Transaction not found.');
+        setErrorKind('unavailable');
       }
+    } catch {
+      setErrorKind('temporary');
+    } finally {
       setIsLoading(false);
     }
-    load();
+  };
+
+  useEffect(() => {
+    loadTransaction();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, router]);
 
   // Real-time polling for incoming bank transfer and WhatsApp confirmation status
@@ -302,22 +312,49 @@ export default function BuyerCheckoutPage() {
     );
   }
 
-  if (error || !transaction) {
+  if (errorKind || !transaction) {
+    const isTemporary = errorKind === 'temporary';
     return (
-      <div className="max-w-md mx-auto my-12 p-6 bg-surface rounded-3xl border border-border text-center space-y-4 shadow-card">
-        <div className="w-12 h-12 rounded-full bg-rose-500/10 text-rose-500 flex items-center justify-center mx-auto">
-          <ShieldAlert className="w-6 h-6" />
+      <div className="max-w-md mx-auto my-10 sm:my-16 px-4 w-full">
+        <div className="p-6 sm:p-8 bg-surface rounded-3xl border border-border text-center space-y-4 shadow-card">
+          <div className="w-12 h-12 rounded-2xl bg-rose-50 text-rose-700 border border-rose-200 flex items-center justify-center mx-auto">
+            <ShieldAlert className="w-6 h-6" aria-hidden="true" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="text-lg sm:text-xl font-heading font-semibold text-main">
+              {isTemporary ? 'Payment link temporarily unavailable' : 'Payment link unavailable'}
+            </h1>
+            <p className="text-xs sm:text-sm text-muted leading-relaxed">
+              {isTemporary
+                ? "We couldn't load this payment link right now. Please try again in a moment or contact support if the issue continues."
+                : "We couldn't open this payment link. Please check the link or contact the seller for assistance."}
+            </p>
+          </div>
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-2.5 pt-2">
+            {isTemporary ? (
+              <button
+                type="button"
+                onClick={loadTransaction}
+                className="px-5 py-2.5 bg-accent hover:opacity-90 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity cursor-pointer"
+              >
+                Try again
+              </button>
+            ) : (
+              <Link
+                href="/"
+                className="px-5 py-2.5 bg-accent hover:opacity-90 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity text-center"
+              >
+                Return to Relyvora
+              </Link>
+            )}
+            <a
+              href="mailto:support@relyvora.com"
+              className="px-5 py-2.5 bg-site hover:bg-border/30 text-main border border-border text-xs sm:text-sm font-semibold rounded-xl transition-colors text-center"
+            >
+              Contact support
+            </a>
+          </div>
         </div>
-        <h2 className="text-lg font-heading font-semibold text-main">Invalid Checkout Link</h2>
-        <p className="text-xs text-muted">
-          {error || 'This transaction could not be located in our escrow database.'}
-        </p>
-        <Link
-          href="/vendor"
-          className="inline-block px-4 py-2 bg-surface hover:bg-site text-main border border-border text-xs font-semibold rounded-xl transition-colors"
-        >
-          Return to Marketplace
-        </Link>
       </div>
     );
   }
@@ -332,60 +369,44 @@ export default function BuyerCheckoutPage() {
     Number(transaction.item_price || 0) + Number(transaction.delivery_fee || 0);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-10 space-y-6 w-full">
-      {/* Top Bar */}
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <Link
-          href="/"
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-main transition-colors"
-        >
-          <ArrowLeft className="w-3.5 h-3.5" />
-          <span>Return to Relyvora Nigeria</span>
-        </Link>
-
-        <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent bg-accent/10 border border-accent/20 px-3 py-1 rounded-full">
-          <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-          <span>Protected Checkout</span>
-        </div>
-      </div>
-
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-9 space-y-5 w-full">
       {/* Main 2-Column Desktop / Single-Column Mobile Checkout Layout */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN: Order Summary & Protection Guide */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
+        {/* LEFT COLUMN: Order Summary & Desktop Protection Guide */}
         <div className="lg:col-span-5 space-y-5">
-          <div className="bg-surface rounded-3xl border border-border shadow-card overflow-hidden">
-            <div className="p-5 sm:p-6 border-b border-border bg-site/60 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <Logo variant="symbol" height={30} withLink={false} />
+          <div className="bg-surface rounded-2xl sm:rounded-3xl border border-border shadow-xs overflow-hidden">
+            <div className="p-4 sm:p-5 border-b border-border bg-site/60 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <Logo variant="symbol" height={26} withLink={false} />
                 <div className="min-w-0">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-muted block">
-                    Relyvora Nigeria
+                  <span className="text-[11px] font-semibold text-muted block">
+                    Seller
                   </span>
-                  <span className="text-xs font-semibold text-main truncate block">
-                    Seller: {transaction.vendor_handle}
+                  <span className="text-xs sm:text-sm font-semibold text-main truncate block">
+                    {transaction.vendor_handle}
                   </span>
                 </div>
               </div>
               <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
             </div>
 
-            <div className="p-5 sm:p-6 space-y-5">
+            <div className="p-4 sm:p-6 space-y-4">
               <div>
                 <span className="text-[11px] font-semibold uppercase tracking-wider text-muted block mb-1">
                   Order Details
                 </span>
-                <h1 className="text-xl sm:text-2xl font-heading font-bold text-main tracking-tight">
+                <h1 className="text-lg sm:text-2xl font-heading font-bold text-main tracking-tight">
                   {transaction.item_name}
                 </h1>
                 {transaction.buyer_notes && (
-                  <p className="text-xs text-muted mt-1.5 leading-relaxed">
+                  <p className="text-xs text-muted mt-1 leading-relaxed">
                     Note: {transaction.buyer_notes}
                   </p>
                 )}
               </div>
 
-              {/* Clean 5-Line Payment Breakdown */}
-              <div className="bg-site border border-border rounded-2xl p-4 space-y-2.5">
+              {/* Clean Payment Breakdown */}
+              <div className="bg-site border border-border rounded-2xl p-3.5 sm:p-4 space-y-2">
                 <div className="flex items-center justify-between text-xs sm:text-sm text-muted">
                   <span>Item price</span>
                   <span className="font-semibold text-main font-heading tabular-nums">
@@ -424,7 +445,7 @@ export default function BuyerCheckoutPage() {
                   </span>
                 </div>
 
-                <div className="pt-3 border-t border-border flex items-baseline justify-between gap-2">
+                <div className="pt-2.5 border-t border-border flex items-baseline justify-between gap-2">
                   <div>
                     <span className="text-xs sm:text-sm font-bold text-main block">
                       Total payable by buyer
@@ -439,7 +460,7 @@ export default function BuyerCheckoutPage() {
                         : '24 hours from creation'}
                     </span>
                   </div>
-                  <span className="text-xl sm:text-2xl font-heading font-bold tabular-nums text-main">
+                  <span className="text-lg sm:text-2xl font-heading font-bold tabular-nums text-main">
                     {formatNaira(Number(transaction.total_amount))}
                   </span>
                 </div>
@@ -447,8 +468,8 @@ export default function BuyerCheckoutPage() {
             </div>
           </div>
 
-          {/* Compact How Protection Works Card */}
-          <div className="bg-surface rounded-3xl border border-border p-5 space-y-3.5 shadow-xs">
+          {/* Desktop How Protection Works Card */}
+          <div className="hidden lg:block bg-surface rounded-3xl border border-border p-5 space-y-3.5 shadow-xs">
             <h2 className="text-xs font-bold text-muted uppercase tracking-wider flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-accent" />
               <span>How Relyvora Protects This Order</span>
@@ -486,8 +507,8 @@ export default function BuyerCheckoutPage() {
         </div>
 
         {/* RIGHT COLUMN: Payment / Consent / Bank Transfer Action Panel */}
-        <div className="lg:col-span-7">
-          <div className="bg-surface rounded-3xl border border-border shadow-card p-6 sm:p-7 space-y-6">
+        <div className="lg:col-span-7 space-y-4">
+          <div className="bg-surface rounded-2xl sm:rounded-3xl border border-border shadow-xs p-5 sm:p-7 space-y-5">
             {/* Terminal Unpaid States (EXPIRED / CANCELLED) */}
             {isExpired ? (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-2.5">
@@ -857,13 +878,32 @@ export default function BuyerCheckoutPage() {
                       <span>&middot;</span>
                       <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
                       <span>&middot;</span>
-                      <span>{liveMode ? 'Bank Transfer Only' : 'Test Mode'}</span>
+                      <span>{liveMode ? 'Pay by Bank Transfer' : 'Test Mode'}</span>
                     </div>
                   </div>
                 )}
               </div>
             )}
           </div>
+
+          {/* Compact Mobile Protection Summary (below primary action so mobile checkout stays focused) */}
+          <details className="lg:hidden bg-surface rounded-2xl border border-border p-4 text-xs text-muted">
+            <summary className="font-semibold text-main cursor-pointer flex items-center gap-2 list-none">
+              <ShieldCheck className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+              <span>How Relyvora protects this order</span>
+            </summary>
+            <ol className="mt-3 pt-3 border-t border-border space-y-2.5 leading-relaxed">
+              <li>
+                <strong className="text-main">1. Payment held before dispatch:</strong> The seller does not receive payout until delivery is verified.
+              </li>
+              <li>
+                <strong className="text-main">2. Inspect at delivery:</strong> Check your order when it arrives before authorising settlement.
+              </li>
+              <li>
+                <strong className="text-main">3. Six-digit release code:</strong> Share your private code only after checking the items.
+              </li>
+            </ol>
+          </details>
         </div>
       </div>
 

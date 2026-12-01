@@ -52,13 +52,13 @@ export const WHATSAPP_TEMPLATES: Record<
     language: 'en',
     bodyText:
       'Hello. {{1}} has created a payment link on Relyvora for {{2}} (₦{{3}}). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.',
-    footerText: 'Secured by Relyvora Escrow',
+    footerText: 'Not expecting this? Tap “Not my order.”',
     buttons: [
       { type: 'QUICK_REPLY', text: 'Continue' },
       { type: 'QUICK_REPLY', text: 'Not my order' },
       {
         type: 'URL',
-        text: 'Open payment page',
+        text: 'Review and pay',
         urlExample: 'https://ng.relyvora.com/pay/{{1}}',
       },
     ],
@@ -88,7 +88,7 @@ export const WHATSAPP_TEMPLATES: Record<
     buttons: [
       {
         type: 'URL',
-        text: 'Track Order',
+        text: 'View Order',
         urlExample: 'https://ng.relyvora.com/order/{{1}}',
       },
     ],
@@ -100,10 +100,10 @@ export const WHATSAPP_TEMPLATES: Record<
     bodyText:
       'Reminder for {{1}} from {{2}}: your delivery inspection window ends in {{3}}. If your order arrived intact, complete handover with the rider; if anything is wrong or missing, open your order page immediately.',
     buttons: [
-      { type: 'QUICK_REPLY', text: 'Report Problem' },
+      { type: 'QUICK_REPLY', text: 'Report problem' },
       {
         type: 'URL',
-        text: 'View Order',
+        text: 'View order',
         urlExample: 'https://ng.relyvora.com/order/{{1}}',
       },
     ],
@@ -113,11 +113,11 @@ export const WHATSAPP_TEMPLATES: Record<
     category: 'UTILITY',
     language: 'en',
     bodyText:
-      'Relyvora escrow update for {{1}}: {{2}}. Please review the timeline and submit any response or evidence on your order page before {{3}}.',
+      'Relyvora escrow update for {{1}}: {{2}}. Please review the timeline and submit any response or evidence on your order page before {{3}} deadline.',
     buttons: [
       {
         type: 'URL',
-        text: 'Open Dispute View',
+        text: 'Open dispute',
         urlExample: 'https://ng.relyvora.com/order/{{1}}',
       },
     ],
@@ -142,7 +142,7 @@ export const WHATSAPP_TEMPLATES: Record<
     category: 'UTILITY',
     language: 'en',
     bodyText:
-      'Hello {{1}}, please tap below to link this WhatsApp number to your Relyvora merchant account ({{2}}).',
+      'Hello {{1}}, please tap below to link this WhatsApp number to your Relyvora merchant account ({{2}}) to proceed.',
     buttons: [{ type: 'QUICK_REPLY', text: 'Yes, this is my number' }],
   },
   settlement_change_confirm_v1: {
@@ -150,7 +150,7 @@ export const WHATSAPP_TEMPLATES: Record<
     category: 'UTILITY',
     language: 'en',
     bodyText:
-      'Account update notice for {{1}}: A request was submitted to update your Relyvora payout bank account to the account ending in {{2}} at {{3}}. Tap Approve bank change below if you requested this; payouts will pause for {{4}} hours once approved.',
+      'Account update notice for {{1}}: A request was submitted to change your Relyvora payout bank account to the account ending in {{2}} at {{3}}. Tap Approve below if you requested this; payouts will pause for {{4}} hours once approved.',
     buttons: [{ type: 'QUICK_REPLY', text: 'Approve bank change' }],
   },
   payout_cooling_notice_v1: {
@@ -266,10 +266,14 @@ export function hashWhatsappPhone(e164Phone: string): string {
   return crypto.createHmac('sha256', pepper).update(e164Phone).digest('hex');
 }
 
-export function getPayBaseUrl(): string {
+export function getPayBaseUrl(requestHost?: string | null): string {
   const appUrl = (process.env.NEXT_PUBLIC_APP_URL || '').trim().replace(/\/+$/, '');
   if (appUrl.startsWith('https://')) {
     return appUrl;
+  }
+  const normalizedHost = (requestHost || '').trim().toLowerCase().split(':')[0];
+  if (normalizedHost === 'staging.relyvora.com' || normalizedHost === 'ng.relyvora.com') {
+    return `https://${normalizedHost}`;
   }
   if (process.env.VERCEL_ENV === 'production') {
     return 'https://ng.relyvora.com';
@@ -2478,4 +2482,118 @@ export async function handleFailedOrUndeliveredWhatsappStatus(
   }).catch(() => {});
 
   return { retried, retryMessageId, retryError };
+}
+
+/**
+ * Sends a free-form WhatsApp session reply inside Meta's 24-hour customer service window
+ * triggered directly by an inbound quick-reply tap (e.g., "Continue" or "Yes, this is my number").
+ *
+ * Security invariants:
+ * - Enforces WHATSAPP_ALLOWED_RECIPIENTS in staging/sandbox.
+ * - Enforces whatsapp_do_not_contact opt-out registry before sending.
+ * - Never auto-confirms payment, never auto-accepts legal terms, never creates orders.
+ */
+export async function sendWhatsappSessionReply(
+  params: {
+    to: string;
+    bodyText: string;
+    transactionId?: string | null;
+    vendorId?: string | null;
+    vendorHandle?: string | null;
+    replyTag: string;
+  },
+  supabaseClient?: ReturnType<typeof getServiceSupabase>
+): Promise<WhatsappTransportResult> {
+  const e164 = normalizeWhatsappPhone(params.to);
+  if (!e164) {
+    return { ok: false, error: 'Invalid recipient phone number.', status: 'failed' };
+  }
+
+  if (!isPhoneAllowedByStagingList(e164)) {
+    return {
+      ok: false,
+      error: 'Recipient is not on staging WHATSAPP_ALLOWED_RECIPIENTS.',
+      status: 'failed',
+    };
+  }
+
+  const dnc = await isPhoneOnDoNotContact(e164, supabaseClient);
+  if (dnc.blocked) {
+    return { ok: false, error: 'Recipient opted out (DNC).', status: 'failed' };
+  }
+
+  const accessToken = (process.env.WHATSAPP_ACCESS_TOKEN || '').trim();
+  const phoneNumberId = (process.env.WHATSAPP_PHONE_NUMBER_ID || '').trim();
+  const apiVersion = (process.env.WHATSAPP_API_VERSION || 'v21.0').trim();
+
+  if (!accessToken || !phoneNumberId) {
+    if (!isLiveMode()) {
+      const simId = `wamid.reply_sim_${crypto.randomBytes(8).toString('hex')}`;
+      return { ok: true, messageId: simId, status: 'sent' };
+    }
+    return {
+      ok: false,
+      error: 'WHATSAPP_ACCESS_TOKEN or WHATSAPP_PHONE_NUMBER_ID not configured.',
+      status: 'failed',
+    };
+  }
+
+  try {
+    const endpoint = `https://graph.facebook.com/${apiVersion}/${phoneNumberId}/messages`;
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        messaging_product: 'whatsapp',
+        recipient_type: 'individual',
+        to: e164,
+        type: 'text',
+        text: {
+          preview_url: true,
+          body: params.bodyText,
+        },
+      }),
+    });
+
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const errMsg = data?.error?.message || `Meta Cloud API HTTP ${response.status}`;
+      logWarn('WHATSAPP_SESSION_REPLY_FAILED', {
+        replyTag: params.replyTag,
+        transactionId: params.transactionId || null,
+        error: errMsg,
+      });
+      return { ok: false, error: errMsg, status: 'failed' };
+    }
+
+    const messageId = data?.messages?.[0]?.id || `wamid_reply_${crypto.randomBytes(8).toString('hex')}`;
+    const msgStatus: 'queued' | 'sent' =
+      data?.messages?.[0]?.message_status === 'accepted' ? 'queued' : 'sent';
+
+    await logWhatsappOutbound(
+      {
+        messageId,
+        transactionId: params.transactionId || null,
+        vendorId: params.vendorId || null,
+        vendorHandle: params.vendorHandle || null,
+        e164Phone: e164,
+        templateName: params.replyTag,
+        status: msgStatus,
+        errorCode: null,
+      },
+      supabaseClient
+    ).catch((logErr) => {
+      logWarn('WHATSAPP_SESSION_REPLY_LOG_FAILED', {
+        replyTag: params.replyTag,
+        error: logErr instanceof Error ? logErr.message : String(logErr),
+      });
+    });
+
+    return { ok: true, messageId, status: msgStatus };
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'WhatsApp network error', status: 'failed' };
+  }
 }

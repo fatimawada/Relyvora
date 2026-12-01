@@ -313,7 +313,7 @@ async function runSuite() {
   assert.equal(step1Rendered.footerText, "Not expecting this? Tap 'Not my order.'");
   assert.deepEqual(
     step1Rendered.buttons.map((b) => `${b.type}:${b.text}`),
-    ['QUICK_REPLY:Continue', 'QUICK_REPLY:Not my order', 'URL:Open payment page']
+    ['QUICK_REPLY:Continue', 'QUICK_REPLY:Not my order', 'URL:Review and pay']
   );
 
   const step3Rendered = renderOrderDispatchedTemplatePreview();
@@ -341,14 +341,14 @@ async function runSuite() {
       switcherHtml.includes('Not expecting this? Tap &#x27;Not my order.&#x27;') &&
       switcherHtml.includes('Continue') &&
       switcherHtml.includes('Not my order') &&
-      switcherHtml.includes('Open payment page') &&
+      switcherHtml.includes('Review and pay') &&
       switcherHtml.includes('Payment protected') &&
       switcherHtml.includes('Your payment is confirmed and securely held while <strong class="text-[#0A1B3D] dark:text-white">GadgetStore</strong> prepares your order for dispatch.') &&
       switcherHtml.includes('Step 2 of 4 · Awaiting dispatch') &&
       !switcherHtml.includes('Money held with our banking partner') &&
       !switcherHtml.includes('Funds locked until delivery') &&
       switcherHtml.includes(step3Rendered.bodyText) &&
-      switcherHtml.includes('Track Order') &&
+      switcherHtml.includes('View Order') &&
       !switcherHtml.includes('Sample Store') &&
       !switcherHtml.includes('Sample item') &&
       !switcherHtml.includes('data-testid="hiw-step1-summary-card"') &&
@@ -376,18 +376,18 @@ async function runSuite() {
   assert.equal(NG_LANDING_COPY.whatsappPreview.messageText, expectedStep1Body);
   assert.equal(NG_LANDING_COPY.whatsappPreview.footerText, "Not expecting this? Tap 'Not my order.'");
   assert.deepEqual(NG_LANDING_COPY.whatsappPreview.quickReplies, ['Continue', 'Not my order']);
-  assert.equal(NG_LANDING_COPY.whatsappPreview.urlButtonLabel, 'Open payment page');
+  assert.equal(NG_LANDING_COPY.whatsappPreview.urlButtonLabel, 'Review and pay');
   assert.equal(NG_LANDING_COPY.howItWorks.steps[1].title, 'Buyer pays and payment is protected');
   assert.ok(
     ngHtml.includes(expectedStep1Body) &&
       ngHtml.includes('Continue') &&
       ngHtml.includes('Not my order') &&
-      ngHtml.includes('Open payment page') &&
+      ngHtml.includes('Review and pay') &&
       !ngHtml.includes('Sample Store') &&
       !ngHtml.includes('Sample item') &&
       !ngHtml.includes('Secured by Relyvora') &&
       !ngHtml.includes('>WhatsApp<'),
-    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with GadgetStore, Wireless Headphones, ₦45,000, footer, Quick Replies, Open payment page URL button, and no WHATSAPP badge'
+    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with GadgetStore, Wireless Headphones, ₦45,000, footer, Quick Replies, Review and pay URL button, and no WHATSAPP badge'
   );
 
   pass('WhatsApp mockups on both relyvora.com and ng.relyvora.com render payment_link_v1 & order_dispatched_v1 from the template registry with zero "Secured by Relyvora" text');

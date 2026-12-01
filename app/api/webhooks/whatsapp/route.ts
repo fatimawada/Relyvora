@@ -10,6 +10,8 @@ import {
   applyWhatsappVerificationRedaction,
   checkAndAlertWhatsappAnomalies,
   claimWhatsappWebhookEvent,
+  formatNairaForTemplate,
+  getPayBaseUrl,
   handleFailedOrUndeliveredWhatsappStatus,
   isPhoneOnDoNotContact,
   maskWhatsappNumber,
@@ -17,6 +19,7 @@ import {
   recordBuyerPhoneVerification,
   revokeBuyerPhoneVerification,
   selectTransactionWithWhatsapp,
+  sendWhatsappSessionReply,
   updateTransactionWhatsappState,
   verifyMetaWebhookSignature,
   WhatsappDeliveryStatus,
@@ -55,11 +58,15 @@ function isStopOptOutMessage(text: string): boolean {
   return /^(stop|stopall|unsubscribe|cancel|end|quit|block|opt[\s-]?out)$/i.test(text.trim());
 }
 
-async function resolveTransactionIdFromContextOrPhone(
+/**
+ * Resolves a transaction strictly from an explicit server-stamped payload ID
+ * or an exact Meta `context.id` (wamid) recorded in whatsapp_message_log / transactions.
+ * Never falls back to guessing an unrelated order from sender phone alone.
+ */
+async function resolveTransactionIdStrictly(
   supabase: ReturnType<typeof getServiceSupabase>,
   explicitTxId: string | null,
-  contextWamid: string | null,
-  senderE164: string | null
+  contextWamid: string | null
 ): Promise<string | null> {
   if (explicitTxId) return explicitTxId;
 
@@ -85,25 +92,6 @@ async function resolveTransactionIdFromContextOrPhone(
       throw new Error(`transactions.whatsapp_message_id query failed: ${txErr.message}`);
     }
     if (txRow?.id) return txRow.id;
-  }
-
-  if (senderE164) {
-    const localZero = senderE164.startsWith('+234') ? `0${senderE164.slice(4)}` : senderE164;
-    const { data: recentTxs, error: recentErr } = await supabase
-      .from('transactions')
-      .select('id, buyer_phone')
-      .eq('status', 'AWAITING_PAYMENT')
-      .or(`buyer_phone.eq.${senderE164},buyer_phone.eq.${localZero}`)
-      .order('created_at', { ascending: false })
-      .limit(1);
-
-    if (recentErr) {
-      throw new Error(`transactions recent phone lookup failed: ${recentErr.message}`);
-    }
-
-    if (recentTxs && recentTxs.length > 0) {
-      return recentTxs[0].id;
-    }
   }
 
   return null;
@@ -148,6 +136,8 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = getServiceSupabase();
+    const requestHost = request.headers.get('x-forwarded-host') || request.headers.get('host');
+    const payBaseUrl = getPayBaseUrl(requestHost);
     const entries = Array.isArray(payload?.entry) ? payload.entry : [];
     const results: Array<Record<string, unknown>> = [];
 
@@ -234,52 +224,65 @@ export async function POST(request: NextRequest) {
           // 2. Quick Reply payload "NOT_ME_ORDER:<txId>" (never act on button label text)
           if (buttonPayload.startsWith('NOT_ME_ORDER:')) {
             const explicitTxId = buttonPayload.slice('NOT_ME_ORDER:'.length).trim();
-            const txId = await resolveTransactionIdFromContextOrPhone(
+            const txId = await resolveTransactionIdStrictly(
               supabase,
               explicitTxId || null,
-              contextWamid,
-              senderE164
+              contextWamid
             );
 
+            let matchedTxId: string | null = null;
+            if (txId) {
+              const { data: nmTx, error: nmErr } = await supabase
+                .from('transactions')
+                .select('id, buyer_phone')
+                .eq('id', txId)
+                .maybeSingle();
+              if (nmErr) {
+                throw new Error(`Transaction lookup failed during NOT_ME: ${nmErr.message}`);
+              }
+              if (nmTx && normalizeWhatsappPhone(nmTx.buyer_phone) === senderE164) {
+                matchedTxId = nmTx.id;
+              }
+            }
+
             await addPhoneToDoNotContact(
-              { phone: senderE164, reason: 'NOT_ME', transactionId: txId },
+              { phone: senderE164, reason: 'NOT_ME', transactionId: matchedTxId },
               supabase
             );
 
-            if (txId) {
+            if (matchedTxId) {
               await updateTransactionWhatsappState(
-                txId,
+                matchedTxId,
                 { whatsapp_blocked: true, buyer_phone_verified: false },
                 supabase
               );
-              await revokeBuyerPhoneVerification(txId, supabase);
+              await revokeBuyerPhoneVerification(matchedTxId, supabase);
             }
 
             await writeWhatsappAuditLog(supabase, {
               admin_email: 'system:whatsapp_webhook',
               action: 'WHATSAPP_NOT_ME_BLOCKED',
               target_type: 'transaction',
-              target_id: txId || maskedSender,
+              target_id: matchedTxId || maskedSender,
               metadata: { masked_phone: maskedSender },
             });
 
             await checkAndAlertWhatsappAnomalies(
-              { eventType: 'not_me', transactionId: txId, maskedPhone: maskedSender },
+              { eventType: 'not_me', transactionId: matchedTxId, maskedPhone: maskedSender },
               supabase
             );
 
-            results.push({ type: 'message', action: 'NOT_ME_BLOCKED', transactionId: txId });
+            results.push({ type: 'message', action: 'NOT_ME_BLOCKED', transactionId: matchedTxId });
             continue;
           }
 
           // 3. Quick Reply payload "CONFIRM_ORDER:<txId>" (never act on button label text)
           if (buttonPayload.startsWith('CONFIRM_ORDER:')) {
             const explicitTxId = buttonPayload.slice('CONFIRM_ORDER:'.length).trim();
-            const txId = await resolveTransactionIdFromContextOrPhone(
+            const txId = await resolveTransactionIdStrictly(
               supabase,
               explicitTxId || null,
-              contextWamid,
-              senderE164
+              contextWamid
             );
 
             if (!txId) {
@@ -290,7 +293,7 @@ export async function POST(request: NextRequest) {
             const { data: tx, error: txLookupErr } = await selectTransactionWithWhatsapp<any>(
               supabase,
               txId,
-              'id, buyer_phone, status'
+              'id, buyer_phone, status, item_name, total_amount, vendor_handle, vendor_id'
             );
 
             if (txLookupErr) {
@@ -324,6 +327,55 @@ export async function POST(request: NextRequest) {
               continue;
             }
 
+            const itemLabel = String(tx.item_name || 'your order');
+            const sellerLabel = String(tx.vendor_handle || 'the seller');
+            const totalLabel = formatNairaForTemplate(Number(tx.total_amount || 0));
+
+            if (tx.status === 'EXPIRED' || tx.status === 'CANCELLED') {
+              const replyRes = await sendWhatsappSessionReply(
+                {
+                  to: senderE164,
+                  transactionId: txId,
+                  vendorId: tx.vendor_id || null,
+                  vendorHandle: sellerLabel,
+                  replyTag: 'continue_followup_inactive',
+                  bodyText: `This payment link for ${itemLabel} from ${sellerLabel} is no longer active (${tx.status === 'EXPIRED' ? 'expired' : 'cancelled'}). Please contact ${sellerLabel} for a fresh payment link.`,
+                },
+                supabase
+              );
+              results.push({
+                type: 'message',
+                action: 'CONFIRM_INACTIVE_ORDER',
+                transactionId: txId,
+                status: tx.status,
+                followUpSent: replyRes.ok,
+              });
+              continue;
+            }
+
+            if (tx.status !== 'AWAITING_PAYMENT') {
+              const trackerUrl = `${payBaseUrl}/order/${txId}`;
+              const replyRes = await sendWhatsappSessionReply(
+                {
+                  to: senderE164,
+                  transactionId: txId,
+                  vendorId: tx.vendor_id || null,
+                  vendorHandle: sellerLabel,
+                  replyTag: 'continue_followup_order_tracker',
+                  bodyText: `Your order for ${itemLabel} (${totalLabel}) from ${sellerLabel} is already in progress. Open your order page here:\n${trackerUrl}`,
+                },
+                supabase
+              );
+              results.push({
+                type: 'message',
+                action: 'CONFIRM_ALREADY_FUNDED',
+                transactionId: txId,
+                status: tx.status,
+                followUpSent: replyRes.ok,
+              });
+              continue;
+            }
+
             const verifiedAt = new Date().toISOString();
             await updateTransactionWhatsappState(
               txId,
@@ -351,7 +403,28 @@ export async function POST(request: NextRequest) {
               metadata: { masked_phone: maskedSender },
             });
 
-            results.push({ type: 'message', action: 'PHONE_VERIFIED', transactionId: txId });
+            // Send 24-hour customer service window follow-up guiding buyer to exact environment checkout URL
+            // (does NOT create another order, confirm payment, or accept terms).
+            const checkoutUrl = `${payBaseUrl}/pay/${txId}`;
+            const followUpRes = await sendWhatsappSessionReply(
+              {
+                to: senderE164,
+                transactionId: txId,
+                vendorId: tx.vendor_id || null,
+                vendorHandle: sellerLabel,
+                replyTag: 'continue_followup_checkout',
+                bodyText: `Number confirmed for ${itemLabel} (${totalLabel}) from ${sellerLabel}.\n\nOpen your Relyvora payment page to review the order details, accept the terms, and view your bank transfer details:\n${checkoutUrl}`,
+              },
+              supabase
+            );
+
+            results.push({
+              type: 'message',
+              action: 'PHONE_VERIFIED',
+              transactionId: txId,
+              checkoutUrl,
+              followUpSent: followUpRes.ok,
+            });
             continue;
           }
 
@@ -364,11 +437,10 @@ export async function POST(request: NextRequest) {
               ? buttonPayload.slice('PROBLEM_ORDER:'.length).trim()
               : buttonPayload.slice('DISPUTE_ORDER:'.length).trim();
 
-            const txId = await resolveTransactionIdFromContextOrPhone(
+            const txId = await resolveTransactionIdStrictly(
               supabase,
               explicitTxId || null,
-              contextWamid,
-              senderE164
+              contextWamid
             );
 
             if (!txId) {
@@ -542,7 +614,22 @@ export async function POST(request: NextRequest) {
               throw new Error(`Failed updating vendor phone_verified: ${vUpdErr.message}`);
             }
 
-            results.push({ type: 'message', action: 'VENDOR_PHONE_VERIFIED', vendorId });
+            const vendorReplyRes = await sendWhatsappSessionReply(
+              {
+                to: senderE164,
+                vendorId,
+                replyTag: 'vendor_phone_verified_followup',
+                bodyText: 'Your WhatsApp number is now linked to your Relyvora seller account. You can return to your seller dashboard to manage protected orders.',
+              },
+              supabase
+            );
+
+            results.push({
+              type: 'message',
+              action: 'VENDOR_PHONE_VERIFIED',
+              vendorId,
+              followUpSent: vendorReplyRes.ok,
+            });
             continue;
           }
 

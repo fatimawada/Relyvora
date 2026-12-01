@@ -108,7 +108,7 @@ export async function GET(request: NextRequest) {
             anchorCustomerId: vendorRow.anchor_customer_id || null,
             anchorDepositAccountId: vendorRow.anchor_deposit_account_id || null,
             settlementAccountMasked: vendorRow.payout_account_verified
-              ? 'Linked in Anchor'
+              ? 'Bank account linked'
               : null,
             settlementBankCode: null,
             isAllowlisted: Boolean(vendorRow.is_allowlisted),

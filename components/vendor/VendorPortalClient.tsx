@@ -180,8 +180,8 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   // Payment link creation state
   const [itemName, setItemName] = useState('');
   const [itemPriceInput, setItemPriceInput] = useState('');
+  const [showSeparateDelivery, setShowSeparateDelivery] = useState(false);
   const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
-  const [deliveryIncludedInPrice, setDeliveryIncludedInPrice] = useState(false);
   const [deliveryType, setDeliveryType] = useState<'same_city' | 'interstate'>('same_city');
   const [buyerPhone, setBuyerPhone] = useState('');
   const [buyerWhatsappConsent, setBuyerWhatsappConsent] = useState(false);
@@ -195,6 +195,12 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
 
   const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+
+  const formatAmountInput = (raw: string): string => {
+    const digitsOnly = raw.replace(/[^\d]/g, '');
+    if (!digitsOnly) return '';
+    return Number(digitsOnly).toLocaleString('en-NG');
+  };
 
   // Sync section with URL query (?section=...)
   useEffect(() => {
@@ -217,13 +223,19 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   };
 
   const itemOnlyPrice = useMemo(() => {
-    const cleaned = String(itemPriceInput || '').replace(/[^0-9.]/g, '');
-    return Math.max(0, parseFloat(cleaned) || 0);
+    const cleaned = String(itemPriceInput || '').replace(/[^\d]/g, '');
+    return Math.max(0, parseInt(cleaned, 10) || 0);
   }, [itemPriceInput]);
 
+  const separateDeliveryFee = useMemo(() => {
+    if (!showSeparateDelivery) return 0;
+    const cleaned = String(deliveryFeeInput || '').replace(/[^\d]/g, '');
+    return Math.max(0, parseInt(cleaned, 10) || 0);
+  }, [showSeparateDelivery, deliveryFeeInput]);
+
   const pricing = useMemo(() => {
-    return calculatePricing(itemOnlyPrice, deliveryIncludedInPrice ? 0 : deliveryFeeInput);
-  }, [itemOnlyPrice, deliveryFeeInput, deliveryIncludedInPrice]);
+    return calculatePricing(itemOnlyPrice, separateDeliveryFee);
+  }, [itemOnlyPrice, separateDeliveryFee]);
 
   // Verified metrics derived exclusively from real transaction records (no fictional figures, no wallet balance)
   const metrics = useMemo(() => {
@@ -464,6 +476,11 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   };
 
   const handleVendorSignOut = async () => {
+    try {
+      window.localStorage.removeItem('relyvora_pending_onboarding_profile');
+    } catch {
+      // ignore storage errors
+    }
     await supabase.auth.signOut();
     setSessionEmail(null);
     setVendorStatus(null);
@@ -485,14 +502,15 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     setWhatsappNotice(null);
     try {
       const authHeaders = await getVendorAuthHeaders();
+      const hasSeparateDelivery = showSeparateDelivery && separateDeliveryFee > 0;
       const res = await fetch('/api/escrow/create-link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           itemName: itemName.trim(),
           itemPrice: itemOnlyPrice,
-          deliveryFee: pricing.deliveryFee,
-          deliveryIncludedInPrice,
+          deliveryFee: hasSeparateDelivery ? separateDeliveryFee : 0,
+          deliveryIncludedInPrice: !hasSeparateDelivery,
           deliveryType,
           buyerPhone: buyerPhone.trim() || null,
           buyerWhatsappConsent,
@@ -507,7 +525,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         setItemName('');
         setItemPriceInput('');
         setDeliveryFeeInput('');
-        setDeliveryIncludedInPrice(false);
+        setShowSeparateDelivery(false);
         setBuyerPhone('');
         setBuyerNotes('');
         if (json.whatsapp_error) {
@@ -982,7 +1000,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
           </nav>
 
           {/* Workspace Header Bar */}
-          <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="bg-surface border border-border rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
             <div className="space-y-1 min-w-0">
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="!text-xl sm:!text-2xl font-heading font-semibold text-main tracking-tight truncate">
@@ -990,53 +1008,56 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                     ? storeName
                     : sidebarItems.find((s) => s.id === activeSection)?.label || storeName}
                 </h1>
-                <span
-                  className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                    accountVerified
-                      ? 'bg-accent/10 text-accent border-accent/20'
-                      : 'bg-site text-muted border-border'
-                  }`}
-                >
-                  {accountVerified ? (
-                    <>
-                      <CheckCircle2 className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                      <span>Verified seller</span>
-                    </>
-                  ) : (
-                    <>
-                      <Clock className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
-                      <span>{gates.kycEnabled ? 'Verification required' : 'Account registered'}</span>
-                    </>
-                  )}
-                </span>
+                {activeSection === 'overview' && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
+                      accountVerified
+                        ? 'bg-accent/10 text-accent border-accent/20'
+                        : 'bg-site text-muted border-border'
+                    }`}
+                  >
+                    {accountVerified ? (
+                      <>
+                        <CheckCircle2 className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                        <span>Bank account linked</span>
+                      </>
+                    ) : (
+                      <>
+                        <Clock className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
+                        <span>{gates.kycEnabled ? 'Verification required' : 'Account registered'}</span>
+                      </>
+                    )}
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-muted truncate">
-                {sessionEmail}
-                {vendorStatus?.vendor?.settlementAccountMasked
-                  ? ` • Payout account ${vendorStatus.vendor.settlementAccountMasked}`
-                  : ''}
-              </p>
+              {activeSection === 'overview' && !accountVerified && (
+                <p className="text-xs text-muted">
+                  Complete verification to start creating buyer payment links.
+                </p>
+              )}
             </div>
 
-            <div className="flex items-center gap-2.5 shrink-0">
+            <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={refreshVendorPortal}
                 disabled={isLoading}
-                className="px-3 py-2.5 text-xs font-semibold text-main bg-site hover:bg-border/30 rounded-xl transition-colors inline-flex items-center gap-1.5 border border-border cursor-pointer"
+                className="px-3 py-2 text-xs font-semibold text-main bg-site hover:bg-border/30 rounded-xl transition-colors inline-flex items-center gap-1.5 border border-border cursor-pointer"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} aria-hidden="true" />
                 <span>Refresh</span>
               </button>
-              <button
-                type="button"
-                disabled={!gates.canCreateLinks}
-                onClick={() => navigateSection('links')}
-                className="px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold text-xs sm:text-sm inline-flex items-center gap-1.5 shadow-xs transition-opacity cursor-pointer disabled:cursor-not-allowed"
-              >
-                <Plus className="w-4 h-4" aria-hidden="true" />
-                <span>Create payment link</span>
-              </button>
+              {activeSection !== 'links' && (
+                <button
+                  type="button"
+                  disabled={!gates.canCreateLinks}
+                  onClick={() => navigateSection('links')}
+                  className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-accent hover:opacity-95 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity cursor-pointer disabled:cursor-not-allowed"
+                >
+                  <Plus className="w-4 h-4" aria-hidden="true" />
+                  <span>Create payment link</span>
+                </button>
+              )}
             </div>
           </div>
 
@@ -1076,7 +1097,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
 
                     {!accountVerified && gates.kycEnabled && (
                       <Link
-                        href="/vendor/onboarding?step=2"
+                        href="/vendor/onboarding"
                         className="shrink-0 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity"
                       >
                         <span>Continue verification</span>
@@ -1135,37 +1156,37 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
               )}
 
               {/* Verified Transaction Metrics (Zero wallets, zero fictional numbers, strict confirmed-only settlements) */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                <div className="bg-surface border border-border rounded-2xl p-5 space-y-1.5">
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                <div className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-1">
                   <p className="text-xs font-medium text-muted">Payments held</p>
-                  <p className="text-xl sm:text-2xl font-heading font-bold text-main tabular-nums">
+                  <p className="text-lg sm:text-2xl font-heading font-bold text-main tabular-nums">
                     {formatNaira(metrics.paymentsHeld)}
                   </p>
-                  <p className="text-[11px] text-muted">Funded orders awaiting delivery confirmation</p>
+                  <p className="text-[11px] text-muted leading-snug">Funded orders awaiting delivery</p>
                 </div>
 
-                <div className="bg-surface border border-border rounded-2xl p-5 space-y-1.5">
-                  <p className="text-xs font-medium text-muted">Confirmed seller settlements</p>
-                  <p className="text-xl sm:text-2xl font-heading font-bold text-accent tabular-nums">
+                <div className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">Total paid</p>
+                  <p className="text-lg sm:text-2xl font-heading font-bold text-accent tabular-nums">
                     {formatNaira(metrics.confirmedSettlements)}
                   </p>
-                  <p className="text-[11px] text-muted">Completed settlements only</p>
+                  <p className="text-[11px] text-muted leading-snug">Confirmed settlements only</p>
                 </div>
 
-                <div className="bg-surface border border-border rounded-2xl p-5 space-y-1.5">
+                <div className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-1">
                   <p className="text-xs font-medium text-muted">Active orders</p>
-                  <p className="text-xl sm:text-2xl font-heading font-bold text-main tabular-nums">
+                  <p className="text-lg sm:text-2xl font-heading font-bold text-main tabular-nums">
                     {metrics.activeOrders}
                   </p>
-                  <p className="text-[11px] text-muted">In-progress checkout, dispatch, or settlement</p>
+                  <p className="text-[11px] text-muted leading-snug">Checkout, dispatch, or payout</p>
                 </div>
 
-                <div className="bg-surface border border-border rounded-2xl p-5 space-y-1.5">
-                  <p className="text-xs font-medium text-muted">Orders requiring attention</p>
-                  <p className="text-xl sm:text-2xl font-heading font-bold text-main tabular-nums">
+                <div className="bg-surface border border-border rounded-2xl p-4 sm:p-5 space-y-1">
+                  <p className="text-xs font-medium text-muted">Needs attention</p>
+                  <p className="text-lg sm:text-2xl font-heading font-bold text-main tabular-nums">
                     {metrics.attentionOrders}
                   </p>
-                  <p className="text-[11px] text-muted">Awaiting dispatch, partial payment, or dispute</p>
+                  <p className="text-[11px] text-muted leading-snug">Dispatch, partial payment, or dispute</p>
                 </div>
               </div>
 
@@ -1311,7 +1332,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   </div>
                   {!accountVerified && gates.kycEnabled && (
                     <Link
-                      href="/vendor/onboarding?step=2"
+                      href="/vendor/onboarding"
                       className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold"
                     >
                       <span>Continue verification</span>
@@ -1328,7 +1349,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   >
                     <div className="space-y-1 border-b border-border pb-4">
                       <h2 className="!text-lg font-heading font-semibold text-main">
-                        New payment link
+                        Create payment link
                       </h2>
                       <p className="text-xs text-muted">
                         Enter the agreed order details. The buyer pays the 3% protection fee (minimum {formatNaira(MINIMUM_PROTECTION_FEE)}) on top.
@@ -1360,64 +1381,73 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
 
                       <div className="space-y-1">
                         <label htmlFor="pl-item-price" className="block text-xs font-semibold text-main">
-                          Agreed item price (₦) <span className="text-rose-600">*</span>
+                          Agreed order amount (₦) <span className="text-rose-600">*</span>
                         </label>
                         <div className="relative">
                           <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted font-bold text-sm">₦</span>
                           <input
                             id="pl-item-price"
-                            type="number"
-                            min="500"
-                            step="100"
+                            type="text"
+                            inputMode="numeric"
                             required
                             value={itemPriceInput}
-                            onChange={(e) => setItemPriceInput(e.target.value)}
-                            placeholder="45000"
+                            onChange={(e) => setItemPriceInput(formatAmountInput(e.target.value))}
+                            placeholder="45,000"
                             className="w-full bg-site border border-border rounded-xl pl-8 pr-3.5 py-2.5 text-sm font-semibold tabular-nums text-main placeholder:text-muted placeholder:font-normal focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
                           />
                         </div>
+                        <p className="text-[11px] text-muted">
+                          May already include delivery if agreed with the buyer.
+                        </p>
                       </div>
                     </div>
 
-                    {/* Delivery Charges */}
-                    <div className="bg-site border border-border rounded-xl p-4 space-y-3">
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-main">Delivery charges</span>
-                        <label className="inline-flex items-center gap-2 text-xs text-main cursor-pointer">
-                          <input
-                            type="checkbox"
-                            checked={deliveryIncludedInPrice}
-                            onChange={(e) => {
-                              const included = e.target.checked;
-                              setDeliveryIncludedInPrice(included);
-                              if (included) setDeliveryFeeInput('');
-                            }}
-                            className="h-4 w-4 rounded border-border text-accent focus:ring-accent cursor-pointer"
-                          />
-                          <span>Delivery already included in item price</span>
-                        </label>
+                    {/* Collapsed-by-default Optional Separate Delivery Charge */}
+                    {!showSeparateDelivery ? (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setShowSeparateDelivery(true)}
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline cursor-pointer py-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Add separate delivery charge (optional)</span>
+                        </button>
                       </div>
-                      {!deliveryIncludedInPrice && (
-                        <div>
-                          <label htmlFor="pl-delivery-fee" className="block text-[11px] font-medium text-muted mb-1">
-                            Separate agreed delivery fee (₦, optional)
+                    ) : (
+                      <div className="space-y-1.5 pt-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <label htmlFor="pl-delivery-fee" className="block text-xs font-semibold text-main">
+                            Separate delivery charge (₦)
                           </label>
-                          <div className="relative">
-                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted font-bold text-sm">₦</span>
-                            <input
-                              id="pl-delivery-fee"
-                              type="number"
-                              min="0"
-                              step="100"
-                              value={deliveryFeeInput}
-                              onChange={(e) => setDeliveryFeeInput(e.target.value)}
-                              placeholder="0 if free or no separate charge"
-                              className="w-full bg-surface border border-border rounded-xl pl-8 pr-3.5 py-2 text-sm tabular-nums text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
-                            />
-                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowSeparateDelivery(false);
+                              setDeliveryFeeInput('');
+                            }}
+                            className="text-xs font-medium text-muted hover:text-main cursor-pointer"
+                          >
+                            Remove
+                          </button>
                         </div>
-                      )}
-                    </div>
+                        <div className="relative">
+                          <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-muted font-bold text-sm">₦</span>
+                          <input
+                            id="pl-delivery-fee"
+                            type="text"
+                            inputMode="numeric"
+                            value={deliveryFeeInput}
+                            onChange={(e) => setDeliveryFeeInput(formatAmountInput(e.target.value))}
+                            placeholder="e.g. 2,500"
+                            className="w-full bg-site border border-border rounded-xl pl-8 pr-3.5 py-2.5 text-sm font-semibold tabular-nums text-main placeholder:text-muted placeholder:font-normal focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                          />
+                        </div>
+                        <p className="text-[11px] text-muted">
+                          Add only if delivery is not already included in the agreed order amount above.
+                        </p>
+                      </div>
+                    )}
 
                     {/* Dispatch Window */}
                     <div className="space-y-2">
@@ -1449,7 +1479,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                               : 'bg-site border-border text-muted hover:border-accent/40'
                           }`}
                         >
-                          <span className="font-semibold text-main block">Interstate waybill</span>
+                          <span className="font-semibold text-main block">Interstate delivery</span>
                           <span className="text-[11px] text-muted block mt-0.5">
                             7 calendar days dispatch deadline
                           </span>
@@ -1514,6 +1544,36 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                       )}
                     </div>
 
+                    {/* Mobile Payment Breakdown directly above submit button */}
+                    <div className="xl:hidden bg-site border border-border rounded-xl p-4 space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted">Agreed order amount</span>
+                        <span className="font-semibold text-main tabular-nums">{formatNaira(itemOnlyPrice)}</span>
+                      </div>
+                      {showSeparateDelivery && separateDeliveryFee > 0 && (
+                        <div className="flex items-center justify-between">
+                          <span className="text-muted">Separate delivery charge</span>
+                          <span className="font-semibold text-main tabular-nums">{formatNaira(separateDeliveryFee)}</span>
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between pt-1.5 border-t border-border/70">
+                        <span className="font-semibold text-main">Amount payable to seller</span>
+                        <span className="font-heading font-bold text-accent tabular-nums">
+                          {formatNaira(pricing.itemPrice)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="text-muted">Buyer protection fee (3%)</span>
+                        <span className="font-semibold text-main tabular-nums">+{formatNaira(pricing.protectionFee)}</span>
+                      </div>
+                      <div className="flex items-center justify-between pt-2 border-t border-border">
+                        <span className="font-semibold text-main text-sm">Total payable by buyer</span>
+                        <span className="font-heading font-bold text-base text-main tabular-nums">
+                          {formatNaira(pricing.totalAmount)}
+                        </span>
+                      </div>
+                    </div>
+
                     <button
                       type="submit"
                       disabled={isSubmittingLink || pricing.itemPrice <= 0}
@@ -1527,15 +1587,15 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                       ) : (
                         <>
                           <ShieldCheck className="w-4 h-4" aria-hidden="true" />
-                          <span>Generate payment link</span>
+                          <span>Create payment link</span>
                         </>
                       )}
                     </button>
                   </form>
 
-                  {/* Right Column: Live Breakdown Preview + Generated Link Result */}
-                  <div className="xl:col-span-5 space-y-5">
-                    <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-4">
+                  {/* Right Column: Sticky Desktop Breakdown Preview + Authoritative Link Result */}
+                  <div className="xl:col-span-5 space-y-5 xl:sticky xl:top-24">
+                    <div className="hidden xl:block bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-4">
                       <div className="flex items-center justify-between border-b border-border pb-3">
                         <h3 className="text-sm font-heading font-semibold text-main">
                           Payment breakdown
@@ -1545,20 +1605,18 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
 
                       <div className="space-y-2.5 text-xs">
                         <div className="flex items-center justify-between">
-                          <span className="text-muted">Item price</span>
+                          <span className="text-muted">Agreed order amount</span>
                           <span className="font-semibold text-main tabular-nums">{formatNaira(itemOnlyPrice)}</span>
                         </div>
 
-                        <div className="flex items-center justify-between">
-                          <span className="text-muted">Delivery charges</span>
-                          <span className="font-semibold text-main tabular-nums">
-                            {deliveryIncludedInPrice
-                              ? 'Included'
-                              : (pricing.deliveryFee ?? 0) > 0
-                                ? formatNaira(pricing.deliveryFee ?? 0)
-                                : '₦0'}
-                          </span>
-                        </div>
+                        {showSeparateDelivery && separateDeliveryFee > 0 && (
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted">Separate delivery charge</span>
+                            <span className="font-semibold text-main tabular-nums">
+                              {formatNaira(separateDeliveryFee)}
+                            </span>
+                          </div>
+                        )}
 
                         <div className="flex items-center justify-between pt-2 border-t border-border/70">
                           <span className="font-semibold text-main">Amount payable to seller</span>
@@ -1602,6 +1660,32 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                           <StatusBadge status={generatedTx.status} transaction={generatedTx} size="sm" />
                         </div>
 
+                        {/* Authoritative Server Breakdown Snapshot */}
+                        <div className="bg-surface border border-border rounded-xl p-3.5 space-y-1.5 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted">Order</span>
+                            <span className="font-semibold text-main truncate max-w-[200px]">{generatedTx.item_name}</span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted">Amount payable to seller</span>
+                            <span className="font-semibold text-accent tabular-nums">
+                              {formatNaira(Number(generatedTx.item_price || 0) + Number(generatedTx.delivery_fee || 0))}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between">
+                            <span className="text-muted">Buyer protection fee</span>
+                            <span className="font-medium text-main tabular-nums">
+                              +{formatNaira(Number(generatedTx.protection_fee || 0))}
+                            </span>
+                          </div>
+                          <div className="flex items-center justify-between pt-1.5 border-t border-border">
+                            <span className="font-semibold text-main">Buyer total</span>
+                            <span className="font-heading font-bold text-main tabular-nums">
+                              {formatNaira(Number(generatedTx.total_amount || 0))}
+                            </span>
+                          </div>
+                        </div>
+
                         {whatsappNotice && (
                           <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
                             {whatsappNotice}
@@ -1612,9 +1696,9 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                           <input
                             type="text"
                             readOnly
-                            aria-label="Generated buyer payment link"
+                            aria-label="Created buyer payment link"
                             value={getPayUrl(generatedTx.id)}
-                            className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main select-all"
+                            className="flex-1 bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main select-all min-w-0"
                           />
                           <button
                             type="button"
@@ -1659,7 +1743,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
             <div className="space-y-6">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="bg-surface border border-border rounded-2xl p-5 space-y-1.5">
-                  <p className="text-xs font-medium text-muted">Confirmed seller settlements</p>
+                  <p className="text-xs font-medium text-muted">Total paid</p>
                   <p className="text-2xl font-heading font-bold text-accent tabular-nums">
                     {formatNaira(metrics.confirmedSettlements)}
                   </p>
@@ -1773,9 +1857,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                 <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
                   <dt className="text-xs font-medium text-muted">Settlement bank account</dt>
                   <dd className="font-medium text-main">
-                    {payoutReady
-                      ? vendorStatus?.vendor?.settlementAccountMasked || 'Verified'
-                      : 'Not yet verified'}
+                    {payoutReady ? 'Bank account linked' : 'Not yet verified'}
                   </dd>
                 </div>
               </dl>
@@ -1783,7 +1865,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
               {!accountVerified && gates.kycEnabled && (
                 <div className="pt-2">
                   <Link
-                    href="/vendor/onboarding?step=2"
+                    href="/vendor/onboarding"
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold"
                   >
                     <span>Complete verification</span>

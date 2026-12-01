@@ -21,14 +21,27 @@ export async function GET(
   try {
     const { id } = await params;
     if (!id || typeof id !== 'string') {
-      return NextResponse.json({ success: false, error: 'Transaction ID is required' }, { status: 400 });
+      return NextResponse.json(
+        { success: false, code: 'INVALID_LINK', error: 'Payment link unavailable.' },
+        { status: 400 }
+      );
+    }
+
+    const cleanId = id.trim();
+    const isValidUuid =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cleanId);
+    if (!isValidUuid) {
+      return NextResponse.json(
+        { success: false, code: 'INVALID_LINK', error: 'Payment link unavailable.' },
+        { status: 404 }
+      );
     }
 
     const supabase = getServiceSupabase();
 
     const { data: tx, error } = await selectTransactionWithWhatsapp<any>(
       supabase,
-      id,
+      cleanId,
       `${SAFE_TRANSACTION_PUBLIC_COLUMNS}, buyer_phone, virtual_nuban_id, vendor_id`
     );
 
@@ -37,14 +50,24 @@ export async function GET(
         type: 'SYSTEM_FAILURE',
         severity: 'CRITICAL',
         title: 'Transaction GET Query Failed (Fail Closed)',
-        transactionId: id,
+        transactionId: cleanId,
         details: { error: error.message || String(error) },
       }).catch(() => {});
-      return NextResponse.json({ success: false, error: 'Transaction query failed' }, { status: 500 });
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'TEMPORARILY_UNAVAILABLE',
+          error: 'This payment link is temporarily unavailable. Please try again shortly.',
+        },
+        { status: 500 }
+      );
     }
 
     if (!tx) {
-      return NextResponse.json({ success: false, error: 'Transaction not found' }, { status: 404 });
+      return NextResponse.json(
+        { success: false, code: 'NOT_FOUND', error: 'Payment link unavailable.' },
+        { status: 404 }
+      );
     }
 
     const actor = await resolveOrderActor(request, tx, supabase);
@@ -256,6 +279,13 @@ export async function GET(
     });
   } catch (err: any) {
     console.error('Unhandled error in get-transaction:', err);
-    return NextResponse.json({ success: false, error: err.message || 'Internal Server Error' }, { status: 500 });
+    return NextResponse.json(
+      {
+        success: false,
+        code: 'TEMPORARILY_UNAVAILABLE',
+        error: 'This payment link is temporarily unavailable. Please try again shortly.',
+      },
+      { status: 500 }
+    );
   }
 }

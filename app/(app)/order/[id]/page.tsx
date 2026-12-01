@@ -1212,11 +1212,11 @@ function EscrowTrackerContent() {
     <div className="max-w-3xl mx-auto px-4 py-6 sm:py-8 space-y-6 w-full">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <Link
-          href="/vendor"
+          href={perspective === 'vendor' ? '/vendor' : '/'}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-main transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Seller Dashboard</span>
+          <span>{perspective === 'vendor' ? 'Seller Dashboard' : 'Return to Relyvora'}</span>
         </Link>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">

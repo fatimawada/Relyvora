@@ -111,7 +111,7 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     headline: 'Buy with confidence.',
     headlineAccent: 'Sell with peace of mind.',
     subline:
-      'A safer way to buy and sell online in Nigeria. Confirm payment before dispatch, inspect orders at delivery and use a six-digit release code to authorise payment.',
+      'Relyvora helps buyers and sellers trade online with greater confidence. Sellers confirm payment before dispatch, and buyers inspect their orders before authorising payment with a six-digit release code.',
     primaryCtaLabel: 'Create your seller account',
     primaryCtaHref: '/vendor/onboarding',
     secondaryCtaLabel: 'See how it works',
@@ -122,10 +122,10 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     senderSubtitle: 'Order payment notification',
     timestamp: '14:20',
     messageText: NG_PAYMENT_LINK_PREVIEW.bodyText,
-    footerText: NG_PAYMENT_LINK_PREVIEW.footerText || 'Secured by Relyvora Escrow',
+    footerText: NG_PAYMENT_LINK_PREVIEW.footerText || "Not expecting this? Tap 'Not my order.'",
     quickReplies: ['Continue', 'Not my order'],
-    urlButtonLabel: 'Open payment page',
-    caption: 'Illustrative example using fictional GadgetStore order details',
+    urlButtonLabel: 'Review and pay',
+    caption: 'Example message',
   },
   trustStrip: [
     {
@@ -177,7 +177,7 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
   comparison: {
     heading: 'Built for both sides of online commerce',
     subline:
-      'Whether you agree on an order over WhatsApp, Instagram, TikTok, or any other channel, both sides get clear rules before money moves.',
+      'Whether you agree on an order through online commerce, social commerce, or direct messaging, both sides get clear rules before money moves.',
     buyers: {
       badge: 'For buyers',
       title: 'Inspect your order before payment is authorised',

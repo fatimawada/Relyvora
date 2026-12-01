@@ -46,16 +46,14 @@ export const REGISTERED_PREVIEW_TEMPLATES = {
     bodyTemplate:
       'Hello. {{1}} has created a payment link on Relyvora for {{2}} (₦{{3}}). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.',
     /**
-     * Live Meta Graph API (`GET /v21.0/{WABA_ID}/message_templates`) approved footer text:
-     * "Not expecting this? Tap 'Not my order.'"
-     * (Note: `lib/whatsapp.ts` registry currently lists `Secured by Relyvora Escrow` in `footerText`,
-     * which is flagged in the discrepancy report while all frontend mockups remove "Secured by Relyvora").
+     * Authoritative live Meta Graph API (`GET /v21.0/{WABA_ID}/message_templates`)
+     * approved footer & button labels for `payment_link_v1` (id: 1842892273661107).
      */
     mockupFooterText: "Not expecting this? Tap 'Not my order.'",
     buttons: [
       { type: 'QUICK_REPLY' as const, text: 'Continue' },
       { type: 'QUICK_REPLY' as const, text: 'Not my order' },
-      { type: 'URL' as const, text: 'Open payment page' },
+      { type: 'URL' as const, text: 'Review and pay' },
     ],
   },
   order_dispatched_v1: {
@@ -64,7 +62,7 @@ export const REGISTERED_PREVIEW_TEMPLATES = {
     language: 'en' as const,
     bodyTemplate:
       'Good news: {{1}} marked your order {{2}} (Ref: {{3}}) as dispatched with {{4}}. Please inspect your package carefully on arrival before finalizing order handover on Relyvora.',
-    buttons: [{ type: 'URL' as const, text: 'Track Order' }],
+    buttons: [{ type: 'URL' as const, text: 'View Order' }],
   },
   payout_cooling_notice_v1: {
     name: 'payout_cooling_notice_v1' as const,
