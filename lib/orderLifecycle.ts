@@ -11,6 +11,7 @@ import {
   getAnchorRevenueAccountId,
 } from '@/lib/anchor';
 import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
+import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { SAFE_TRANSACTION_PUBLIC_COLUMNS } from '@/lib/transactionSelect';
 import { recordCompletedOrderAndEvaluateTier } from '@/lib/vendorTiers';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -307,8 +308,8 @@ export async function executeReleaseSettlementLegs(params: {
   let leg1TransferId = params.existingVendorTransferId || null;
   let leg1Status = 'COMPLETED';
 
-  // LEG 1: Vendor Payout (skipped if already VENDOR_PAID with transfer ID)
-  if (!leg1TransferId && params.existingStatus !== 'VENDOR_PAID' && params.existingStatus !== 'RELEASED') {
+  // LEG 1: Vendor Payout (only skipped once DB status moved to VENDOR_PAID or RELEASED)
+  if (params.existingStatus !== 'VENDOR_PAID' && params.existingStatus !== 'RELEASED') {
     const vendorAcc = params.vendorAnchorAccountId?.trim() || null;
     if (params.isLive && (!vendorAcc || vendorAcc === revenueAccountId)) {
       await sendSystemAlert({
@@ -341,10 +342,31 @@ export async function executeReleaseSettlementLegs(params: {
       supabaseClient: supabase,
     });
 
-    if (!leg1Exec.success || !leg1Exec.transferId) {
+    if (leg1Exec.transferId && leg1Exec.intentStatus === 'ACCEPTED_PENDING') {
       await updateTransactionStrict(
         params.transactionId,
         {
+          anchor_vendor_transfer_id: leg1Exec.transferId,
+          transfer_status: 'ACCEPTED_PENDING',
+          settlement_failure_reason: null,
+        },
+        supabase
+      );
+      return {
+        success: false,
+        statusCode: 202,
+        status: 'RELEASING',
+        vendorTransferId: leg1Exec.transferId,
+        transferStatus: 'ACCEPTED_PENDING',
+        warning: 'Vendor payout transfer accepted by provider (PENDING). Settlement finalization awaits provider confirmation.',
+      };
+    }
+
+    if (!leg1Exec.success || leg1Exec.intentStatus !== 'COMPLETED' || !leg1Exec.transferId) {
+      await updateTransactionStrict(
+        params.transactionId,
+        {
+          ...(leg1Exec.transferId ? { anchor_vendor_transfer_id: leg1Exec.transferId } : {}),
           transfer_status: leg1Exec.intentStatus,
           settlement_failure_reason: leg1Exec.error || 'Leg 1 vendor payout transfer failed',
         },
@@ -353,7 +375,7 @@ export async function executeReleaseSettlementLegs(params: {
       await sendSystemAlert({
         type: 'PAYOUT_FAILURE',
         severity: 'CRITICAL',
-        title: 'Anchor Settlement Leg 1 Failure (Vendor Payout)',
+        title: `Anchor Settlement Leg 1 ${leg1Exec.intentStatus} (Vendor Payout)`,
         transactionId: params.transactionId,
         vendorHandle: params.vendorHandle || undefined,
         details: {
@@ -367,6 +389,7 @@ export async function executeReleaseSettlementLegs(params: {
         success: false,
         statusCode: 502,
         status: 'RELEASING',
+        vendorTransferId: leg1Exec.transferId,
         transferStatus: leg1Exec.intentStatus,
         error: `Vendor payout transfer ${leg1Exec.intentStatus}: ${leg1Exec.error || 'Anchor error'}`,
       };
@@ -403,7 +426,7 @@ export async function executeReleaseSettlementLegs(params: {
   let leg2Status = 'COMPLETED';
   let finalStepRes: any = null;
 
-  if (!leg2TransferId && params.existingStatus !== 'RELEASED') {
+  if (params.existingStatus !== 'RELEASED') {
     const leg2Exec = await executeWithDurableTransferIntent({
       transactionId: params.transactionId,
       legType: 'PLATFORM_FEE',
@@ -418,10 +441,33 @@ export async function executeReleaseSettlementLegs(params: {
       supabaseClient: supabase,
     });
 
-    if (!leg2Exec.success || !leg2Exec.transferId) {
+    if (leg2Exec.transferId && leg2Exec.intentStatus === 'ACCEPTED_PENDING') {
       await updateTransactionStrict(
         params.transactionId,
         {
+          anchor_fee_transfer_id: leg2Exec.transferId,
+          fee_transfer_status: 'ACCEPTED_PENDING',
+          settlement_failure_reason: null,
+        },
+        supabase
+      );
+      return {
+        success: false,
+        statusCode: 202,
+        status: 'VENDOR_PAID',
+        vendorTransferId: leg1TransferId || undefined,
+        feeTransferId: leg2Exec.transferId,
+        transferStatus: leg1Status,
+        feeTransferStatus: 'ACCEPTED_PENDING',
+        warning: 'Vendor payout completed; platform fee transfer accepted in PENDING state awaiting confirmation.',
+      };
+    }
+
+    if (!leg2Exec.success || leg2Exec.intentStatus !== 'COMPLETED' || !leg2Exec.transferId) {
+      await updateTransactionStrict(
+        params.transactionId,
+        {
+          ...(leg2Exec.transferId ? { anchor_fee_transfer_id: leg2Exec.transferId } : {}),
           fee_transfer_status: leg2Exec.intentStatus,
           settlement_failure_reason: leg2Exec.error || 'Leg 2 fee revenue transfer failed',
         },
@@ -430,7 +476,7 @@ export async function executeReleaseSettlementLegs(params: {
       await sendSystemAlert({
         type: 'PAYOUT_FAILURE',
         severity: 'CRITICAL',
-        title: 'Anchor Settlement Leg 2 Failure (Fee Revenue)',
+        title: `Anchor Settlement Leg 2 ${leg2Exec.intentStatus} (Fee Revenue)`,
         transactionId: params.transactionId,
         vendorHandle: params.vendorHandle || undefined,
         details: {
@@ -447,6 +493,7 @@ export async function executeReleaseSettlementLegs(params: {
         statusCode: 200,
         status: 'VENDOR_PAID',
         vendorTransferId: leg1TransferId || undefined,
+        feeTransferId: leg2Exec.transferId,
         transferStatus: leg1Status,
         feeTransferStatus: leg2Exec.intentStatus,
         warning: 'Vendor payout leg processed. Platform revenue leg pending retry.',
@@ -534,6 +581,7 @@ export async function settleEligibleCoolingOrders(
     .lte('payout_available_at', nowIso)
     .eq('review_hold', false)
     .eq('order_blocked', false)
+    .eq('legal_hold', false)
     .limit(50);
 
   if (selErr) {
@@ -546,6 +594,21 @@ export async function settleEligibleCoolingOrders(
 
   for (const row of candidates || []) {
     checked++;
+    const liveGate = await evaluateLivePaymentGateServer({
+      vendorId: row.vendor_id,
+      requireVendorKyc: Boolean(row.vendor_id),
+      supabaseClient: supabase,
+    });
+    if (!liveGate.allowed) {
+      failed++;
+      logWarn('COOLING_SETTLE_GATE_BLOCKED', {
+        transactionId: row.id,
+        code: liveGate.code,
+        error: liveGate.error,
+      });
+      continue;
+    }
+
     const { data: prep, error: prepErr } = await supabase.rpc('rpc_auto_settle_after_cooling', {
       p_transaction_id: row.id,
     });
@@ -590,7 +653,7 @@ export async function retryStuckSettlementLegs(
 
   const { data: stuckRows, error: stuckErr } = await supabase
     .from('transactions')
-    .select('*, vendors(id, anchor_deposit_account_id)')
+    .select('*, vendors(id, anchor_deposit_account_id, kyc_status, is_suspended)')
     .in('status', ['RELEASING', 'VENDOR_PAID'])
     .lt('updated_at', cutoffIso)
     .limit(50);
@@ -613,7 +676,24 @@ export async function retryStuckSettlementLegs(
   for (const tx of stuckRows || []) {
     checked++;
     try {
-      const vendorAcc = (tx.vendors as any)?.anchor_deposit_account_id;
+      const vendorMeta = tx.vendors as any;
+      const liveGate = await evaluateLivePaymentGateServer({
+        vendorId: tx.vendor_id,
+        vendor: vendorMeta && typeof vendorMeta.kyc_status === 'string' ? vendorMeta : undefined,
+        requireVendorKyc: Boolean(tx.vendor_id),
+        supabaseClient: supabase,
+      });
+      if (!liveGate.allowed) {
+        failed++;
+        logWarn('STUCK_SETTLEMENT_GATE_BLOCKED', {
+          transactionId: tx.id,
+          code: liveGate.code,
+          error: liveGate.error,
+        });
+        continue;
+      }
+
+      const vendorAcc = vendorMeta?.anchor_deposit_account_id;
       const total = Number(tx.total_amount) || 0;
       const feeAmt = Number(tx.protection_fee) || 500;
       const vendorAmt = Math.max(0, total - feeAmt);
@@ -741,10 +821,44 @@ export async function executeBuyerOrderRefund(params: {
     supabaseClient: supabase,
   });
 
-  if (!refundExec.success || !refundExec.transferId) {
+  if (refundExec.transferId && refundExec.intentStatus === 'ACCEPTED_PENDING') {
+    const pendingPatch: Record<string, any> = {
+      updated_at: new Date().toISOString(),
+      refund_transfer_status: 'ACCEPTED_PENDING',
+    };
+    if (params.reasonTag === 'EXCESS_DEPOSIT_REFUND' || params.reasonTag === 'LATE_DEPOSIT_REFUND') {
+      pendingPatch.excess_refund_amount = amt;
+      pendingPatch.excess_refund_transfer_id = refundExec.transferId;
+    } else {
+      pendingPatch.refund_transfer_id = refundExec.transferId;
+    }
+    await updateTransactionStrict(params.tx.id, pendingPatch, supabase);
+    return {
+      success: false,
+      statusCode: 202,
+      transferId: refundExec.transferId,
+      error: 'Buyer refund transfer accepted by provider (PENDING). Refund finalization awaits confirmation.',
+    };
+  }
+
+  if (!refundExec.success || refundExec.intentStatus !== 'COMPLETED' || !refundExec.transferId) {
+    await updateTransactionStrict(
+      params.tx.id,
+      {
+        updated_at: new Date().toISOString(),
+        refund_transfer_status: refundExec.intentStatus,
+        ...(refundExec.transferId
+          ? params.reasonTag === 'EXCESS_DEPOSIT_REFUND' || params.reasonTag === 'LATE_DEPOSIT_REFUND'
+            ? { excess_refund_transfer_id: refundExec.transferId }
+            : { refund_transfer_id: refundExec.transferId }
+          : {}),
+      },
+      supabase
+    );
     logWarn('BUYER_REFUND_TRANSFER_FAILED', {
       transactionId: params.tx.id,
       reasonTag: params.reasonTag,
+      intentStatus: refundExec.intentStatus,
       error: refundExec.error,
     });
     return {

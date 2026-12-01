@@ -113,7 +113,10 @@ export async function POST(request: NextRequest) {
     } = prepResult;
 
     const confirmAction =
-      resolutionAction === 'FULL_REFUND_BUYER' || resolutionAction === 'FULL_REFUND' || resolutionAction === 'REFUND'
+      resolutionAction === 'FULL_REFUND_BUYER' ||
+      resolutionAction === 'FULL_REFUND_INCL_FEE' ||
+      resolutionAction === 'FULL_REFUND' ||
+      resolutionAction === 'REFUND'
         ? 'REFUND'
         : resolutionAction === 'FULL_PAYOUT_VENDOR' || resolutionAction === 'FULL_RELEASE' || resolutionAction === 'RELEASE'
           ? 'RELEASE'
@@ -147,7 +150,18 @@ export async function POST(request: NextRequest) {
     const fboAccountId = getAnchorFboAccountId();
     const revenueAccountId = getAnchorRevenueAccountId();
 
-    if (buyerAmt > 0 && !refundTransferId) {
+    const { data: currentTxLegs } = await supabase
+      .from('transactions')
+      .select('refund_transfer_status, transfer_status, fee_transfer_status')
+      .eq('id', transactionId)
+      .maybeSingle();
+
+    const pendingConfirmationLegs: string[] = [];
+    const refundAlreadyCompleted = Boolean(refundTransferId) && currentTxLegs?.refund_transfer_status === 'COMPLETED';
+    const payoutAlreadyCompleted = Boolean(payoutTransferId) && currentTxLegs?.transfer_status === 'COMPLETED';
+    const feeAlreadyCompleted = Boolean(feeTransferId) && currentTxLegs?.fee_transfer_status === 'COMPLETED';
+
+    if (buyerAmt > 0 && !refundAlreadyCompleted) {
       const { data: txForRefund } = await supabase
         .from('transactions')
         .select('*')
@@ -213,36 +227,46 @@ export async function POST(request: NextRequest) {
         supabaseClient: supabase,
       });
 
-      if (!refundExec.success || !refundExec.transferId) {
+      if (refundExec.transferId && refundExec.intentStatus === 'ACCEPTED_PENDING') {
+        refundTransferId = refundExec.transferId;
+        pendingConfirmationLegs.push('refund');
+        await supabase
+          .from('transactions')
+          .update({
+            refund_transfer_id: refundTransferId,
+            refund_transfer_status: 'ACCEPTED_PENDING',
+          })
+          .eq('id', transactionId);
+      } else if (!refundExec.success || refundExec.intentStatus !== 'COMPLETED' || !refundExec.transferId) {
         return NextResponse.json({
           success: false,
           status: 'RESOLVING',
           transferStatus: refundExec.intentStatus,
           error: `Buyer refund transfer ${refundExec.intentStatus}: ${refundExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
-          completedLegs: { refund: false, payout: Boolean(payoutTransferId), fee: Boolean(feeTransferId) },
+          completedLegs: { refund: false, payout: payoutAlreadyCompleted, fee: feeAlreadyCompleted },
         }, { status: 502 });
-      }
+      } else {
+        refundTransferId = refundExec.transferId;
 
-      refundTransferId = refundExec.transferId;
-
-      const { error: rfUpdErr } = await supabase
-        .from('transactions')
-        .update({
-          refund_transfer_id: refundTransferId,
-          refund_transfer_status: refundExec.intentStatus,
-        })
-        .eq('id', transactionId);
-      if (rfUpdErr) {
-        return NextResponse.json(
-          { success: false, error: `Failed saving refund transfer reference: ${rfUpdErr.message}` },
-          { status: 500 }
-        );
+        const { error: rfUpdErr } = await supabase
+          .from('transactions')
+          .update({
+            refund_transfer_id: refundTransferId,
+            refund_transfer_status: refundExec.intentStatus,
+          })
+          .eq('id', transactionId);
+        if (rfUpdErr) {
+          return NextResponse.json(
+            { success: false, error: `Failed saving refund transfer reference: ${rfUpdErr.message}` },
+            { status: 500 }
+          );
+        }
       }
     }
 
-    // 3b. Execute Vendor Payout Leg (if vendorAmt > 0 and not already executed)
+    // 3b. Execute Vendor Payout Leg (if vendorAmt > 0 and not already COMPLETED)
     // CRITICAL SAFETY: NEVER substitute RELYVORA_REVENUE_ACCOUNT_ID for a missing seller payout account!
-    if (vendorAmt > 0 && !payoutTransferId) {
+    if (vendorAmt > 0 && !payoutAlreadyCompleted) {
       const vendorIdempotencyKey = `dispute_payout_${transactionId}`;
       const { data: txWithVendor, error: vFetchErr } = await supabase
         .from('transactions')
@@ -301,35 +325,49 @@ export async function POST(request: NextRequest) {
         supabaseClient: supabase,
       });
 
-      if (!payoutExec.success || !payoutExec.transferId) {
+      if (payoutExec.transferId && payoutExec.intentStatus === 'ACCEPTED_PENDING') {
+        payoutTransferId = payoutExec.transferId;
+        pendingConfirmationLegs.push('payout');
+        await supabase
+          .from('transactions')
+          .update({
+            payout_transfer_id: payoutTransferId,
+            transfer_status: 'ACCEPTED_PENDING',
+          })
+          .eq('id', transactionId);
+      } else if (!payoutExec.success || payoutExec.intentStatus !== 'COMPLETED' || !payoutExec.transferId) {
         return NextResponse.json({
           success: false,
           status: 'RESOLVING',
           transferStatus: payoutExec.intentStatus,
           error: `Vendor payout transfer ${payoutExec.intentStatus}: ${payoutExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
-          completedLegs: { refund: Boolean(refundTransferId), payout: false, fee: Boolean(feeTransferId) },
+          completedLegs: {
+            refund: buyerAmt <= 0 || refundAlreadyCompleted || (!pendingConfirmationLegs.includes('refund') && Boolean(refundTransferId)),
+            payout: false,
+            fee: feeAlreadyCompleted,
+          },
         }, { status: 502 });
-      }
+      } else {
+        payoutTransferId = payoutExec.transferId;
 
-      payoutTransferId = payoutExec.transferId;
-
-      const { error: poUpdErr } = await supabase
-        .from('transactions')
-        .update({
-          payout_transfer_id: payoutTransferId,
-          transfer_status: payoutExec.intentStatus,
-        })
-        .eq('id', transactionId);
-      if (poUpdErr) {
-        return NextResponse.json(
-          { success: false, error: `Failed saving payout transfer reference: ${poUpdErr.message}` },
-          { status: 500 }
-        );
+        const { error: poUpdErr } = await supabase
+          .from('transactions')
+          .update({
+            payout_transfer_id: payoutTransferId,
+            transfer_status: payoutExec.intentStatus,
+          })
+          .eq('id', transactionId);
+        if (poUpdErr) {
+          return NextResponse.json(
+            { success: false, error: `Failed saving payout transfer reference: ${poUpdErr.message}` },
+            { status: 500 }
+          );
+        }
       }
     }
 
-    // 3c. Execute Retained Protection Fee Leg (if feeAmt > 0 and not already transferred)
-    if (feeAmt > 0 && !feeTransferId) {
+    // 3c. Execute Retained Protection Fee Leg (if feeAmt > 0 and not already COMPLETED)
+    if (feeAmt > 0 && !feeAlreadyCompleted) {
       const feeIdempotencyKey = `dispute_fee_${transactionId}`;
       const feeExec = await executeWithDurableTransferIntent({
         transactionId,
@@ -345,32 +383,63 @@ export async function POST(request: NextRequest) {
         supabaseClient: supabase,
       });
 
-      if (!feeExec.success || !feeExec.transferId) {
+      if (feeExec.transferId && feeExec.intentStatus === 'ACCEPTED_PENDING') {
+        feeTransferId = feeExec.transferId;
+        pendingConfirmationLegs.push('fee');
+        await supabase
+          .from('transactions')
+          .update({
+            anchor_fee_transfer_id: feeTransferId,
+            fee_transfer_status: 'ACCEPTED_PENDING',
+          })
+          .eq('id', transactionId);
+      } else if (!feeExec.success || feeExec.intentStatus !== 'COMPLETED' || !feeExec.transferId) {
         return NextResponse.json({
           success: false,
           status: 'RESOLVING',
           transferStatus: feeExec.intentStatus,
           error: `Platform fee transfer ${feeExec.intentStatus}: ${feeExec.error || 'Anchor transfer error'}. Transaction remains in RESOLVING state.`,
-          completedLegs: { refund: Boolean(refundTransferId), payout: Boolean(payoutTransferId), fee: false },
+          completedLegs: {
+            refund: buyerAmt <= 0 || Boolean(refundTransferId),
+            payout: vendorAmt <= 0 || Boolean(payoutTransferId),
+            fee: false,
+          },
         }, { status: 502 });
-      }
+      } else {
+        feeTransferId = feeExec.transferId;
 
-      feeTransferId = feeExec.transferId;
-
-      const { error: feeUpdErr } = await supabase
-        .from('transactions')
-        .update({
-          anchor_fee_transfer_id: feeTransferId,
-          fee_transfer_status: feeExec.intentStatus,
-          retained_fee_transferred: true,
-        })
-        .eq('id', transactionId);
-      if (feeUpdErr) {
-        return NextResponse.json(
-          { success: false, error: `Failed saving fee transfer reference: ${feeUpdErr.message}` },
-          { status: 500 }
-        );
+        const { error: feeUpdErr } = await supabase
+          .from('transactions')
+          .update({
+            anchor_fee_transfer_id: feeTransferId,
+            fee_transfer_status: feeExec.intentStatus,
+            retained_fee_transferred: true,
+          })
+          .eq('id', transactionId);
+        if (feeUpdErr) {
+          return NextResponse.json(
+            { success: false, error: `Failed saving fee transfer reference: ${feeUpdErr.message}` },
+            { status: 500 }
+          );
+        }
       }
+    }
+
+    if (pendingConfirmationLegs.length > 0) {
+      return NextResponse.json(
+        {
+          success: false,
+          pendingConfirmation: true,
+          status: 'RESOLVING',
+          pendingLegs: pendingConfirmationLegs,
+          refundTransferId,
+          payoutTransferId,
+          feeTransferId,
+          message:
+            'One or more resolution transfers were accepted by Anchor in PENDING state. Transaction remains in RESOLVING until confirmed COMPLETED.',
+        },
+        { status: 202 }
+      );
     }
 
     // 4. PHASE 3: FINALIZE DISPUTE RESOLUTION (Atomic Postgres RPC)

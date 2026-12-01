@@ -158,7 +158,13 @@ export async function POST(request: NextRequest) {
 
     if (!refundRes.success) {
       return NextResponse.json(
-        { success: false, error: refundRes.error, requiresVerifiedRefundAccount: true },
+        {
+          success: false,
+          pendingConfirmation: refundRes.statusCode === 202,
+          refundTransferId: refundRes.transferId || null,
+          error: refundRes.error,
+          requiresVerifiedRefundAccount: refundRes.statusCode === 422,
+        },
         { status: refundRes.statusCode }
       );
     }
@@ -178,14 +184,24 @@ export async function POST(request: NextRequest) {
         sandboxPrefix: 'sandbox_cancel_fee',
         supabaseClient: supabase,
       });
-      if (!feeExec.success || !feeExec.transferId) {
+      if (!feeExec.success || feeExec.intentStatus !== 'COMPLETED' || !feeExec.transferId) {
+        await updateTransactionStrict(
+          tx.id,
+          {
+            ...(feeExec.transferId ? { anchor_fee_transfer_id: feeExec.transferId } : {}),
+            fee_transfer_status: feeExec.intentStatus,
+          },
+          supabase
+        );
         return NextResponse.json(
           {
             success: false,
-            error: `Buyer refund completed, but retained fee transfer failed: ${feeExec.error}`,
+            pendingConfirmation: feeExec.intentStatus === 'ACCEPTED_PENDING',
+            error: `Buyer refund processed, but retained fee transfer is ${feeExec.intentStatus}: ${feeExec.error || 'pending confirmation'}`,
             refundTransferId: refundRes.transferId,
+            feeTransferId: feeExec.transferId || null,
           },
-          { status: 502 }
+          { status: feeExec.intentStatus === 'ACCEPTED_PENDING' ? 202 : 502 }
         );
       }
       feeTransferId = feeExec.transferId;

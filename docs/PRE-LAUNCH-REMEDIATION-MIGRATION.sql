@@ -31,9 +31,11 @@ CREATE TABLE IF NOT EXISTS public.policy_versions (
     effective_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     summary TEXT NOT NULL,
     content_hash TEXT,
+    publication_status TEXT NOT NULL DEFAULT 'DRAFT_PENDING_FOUNDER_APPROVAL',
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     PRIMARY KEY (policy_type, version)
 );
+ALTER TABLE public.policy_versions ADD COLUMN IF NOT EXISTS publication_status TEXT NOT NULL DEFAULT 'DRAFT_PENDING_FOUNDER_APPROVAL';
 
 CREATE TABLE IF NOT EXISTS public.legal_consent_log (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -76,6 +78,11 @@ ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS refund_transfer_status 
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS support_complaint_notes TEXT;
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS support_complaint_logged_at TIMESTAMPTZ;
 ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS settlement_failure_reason TEXT;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS legal_hold BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS legal_hold_reason TEXT;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS dispute_extension_count INT NOT NULL DEFAULT 0;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS dispute_extension_reason TEXT;
+ALTER TABLE public.transactions ADD COLUMN IF NOT EXISTS dispute_extended_at TIMESTAMPTZ;
 
 -- 5. Make admin_audit_log append-only / immutable (Phase G)
 DROP TRIGGER IF EXISTS trg_prevent_admin_audit_mutation ON public.admin_audit_log;
@@ -99,14 +106,21 @@ CREATE TRIGGER trg_prevent_legal_consent_truncate
     BEFORE TRUNCATE ON public.legal_consent_log
     FOR EACH STATEMENT EXECUTE FUNCTION public.prevent_ledger_modification();
 
--- 6. Seed Policy Versions & Updated Runtime Configuration (Phases C, D, F)
-INSERT INTO public.policy_versions (policy_type, version, summary)
+-- 6. Seed Policy Versions (Published Baseline + Pending Drafts) & Updated Runtime Configuration (Phases C, D, F)
+INSERT INTO public.policy_versions (policy_type, version, summary, content_hash, publication_status)
 VALUES
-    ('terms', '2026-11-v2', 'Pre-launch baseline Terms of Service aligned pending founder/legal publication'),
-    ('privacy', '2026-11-v2', 'Pre-launch baseline Privacy Notice aligned pending founder/legal publication'),
-    ('disputes', '2026-11-v2', 'Pre-launch Dispute & Refund schedule pending founder/legal publication'),
-    ('prohibited_items', '2026-11-v2', 'Pre-launch Prohibited Items schedule')
-ON CONFLICT (policy_type, version) DO NOTHING;
+    ('terms', '2026-11-v1', 'Currently displayed Terms of Service at /terms (pre-remediation copy)', 'f7caaafa8517083b344859792b550026267822c9b9fc4d6072bd0ba8713ca26b', 'PUBLISHED'),
+    ('privacy', '2026-11-v1', 'Currently displayed Privacy Policy at /privacy (pre-remediation copy)', '1421574604199561b8a86dfe36989a290c8aef3dd291c09cc9fd3fe80b560a9b', 'PUBLISHED'),
+    ('disputes', '2026-11-v1', 'Currently displayed Dispute Policy at /disputes (pre-remediation copy)', 'd093a16617bb1c0ee9c5a4ebc794c345830f80e58daa083d2bd56ed9909f888b', 'PUBLISHED'),
+    ('prohibited_items', '2026-11-v1', 'Currently displayed Prohibited Items Policy at /prohibited-items (pre-remediation copy)', 'c887dd801a602a42d6945882f203e05193e05363a48996770c3073a10535b076', 'PUBLISHED'),
+    ('terms', '2026-11-v2', 'Draft Terms of Service revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('privacy', '2026-11-v2', 'Draft Privacy Policy revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('disputes', '2026-11-v2', 'Draft Dispute Policy revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('prohibited_items', '2026-11-v2', 'Draft Prohibited Items revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL')
+ON CONFLICT (policy_type, version) DO UPDATE SET
+    summary = EXCLUDED.summary,
+    content_hash = COALESCE(EXCLUDED.content_hash, public.policy_versions.content_hash),
+    publication_status = EXCLUDED.publication_status;
 
 INSERT INTO public.system_settings (key, value, description)
 VALUES
@@ -117,8 +131,8 @@ VALUES
     ),
     (
         'refund_fee_rules_config',
-        '{"policy_version": "2026-11-v2", "retain_fee_on_dispute_refund": true, "refund_fee_on_relyvora_error": true, "refund_fee_on_vendor_cancel": true, "deduct_fee_from_vendor_partial": false}'::jsonb,
-        'Configurable, versioned protection fee refund rules (pending final founder/consumer-protection approval)'
+        '{"policy_version": "2026-11-v1", "retain_fee_on_dispute_refund": true, "refund_fee_on_relyvora_error": true, "refund_fee_on_vendor_cancel": true, "deduct_fee_from_vendor_partial": false}'::jsonb,
+        'Configurable, versioned protection fee refund rules (baseline 2026-11-v1; pending final founder/consumer-protection approval)'
     ),
     (
         'delivery_window_config',
@@ -202,6 +216,14 @@ BEGIN
         RETURN jsonb_build_object(
             'success', false,
             'error', COALESCE(v_tx.review_hold_reason, 'Transaction is on manual risk review hold. Admin clearance required before payout.'),
+            'status_code', 423
+        );
+    END IF;
+
+    IF COALESCE(v_tx.legal_hold, false) THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'error', COALESCE(v_tx.legal_hold_reason, 'Transaction is on compliance/legal hold. Payout blocked.'),
             'status_code', 423
         );
     END IF;
@@ -430,8 +452,8 @@ BEGIN
         RETURN jsonb_build_object('success', false, 'cooling_active', true, 'payout_available_at', v_tx.payout_available_at, 'error', 'Cooling hold period has not elapsed yet.', 'status_code', 202);
     END IF;
 
-    IF COALESCE(v_tx.order_blocked, false) OR COALESCE(v_tx.review_hold, false) THEN
-        RETURN jsonb_build_object('success', false, 'error', 'Transaction is under risk hold or blocked.', 'status_code', 423);
+    IF COALESCE(v_tx.order_blocked, false) OR COALESCE(v_tx.review_hold, false) OR COALESCE(v_tx.legal_hold, false) THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Transaction is under risk, legal, or compliance hold.', 'status_code', 423);
     END IF;
 
     IF v_tx.anchor_deposit_id IS NULL OR v_tx.amount_paid < v_tx.total_amount THEN
@@ -553,6 +575,9 @@ END;
 $$;
 
 -- 10. Updated RPC: Prepare Dispute Resolution (Supports Scenario 6 Overdue Dispatch & Evidence-Backed Scenario 5)
+-- Drop legacy 8-parameter overload first to prevent PostgREST PGRST203 overload ambiguity
+DROP FUNCTION IF EXISTS public.rpc_admin_prepare_dispute_resolution(UUID, INT, TEXT, TEXT, TEXT, BOOLEAN, NUMERIC, NUMERIC);
+
 CREATE OR REPLACE FUNCTION public.rpc_admin_prepare_dispute_resolution(
     p_transaction_id UUID,
     p_scenario_number INT,
@@ -805,6 +830,9 @@ END;
 $$;
 
 -- 11. Updated RPC: Finalize Dispute Resolution With Confirmed Fee Transfer ID
+-- Drop legacy 14-parameter overload first to prevent PostgREST PGRST203 overload ambiguity
+DROP FUNCTION IF EXISTS public.rpc_admin_finalize_dispute_resolution(UUID, INT, TEXT, TEXT, NUMERIC, NUMERIC, NUMERIC, TEXT, TEXT, TEXT, TEXT, TEXT, BOOLEAN, TEXT);
+
 CREATE OR REPLACE FUNCTION public.rpc_admin_finalize_dispute_resolution(
     p_transaction_id UUID,
     p_scenario_number INT,

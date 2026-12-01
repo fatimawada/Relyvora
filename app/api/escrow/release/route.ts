@@ -323,9 +323,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         {
           success: false,
+          pendingConfirmation: settlementRes.statusCode === 202,
           status: settlementRes.status,
+          vendorTransferId: settlementRes.vendorTransferId || null,
+          feeTransferId: settlementRes.feeTransferId || null,
           transferStatus: settlementRes.transferStatus || null,
-          error: settlementRes.error || 'Settlement transfer failed.',
+          feeTransferStatus: settlementRes.feeTransferStatus || null,
+          warning: settlementRes.warning || null,
+          error: settlementRes.error || settlementRes.warning || 'Settlement transfer failed.',
         },
         { status: settlementRes.statusCode || 502 }
       );

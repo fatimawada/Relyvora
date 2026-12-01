@@ -512,18 +512,19 @@ export function isPhoneAllowedByStagingList(
   e164Phone: string,
   env: Record<string, string | undefined> = process.env
 ): boolean {
+  const normalizedPhone = normalizeWhatsappPhone(e164Phone) || e164Phone;
   const mode = (env.PAYMENTS_MODE || 'sandbox').toLowerCase().trim();
   const launchStatus = getLaunchStatus();
-  const policy = evaluateWhatsappRecipientPolicy(e164Phone, env);
+  const policy = evaluateWhatsappRecipientPolicy(normalizedPhone, env);
 
   // In sandbox mode, ONLY numbers explicitly present in WHATSAPP_ALLOWED_RECIPIENTS can receive test WhatsApp messages.
   if (mode !== 'live') {
-    return policy.status.state === 'enforced' && policy.status.allowedNumbers.includes(e164Phone);
+    return policy.status.state === 'enforced' && policy.status.allowedNumbers.includes(normalizedPhone);
   }
 
   // Gate 3: Live WhatsApp to real buyers requires BOTH PAYMENTS_MODE=live AND LAUNCH_STATUS=live.
   if (launchStatus !== 'live') {
-    return policy.status.state === 'enforced' && policy.status.allowedNumbers.includes(e164Phone);
+    return policy.status.state === 'enforced' && policy.status.allowedNumbers.includes(normalizedPhone);
   }
 
   return policy.allowed;

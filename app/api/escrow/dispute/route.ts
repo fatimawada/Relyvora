@@ -358,38 +358,51 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 10. Notify counterparty via WhatsApp `dispute_opened_v1` & send ops alert
+    // 10. Notify BOTH parties via WhatsApp `dispute_opened_v1` (acknowledgement + evidence request & deadline) & send ops alert
     const deadlineText = deadlineDate.toLocaleString('en-NG', { timeZone: 'Africa/Lagos', dateStyle: 'medium', timeStyle: 'short' });
-    if (role === 'BUYER' && existing.vendor_id) {
+    let vendorPhoneForNotice: string | null = null;
+    let vendorDisplayForNotice = existing.vendor_handle || 'Relyvora Vendor';
+    if (existing.vendor_id) {
       const { data: vendorRow } = await supabase
         .from('vendors')
         .select('phone_number, store_name')
         .eq('id', existing.vendor_id)
         .maybeSingle();
-      if (vendorRow?.phone_number) {
-        await sendDisputeOpenedOrUpdatedWhatsapp(
-          {
-            transactionId,
-            recipientPhone: vendorRow.phone_number,
-            itemName: existing.item_name || 'Escrow Order',
-            updateSummary: `Buyer raised a dispute (${sc?.name || 'Order Dispute'})`,
-            deadlineText,
-            vendorId: existing.vendor_id,
-            vendorHandle: vendorRow.store_name || existing.vendor_handle,
-          },
-          supabase
-        ).catch(() => {});
-      }
-    } else if (role === 'VENDOR' && existing.buyer_phone) {
+      vendorPhoneForNotice = vendorRow?.phone_number || null;
+      vendorDisplayForNotice = vendorRow?.store_name || vendorDisplayForNotice;
+    }
+
+    if (vendorPhoneForNotice) {
+      await sendDisputeOpenedOrUpdatedWhatsapp(
+        {
+          transactionId,
+          recipientPhone: vendorPhoneForNotice,
+          itemName: existing.item_name || 'Escrow Order',
+          updateSummary:
+            role === 'BUYER'
+              ? `Buyer raised a dispute (${sc?.name || 'Order Dispute'}). Submit evidence before deadline.`
+              : `Dispute received (${sc?.name || 'Order Dispute'}). Funds held pending review.`,
+          deadlineText,
+          vendorId: existing.vendor_id,
+          vendorHandle: vendorDisplayForNotice,
+        },
+        supabase
+      ).catch(() => {});
+    }
+
+    if (existing.buyer_phone) {
       await sendDisputeOpenedOrUpdatedWhatsapp(
         {
           transactionId,
           recipientPhone: existing.buyer_phone,
           itemName: existing.item_name || 'Escrow Order',
-          updateSummary: `Vendor opened a dispute (${sc?.name || 'Order Dispute'})`,
+          updateSummary:
+            role === 'VENDOR'
+              ? `Vendor opened a dispute (${sc?.name || 'Order Dispute'}). Submit evidence before deadline.`
+              : `Dispute received (${sc?.name || 'Order Dispute'}). Funds held pending review.`,
           deadlineText,
           vendorId: existing.vendor_id,
-          vendorHandle: existing.vendor_handle,
+          vendorHandle: vendorDisplayForNotice,
         },
         supabase
       ).catch(() => {});

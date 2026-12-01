@@ -285,6 +285,11 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     support_complaint_notes TEXT,
     support_complaint_logged_at TIMESTAMPTZ,
     settlement_failure_reason TEXT,
+    legal_hold BOOLEAN NOT NULL DEFAULT FALSE,
+    legal_hold_reason TEXT,
+    dispute_extension_count INT NOT NULL DEFAULT 0,
+    dispute_extension_reason TEXT,
+    dispute_extended_at TIMESTAMPTZ,
     whatsapp_retry_count INT NOT NULL DEFAULT 0,
     idempotency_key TEXT UNIQUE,
     CONSTRAINT transactions_status_check CHECK (
@@ -555,6 +560,7 @@ CREATE TABLE IF NOT EXISTS public.policy_versions (
     effective_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     summary TEXT NOT NULL,
     content_hash TEXT,
+    publication_status TEXT NOT NULL DEFAULT 'DRAFT_PENDING_FOUNDER_APPROVAL',
     created_at TIMESTAMPTZ NOT NULL DEFAULT timezone('utc'::text, now()),
     PRIMARY KEY (policy_type, version)
 );
@@ -745,7 +751,7 @@ VALUES
     ('admin_safety_config', '{"session_max_age_minutes":15,"high_value_confirm_threshold_ngn":500000,"require_typed_confirmation":true,"alert_on_every_admin_action":true}'::jsonb, 'Admin session freshness, typed confirmation thresholds, and audit alerting rules', 'system'),
     ('delivery_window_config', '{"same_city_days":3,"interstate_days":7,"grace_days":3,"hard_max_days":14,"dispatch_deadline_days":3,"interstate_dispatch_deadline_days":7,"reminder_hours_before_expiry":24}'::jsonb, 'Same-city (3d) and interstate (7d) delivery/dispatch review deadlines', 'system'),
     ('dispute_policy_config', '{"timezone":"Africa/Lagos","start_hour":8,"end_hour":20,"work_days":[1,2,3,4,5],"holidays":[],"buyer_report_business_days":2,"counterparty_response_business_days":2,"acknowledgement_business_days":1,"decision_target_business_days":5}'::jsonb, 'Dispute SLA business calendar (Mon-Fri WAT, 2 business day reporting/response, 1d ack, 5d decision target)', 'system'),
-    ('refund_fee_rules_config', '{"policy_version":"2026-11-v2","retain_fee_on_dispute_refund":true,"refund_fee_on_relyvora_error":true,"refund_fee_on_vendor_cancel":true,"deduct_fee_from_vendor_partial":false}'::jsonb, 'Configurable, versioned protection fee refund rules (pending final founder/consumer-protection approval)', 'system'),
+    ('refund_fee_rules_config', '{"policy_version":"2026-11-v1","retain_fee_on_dispute_refund":true,"refund_fee_on_relyvora_error":true,"refund_fee_on_vendor_cancel":true,"deduct_fee_from_vendor_partial":false}'::jsonb, 'Configurable, versioned protection fee refund rules (baseline 2026-11-v1; pending final founder/consumer-protection approval)', 'system'),
     ('dispatch_proof_config', '{"require_upload":true,"require_courier_name":true,"require_courier_phone":true,"require_tracking_for_interstate":true}'::jsonb, 'Configurable mandatory proof-of-delivery requirements at dispatch', 'system'),
     ('order_lifecycle_config', '{"payment_expiry_hours":24,"stuck_settlement_minutes":15,"refund_fee_on_vendor_cancel":true}'::jsonb, 'Unpaid order expiry window, stuck transfer recovery cadence, and cancellation fee rule', 'system'),
     ('retention_and_storage_config', '{"evidence_retention_days":180,"ip_hash_retention_days":90,"whatsapp_message_log_retention_days":180,"max_image_bytes":10485760,"max_video_bytes":26214400,"signed_url_ttl_seconds":300}'::jsonb, 'NDPA data retention windows and private evidence storage limits', 'system'),
@@ -754,13 +760,20 @@ VALUES
     ('launch_status', '"launching"'::jsonb, 'Public launch status (launching | live) synced with LAUNCH_STATUS runtime check.', 'system')
 ON CONFLICT (key) DO NOTHING;
 
-INSERT INTO public.policy_versions (policy_type, version, summary)
+INSERT INTO public.policy_versions (policy_type, version, summary, content_hash, publication_status)
 VALUES
-    ('terms', '2026-11-v2', 'Pre-launch baseline Terms of Service aligned pending founder/legal publication'),
-    ('privacy', '2026-11-v2', 'Pre-launch baseline Privacy Notice aligned pending founder/legal publication'),
-    ('disputes', '2026-11-v2', 'Pre-launch Dispute & Refund schedule pending founder/legal publication'),
-    ('prohibited_items', '2026-11-v2', 'Pre-launch Prohibited Items schedule')
-ON CONFLICT (policy_type, version) DO NOTHING;
+    ('terms', '2026-11-v1', 'Currently displayed Terms of Service at /terms (pre-remediation copy)', 'f7caaafa8517083b344859792b550026267822c9b9fc4d6072bd0ba8713ca26b', 'PUBLISHED'),
+    ('privacy', '2026-11-v1', 'Currently displayed Privacy Policy at /privacy (pre-remediation copy)', '1421574604199561b8a86dfe36989a290c8aef3dd291c09cc9fd3fe80b560a9b', 'PUBLISHED'),
+    ('disputes', '2026-11-v1', 'Currently displayed Dispute Policy at /disputes (pre-remediation copy)', 'd093a16617bb1c0ee9c5a4ebc794c345830f80e58daa083d2bd56ed9909f888b', 'PUBLISHED'),
+    ('prohibited_items', '2026-11-v1', 'Currently displayed Prohibited Items Policy at /prohibited-items (pre-remediation copy)', 'c887dd801a602a42d6945882f203e05193e05363a48996770c3073a10535b076', 'PUBLISHED'),
+    ('terms', '2026-11-v2', 'Draft Terms of Service revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('privacy', '2026-11-v2', 'Draft Privacy Policy revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('disputes', '2026-11-v2', 'Draft Dispute Policy revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL'),
+    ('prohibited_items', '2026-11-v2', 'Draft Prohibited Items revision awaiting explicit founder/legal approval and page publication', NULL, 'DRAFT_PENDING_FOUNDER_APPROVAL')
+ON CONFLICT (policy_type, version) DO UPDATE SET
+    summary = EXCLUDED.summary,
+    content_hash = COALESCE(EXCLUDED.content_hash, public.policy_versions.content_hash),
+    publication_status = EXCLUDED.publication_status;
 
 -- -------------------------------------------------------------------------
 -- SECTION 7: HARDENED RPC FUNCTIONS (SECURITY DEFINER + search_path)
@@ -841,6 +854,14 @@ BEGIN
         RETURN jsonb_build_object(
             'success', false,
             'error', COALESCE(v_tx.review_hold_reason, 'Transaction is on manual risk review hold. Admin clearance required before payout.'),
+            'status_code', 423
+        );
+    END IF;
+
+    IF COALESCE(v_tx.legal_hold, false) THEN
+        RETURN jsonb_build_object(
+            'success', false,
+            'error', COALESCE(v_tx.legal_hold_reason, 'Transaction is on compliance/legal hold. Payout blocked.'),
             'status_code', 423
         );
     END IF;
@@ -1066,11 +1087,11 @@ BEGIN
     END IF;
 
     IF v_now < v_tx.payout_available_at THEN
-        RETURN jsonb_build_object('success', true, 'cooling_active', true, 'payout_available_at', v_tx.payout_available_at, 'error', 'Cooling hold period has not elapsed yet.', 'status_code', 202);
+        RETURN jsonb_build_object('success', false, 'cooling_active', true, 'payout_available_at', v_tx.payout_available_at, 'error', 'Cooling hold period has not elapsed yet.', 'status_code', 202);
     END IF;
 
-    IF COALESCE(v_tx.order_blocked, false) OR COALESCE(v_tx.review_hold, false) THEN
-        RETURN jsonb_build_object('success', false, 'error', 'Transaction is under risk hold or blocked.', 'status_code', 423);
+    IF COALESCE(v_tx.order_blocked, false) OR COALESCE(v_tx.review_hold, false) OR COALESCE(v_tx.legal_hold, false) THEN
+        RETURN jsonb_build_object('success', false, 'error', 'Transaction is under risk, legal, or compliance hold.', 'status_code', 423);
     END IF;
 
     IF v_tx.anchor_deposit_id IS NULL OR v_tx.amount_paid < v_tx.total_amount THEN

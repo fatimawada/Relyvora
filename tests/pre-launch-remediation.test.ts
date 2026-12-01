@@ -88,7 +88,7 @@ function createMockSupabase(initialTables?: Record<string, MockTableRow[]>, rpcI
           promotion: { established_min_completed_orders: 5, established_min_days_since_first_order: 14, established_max_disputes: 0 },
         },
       },
-      { key: 'refund_fee_rules_config', value: { policy_version: '2026-11-v2', retain_fee_on_dispute_refund: true, refund_fee_on_relyvora_error: true, refund_fee_on_vendor_cancel: true } },
+      { key: 'refund_fee_rules_config', value: { policy_version: '2026-11-v1', retain_fee_on_dispute_refund: true, refund_fee_on_relyvora_error: true, refund_fee_on_vendor_cancel: true } },
       { key: 'delivery_window_config', value: { same_city_days: 3, interstate_days: 7, grace_days: 3, hard_max_days: 14, dispatch_deadline_days: 3, interstate_dispatch_deadline_days: 7, reminder_hours_before_expiry: 24 } },
       { key: 'dispatch_proof_config', value: { require_upload: true, require_courier_name: true, require_courier_phone: true, require_tracking_for_interstate: true } },
       { key: 'payout_safety_config', value: { name_match_min_score: 0.7, settlement_change_wait_hours: 48, require_whatsapp_confirm_on_bank_change: true } },
@@ -476,7 +476,7 @@ async function main() {
             settlement_account_name_matched: true,
             anchor_deposit_account_id: 'anc_vendor_dep_1',
             tier: 'NEW',
-            terms_version: '2026-11-v2',
+            terms_version: '2026-11-v1',
           },
         ],
       },
@@ -516,6 +516,9 @@ async function main() {
             };
           }
           const tx = routeMock.db.transactions.find((t) => t.id === args.p_transaction_id);
+          if (!tx) {
+            return { data: { success: false, error: 'TRANSACTION_NOT_FOUND' }, error: null };
+          }
           tx.status = 'RESOLVING';
           return {
             data: {

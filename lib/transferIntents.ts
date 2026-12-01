@@ -10,6 +10,7 @@
 
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import {
+  AnchorApiError,
   executeAnchorBookTransfer,
   executeAnchorNipTransfer,
   getAnchorTransferStatus,
@@ -92,10 +93,26 @@ export async function executeWithDurableTransferIntent(params: {
       };
     }
 
-    if (
-      (existingIntent.status === 'ACCEPTED_PENDING' || existingIntent.status === 'AMBIGUOUS') &&
-      existingIntent.anchor_transfer_id
-    ) {
+    if (existingIntent.status === 'ACCEPTED_PENDING' || existingIntent.status === 'AMBIGUOUS') {
+      if (!existingIntent.anchor_transfer_id) {
+        if (!params.isLive) {
+          return {
+            success: true,
+            transferId: `${params.sandboxPrefix || 'sandbox_tr'}_${params.reference}`,
+            intentStatus: 'COMPLETED',
+            providerStatus: 'SUCCESS',
+            idempotentReplay: true,
+          };
+        }
+        return {
+          success: false,
+          intentStatus: existingIntent.status,
+          providerStatus: existingIntent.provider_status || 'UNKNOWN',
+          error:
+            'Prior transfer submission ended without a confirmed provider transfer ID; manual verification is required before retry to avoid duplicate payout.',
+        };
+      }
+
       if (!params.isLive) {
         return {
           success: true,
@@ -125,15 +142,32 @@ export async function executeWithDurableTransferIntent(params: {
         };
       }
       if (verified.verified && verified.providerStatus === 'PENDING') {
+        try {
+          await supabase
+            .from('transfer_intents')
+            .update({ status: 'ACCEPTED_PENDING', provider_status: 'PENDING', updated_at: nowIso })
+            .eq('id', existingIntent.id);
+        } catch {
+          // Non-blocking
+        }
         return {
           success: false,
           transferId: existingIntent.anchor_transfer_id,
           intentStatus: 'ACCEPTED_PENDING',
           providerStatus: 'PENDING',
+          idempotentReplay: true,
           error: 'Existing provider transfer is still pending confirmation; duplicate submission blocked.',
         };
       }
       if (!verified.verified || verified.providerStatus === 'UNKNOWN') {
+        try {
+          await supabase
+            .from('transfer_intents')
+            .update({ status: 'AMBIGUOUS', provider_status: 'UNKNOWN', updated_at: nowIso })
+            .eq('id', existingIntent.id);
+        } catch {
+          // Non-blocking
+        }
         return {
           success: false,
           transferId: existingIntent.anchor_transfer_id,
@@ -142,7 +176,32 @@ export async function executeWithDurableTransferIntent(params: {
           error: `Provider transfer state is unconfirmed (${verified.error || 'UNKNOWN'}); manual verification required before retry.`,
         };
       }
-      // FAILED or REVERSED: fall through to create a safe retry attempt only when explicitly failed/reversed
+      // FAILED or REVERSED: atomically re-claim intent row before retrying so two workers cannot retry simultaneously
+      try {
+        const { data: reclaimed, error: reclaimErr } = await supabase
+          .from('transfer_intents')
+          .update({ status: 'PENDING_SUBMISSION', updated_at: nowIso })
+          .eq('id', existingIntent.id)
+          .in('status', ['FAILED', 'REVERSED'])
+          .select('id');
+        if (reclaimErr || (Array.isArray(reclaimed) && reclaimed.length === 0)) {
+          return {
+            success: false,
+            intentStatus: 'AMBIGUOUS',
+            providerStatus: 'UNKNOWN',
+            error: 'Concurrent retry already claimed this failed/reversed transfer intent; duplicate submission blocked.',
+          };
+        }
+      } catch {
+        if (params.isLive) {
+          return {
+            success: false,
+            intentStatus: 'AMBIGUOUS',
+            providerStatus: 'UNKNOWN',
+            error: 'Could not atomically claim transfer intent for retry.',
+          };
+        }
+      }
     }
 
     // If an intent exists without an anchor_transfer_id in PENDING_SUBMISSION in live mode, treat cautiously
@@ -158,9 +217,10 @@ export async function executeWithDurableTransferIntent(params: {
       }
     }
   } else {
-    // Persist transfer intent BEFORE calling provider
+    // Persist transfer intent BEFORE calling provider (strictly fail closed on unique constraint race)
+    let insertErr: { code?: string; message?: string } | null = null;
     try {
-      await supabase.from('transfer_intents').insert([
+      const res = await supabase.from('transfer_intents').insert([
         {
           transaction_id: params.transactionId,
           leg_type: params.legType,
@@ -173,8 +233,32 @@ export async function executeWithDurableTransferIntent(params: {
           updated_at: nowIso,
         },
       ]);
-    } catch {
-      // Ignore if table unavailable in isolated mocks
+      insertErr = res?.error || null;
+    } catch (err: any) {
+      insertErr = { message: err?.message || String(err) };
+    }
+
+    if (insertErr) {
+      const isUniqueViolation =
+        insertErr.code === '23505' ||
+        /duplicate key|unique constraint/i.test(insertErr.message || '');
+      if (isUniqueViolation) {
+        return {
+          success: false,
+          intentStatus: 'AMBIGUOUS',
+          providerStatus: 'UNKNOWN',
+          error:
+            'Concurrent worker already claimed this deterministic transfer reference; duplicate provider submission blocked.',
+        };
+      }
+      if (params.isLive) {
+        return {
+          success: false,
+          intentStatus: 'AMBIGUOUS',
+          providerStatus: 'UNKNOWN',
+          error: `Failed persisting durable transfer intent before live submission: ${insertErr.message || 'DB error'}`,
+        };
+      }
     }
   }
 
@@ -236,19 +320,45 @@ export async function executeWithDurableTransferIntent(params: {
       // Best-effort intent persistence
     }
 
+    if (mappedStatus === 'COMPLETED') {
+      return {
+        success: true,
+        transferId: res.transferId,
+        intentStatus: 'COMPLETED',
+        providerStatus: res.providerStatus,
+      };
+    }
+
+    if (mappedStatus === 'ACCEPTED_PENDING') {
+      return {
+        success: false,
+        transferId: res.transferId,
+        intentStatus: 'ACCEPTED_PENDING',
+        providerStatus: res.providerStatus,
+        error: 'Provider accepted transfer in PENDING status; awaiting settlement confirmation.',
+      };
+    }
+
     return {
-      success: true,
+      success: false,
       transferId: res.transferId,
       intentStatus: mappedStatus,
       providerStatus: res.providerStatus,
+      error: `Anchor transfer returned non-final status (${res.providerStatus || mappedStatus}).`,
     };
   } catch (err: any) {
     const msg = err?.message || 'Anchor transfer failed';
+    const isExplicitClientRejection =
+      err instanceof AnchorApiError && err.status >= 400 && err.status < 500;
+    const failureStatus: TransferIntentStatus = isExplicitClientRejection ? 'FAILED' : 'AMBIGUOUS';
+    const failureProviderStatus = isExplicitClientRejection ? 'FAILED' : 'UNKNOWN';
+
     try {
       await supabase
         .from('transfer_intents')
         .update({
-          status: 'FAILED',
+          status: failureStatus,
+          provider_status: failureProviderStatus,
           error_message: msg.slice(0, 500),
           updated_at: new Date().toISOString(),
         })
@@ -258,8 +368,8 @@ export async function executeWithDurableTransferIntent(params: {
     }
     return {
       success: false,
-      intentStatus: 'FAILED',
-      providerStatus: 'FAILED',
+      intentStatus: failureStatus,
+      providerStatus: failureProviderStatus,
       error: msg,
     };
   }

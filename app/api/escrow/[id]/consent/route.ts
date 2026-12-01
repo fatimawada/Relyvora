@@ -35,7 +35,7 @@ export async function POST(
     const { data: tx, error: txErr } = await supabase
       .from('transactions')
       .select(
-        'id, vendor_id, vendor_handle, item_price, delivery_fee, protection_fee, total_amount, pricing_snapshot, whatsapp_blocked, buyer_phone_verified, virtual_nuban_id, virtual_account_number, virtual_bank_name, virtual_account_name, buyer_terms_accepted_at'
+        'id, vendor_id, vendor_handle, item_price, delivery_fee, protection_fee, total_amount, pricing_snapshot, whatsapp_blocked, buyer_phone_verified, virtual_nuban_id, virtual_account_number, virtual_bank_name, virtual_account_name, buyer_terms_accepted_at, buyer_terms_version, buyer_privacy_acknowledged_at, buyer_privacy_version'
       )
       .eq('id', id)
       .maybeSingle();
@@ -151,12 +151,15 @@ export async function POST(
       policy_version: authoritativeTermsVersion,
     };
 
+    const effectiveTermsVersion = tx.buyer_terms_version || authoritativeTermsVersion;
+    const effectivePrivacyVersion = tx.buyer_privacy_version || authoritativePrivacyVersion;
+
     const patch: Record<string, unknown> = {
       buyer_terms_accepted_at: tx.buyer_terms_accepted_at || nowIso,
-      buyer_terms_version: authoritativeTermsVersion,
+      buyer_terms_version: effectiveTermsVersion,
       buyer_age_confirmed: true,
-      buyer_privacy_acknowledged_at: privacyAcknowledged ? nowIso : null,
-      buyer_privacy_version: authoritativePrivacyVersion,
+      buyer_privacy_acknowledged_at: tx.buyer_privacy_acknowledged_at || (privacyAcknowledged ? nowIso : null),
+      buyer_privacy_version: effectivePrivacyVersion,
       buyer_consent_ip_hash: consentIpHash,
       pricing_snapshot: pricingSnapshot,
       updated_at: nowIso,

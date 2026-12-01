@@ -277,7 +277,9 @@ export async function mintBuyerSessionCookieViaApi(params: {
 
   const newMsgs = params.capturedWhatsapp.slice(beforeLen);
   const otpMsg = newMsgs.find((m) => m.templateName === 'verification_otp_v1');
-  const otpCode = otpMsg?.parameters?.[0];
+  const otpCode =
+    otpMsg?.parameters?.[0] ||
+    (typeof reqCodeJson?.sandbox_otp === 'string' ? reqCodeJson.sandbox_otp : undefined);
   if (!otpCode || !/^\d{6}$/.test(otpCode)) {
     throw new Error('Could not capture 6-digit buyer_session OTP from mocked WhatsApp transport');
   }

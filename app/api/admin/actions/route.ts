@@ -10,7 +10,8 @@ import {
 } from '@/lib/releaseCode';
 import { isLiveMode } from '@/lib/paymentsMode';
 import { maskPhoneNumber, sendReleaseCodeSmsOrWhatsapp } from '@/lib/smsDelivery';
-import { normalizeWhatsappPhone } from '@/lib/whatsapp';
+import { normalizeWhatsappPhone, sendDisputeOpenedOrUpdatedWhatsapp } from '@/lib/whatsapp';
+import { calculateBusinessHoursDeadline } from '@/lib/disputeScenarios';
 import { hashPhoneSignal } from '@/lib/riskEngine';
 import { recordVendorComplianceStrike, setVendorSuspensionState } from '@/lib/vendorTiers';
 import {
@@ -37,6 +38,7 @@ const EDITABLE_SYSTEM_SETTING_KEYS = new Set([
   'admin_safety_config',
   'delivery_window_config',
   'dispute_policy_config',
+  'refund_fee_rules_config',
   'dispatch_proof_config',
   'order_lifecycle_config',
   'retention_and_storage_config',
@@ -392,6 +394,164 @@ export async function POST(request: NextRequest) {
       });
 
       return NextResponse.json({ success: true, transferId: refundRes.transferId, amountNgn: amt });
+    }
+
+    // 8. Extend Dispute Response / Evidence Deadline (Records extension & notifies BOTH parties)
+    if (action === 'extend_dispute_deadline') {
+      const { transactionId, additionalBusinessHours = 12, newDeadlineIso, reason } = body;
+      if (!transactionId || !reason || String(reason).trim().length < 5) {
+        return NextResponse.json(
+          { success: false, error: 'transactionId and documented reason (>=5 chars) are required.' },
+          { status: 400 }
+        );
+      }
+      const { data: tx, error: txErr } = await supabase
+        .from('transactions')
+        .select('id, status, vendor_id, vendor_handle, item_name, buyer_phone, dispute_response_deadline_at, dispute_extension_count')
+        .eq('id', transactionId)
+        .single();
+      if (txErr || !tx) {
+        return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
+      }
+      if (tx.status !== 'DISPUTED') {
+        return NextResponse.json(
+          { success: false, error: `Cannot extend dispute deadline in status '${tx.status}'.` },
+          { status: 400 }
+        );
+      }
+
+      const lcConfig = await getDeliveryAndLifecycleConfig(supabase);
+      const baseStartIso =
+        tx.dispute_response_deadline_at && new Date(tx.dispute_response_deadline_at).getTime() > Date.now()
+          ? tx.dispute_response_deadline_at
+          : new Date().toISOString();
+      const computedDeadline =
+        typeof newDeadlineIso === 'string' && !Number.isNaN(new Date(newDeadlineIso).getTime())
+          ? new Date(newDeadlineIso)
+          : calculateBusinessHoursDeadline(
+              baseStartIso,
+              Math.max(1, Math.min(120, Number(additionalBusinessHours) || 12)),
+              lcConfig.disputePolicy
+            );
+      const nowIso = new Date().toISOString();
+      const nextCount = Number(tx.dispute_extension_count || 0) + 1;
+      const cleanReason = String(reason).trim();
+
+      const { error: extErr } = await supabase
+        .from('transactions')
+        .update({
+          dispute_response_deadline_at: computedDeadline.toISOString(),
+          dispute_extension_count: nextCount,
+          dispute_extension_reason: cleanReason,
+          dispute_extended_at: nowIso,
+          updated_at: nowIso,
+        })
+        .eq('id', tx.id);
+
+      if (extErr) {
+        return NextResponse.json({ success: false, error: extErr.message }, { status: 500 });
+      }
+
+      const deadlineText = computedDeadline.toLocaleString('en-NG', {
+        timeZone: 'Africa/Lagos',
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      });
+
+      if (tx.buyer_phone) {
+        await sendDisputeOpenedOrUpdatedWhatsapp(
+          {
+            transactionId: tx.id,
+            recipientPhone: tx.buyer_phone,
+            itemName: tx.item_name || 'Protected Order',
+            updateSummary: `Dispute response deadline extended (${cleanReason.slice(0, 80)})`,
+            deadlineText,
+            vendorId: tx.vendor_id,
+            vendorHandle: tx.vendor_handle,
+          },
+          supabase
+        ).catch(() => {});
+      }
+      if (tx.vendor_id) {
+        const { data: vRec } = await supabase
+          .from('vendors')
+          .select('phone_number')
+          .eq('id', tx.vendor_id)
+          .maybeSingle();
+        if (vRec?.phone_number) {
+          await sendDisputeOpenedOrUpdatedWhatsapp(
+            {
+              transactionId: tx.id,
+              recipientPhone: vRec.phone_number,
+              itemName: tx.item_name || 'Protected Order',
+              updateSummary: `Dispute response deadline extended (${cleanReason.slice(0, 80)})`,
+              deadlineText,
+              vendorId: tx.vendor_id,
+              vendorHandle: tx.vendor_handle,
+            },
+            supabase
+          ).catch(() => {});
+        }
+      }
+
+      await logAndAlertAdminAction({
+        adminEmail,
+        action: 'ADMIN_EXTEND_DISPUTE_DEADLINE',
+        targetType: 'transaction',
+        targetId: tx.id,
+        ipAddress: clientIp,
+        alertTitle: `Admin Extended Dispute Deadline (${tx.id.slice(0, 8)})`,
+        severity: 'WARNING',
+        metadata: {
+          previousDeadlineAt: tx.dispute_response_deadline_at,
+          newDeadlineAt: computedDeadline.toISOString(),
+          extensionCount: nextCount,
+          reason: cleanReason,
+        },
+        supabaseClient: supabase,
+      });
+
+      return NextResponse.json({
+        success: true,
+        transactionId: tx.id,
+        disputeResponseDeadlineAt: computedDeadline.toISOString(),
+        extensionCount: nextCount,
+      });
+    }
+
+    // 9. Apply / Clear Legal Hold (Preserves records & blocks payouts/retention purge)
+    if (action === 'set_legal_hold') {
+      const { transactionId, legalHold, reason } = body;
+      if (!transactionId || typeof legalHold !== 'boolean' || !reason || String(reason).trim().length < 5) {
+        return NextResponse.json(
+          { success: false, error: 'transactionId, boolean legalHold, and reason (>=5 chars) are required.' },
+          { status: 400 }
+        );
+      }
+      const cleanReason = String(reason).trim();
+      const { error: lhErr } = await supabase
+        .from('transactions')
+        .update({
+          legal_hold: legalHold,
+          legal_hold_reason: legalHold ? cleanReason : null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', transactionId);
+      if (lhErr) {
+        return NextResponse.json({ success: false, error: lhErr.message }, { status: 500 });
+      }
+      await logAndAlertAdminAction({
+        adminEmail,
+        action: legalHold ? 'ADMIN_SET_LEGAL_HOLD' : 'ADMIN_CLEAR_LEGAL_HOLD',
+        targetType: 'transaction',
+        targetId: transactionId,
+        ipAddress: clientIp,
+        alertTitle: `Admin ${legalHold ? 'Applied' : 'Cleared'} Legal Hold (${String(transactionId).slice(0, 8)})`,
+        severity: 'CRITICAL',
+        metadata: { legalHold, reason: cleanReason },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json({ success: true, transactionId, legalHold });
     }
 
     return NextResponse.json({ success: false, error: `Unsupported admin action '${action}'.` }, { status: 400 });
