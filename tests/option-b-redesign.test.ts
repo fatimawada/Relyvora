@@ -126,6 +126,7 @@ async function main() {
       'components/ProductFooter.tsx',
       'components/EscrowStepper.tsx',
       'components/StatusBadge.tsx',
+      'components/auth/SellerAuthScreen.tsx',
       'components/vendor/VendorOnboardingFlow.tsx',
       'components/vendor/VendorPortalClient.tsx',
     ];
@@ -152,6 +153,7 @@ async function main() {
     const navbarSrc = fs.readFileSync('components/Navbar.tsx', 'utf8');
     const footerSrc = fs.readFileSync('components/ProductFooter.tsx', 'utf8');
     const ngPageSrc = fs.readFileSync('app/(app)/ng/page.tsx', 'utf8');
+    const authScreenSrc = fs.readFileSync('components/auth/SellerAuthScreen.tsx', 'utf8');
 
     assert(
       !hasDarkToken &&
@@ -171,9 +173,9 @@ async function main() {
         footerSrc.includes('/privacy') &&
         footerSrc.includes('/prohibited-items') &&
         footerSrc.includes('/disputes') &&
-        footerSrc.includes('Create your seller account') &&
-        ngPageSrc.includes('Create your seller account'),
-      'Header has logo linking to / with no Corporate Site, Vendor Portal, or ThemeToggle; Footer has About Relyvora + legal links; sign-up CTA reads Create your seller account'
+        ngPageSrc.includes('SellerAuthScreen') &&
+        authScreenSrc.includes('Create an account'),
+      'Header has logo linking to / with no Corporate Site, Vendor Portal, or ThemeToggle; Footer has About Relyvora + legal links; NG root renders SellerAuthScreen'
     );
 
     const step1ShapeKeys = Object.keys(step1Schema.shape);

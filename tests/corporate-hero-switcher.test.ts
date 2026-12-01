@@ -11,7 +11,7 @@ import TrustAndSafetyPage from '../app/(corporate)/trust-and-safety/page';
 import ImpactPage from '../app/(corporate)/impact/page';
 import MarketsPage from '../app/(corporate)/markets/page';
 import AboutPage from '../app/(corporate)/about/page';
-import NigerianMarketPage from '../app/(app)/ng/page';
+import { SellerAuthScreen } from '../components/auth/SellerAuthScreen';
 import { Header } from '../components/layout/Header';
 import { Navbar } from '../components/Navbar';
 import {
@@ -209,7 +209,8 @@ async function runSuite() {
   const marketsHtml = renderToStaticMarkup(React.createElement(MarketsPage));
   const aboutHtml = renderToStaticMarkup(React.createElement(AboutPage));
   const impactHtml = renderToStaticMarkup(React.createElement(ImpactPage));
-  const ngHtml = renderToStaticMarkup(React.createElement(NigerianMarketPage));
+  const ngAuthSrc = fs.readFileSync('app/(app)/ng/page.tsx', 'utf8');
+  const sellerAuthSrc = fs.readFileSync('components/auth/SellerAuthScreen.tsx', 'utf8');
 
   for (const [name, html] of [
     ['/', homeHtml],
@@ -372,25 +373,24 @@ async function runSuite() {
     '/impact page must render payment_link_v1 with GadgetStore and Wireless Headphones'
   );
 
-  // Verify ng.relyvora.com (/ng) uses exact same template wording, footer, Quick Replies, and URL button with GadgetStore & Wireless Headphones
+  // Verify ng.relyvora.com (/ng) is application-first (no marketing phone mockup or duplicated corporate copy) while shared template registry remains synchronized
   assert.equal(NG_LANDING_COPY.whatsappPreview.messageText, expectedStep1Body);
   assert.equal(NG_LANDING_COPY.whatsappPreview.footerText, "Not expecting this? Tap 'Not my order.'");
   assert.deepEqual(NG_LANDING_COPY.whatsappPreview.quickReplies, ['Continue', 'Not my order']);
   assert.equal(NG_LANDING_COPY.whatsappPreview.urlButtonLabel, 'Review and pay');
   assert.equal(NG_LANDING_COPY.howItWorks.steps[1].title, 'Buyer pays and payment is protected');
   assert.ok(
-    ngHtml.includes(expectedStep1Body) &&
-      ngHtml.includes('Continue') &&
-      ngHtml.includes('Not my order') &&
-      ngHtml.includes('Review and pay') &&
-      !ngHtml.includes('Sample Store') &&
-      !ngHtml.includes('Sample item') &&
-      !ngHtml.includes('Secured by Relyvora') &&
-      !ngHtml.includes('>WhatsApp<'),
-    'ng.relyvora.com (/ng) hero WhatsApp preview must render payment_link_v1 with GadgetStore, Wireless Headphones, ₦45,000, footer, Quick Replies, Review and pay URL button, and no WHATSAPP badge'
+    ngAuthSrc.includes('resolveNgEntryDestinationServer') &&
+      ngAuthSrc.includes('<SellerAuthScreen') &&
+      !ngAuthSrc.includes('PricingCalculator') &&
+      !ngAuthSrc.includes('FAQAccordion') &&
+      sellerAuthSrc.includes('Welcome back.') &&
+      sellerAuthSrc.includes('Create an account') &&
+      typeof SellerAuthScreen === 'function',
+    'ng.relyvora.com (/ng) renders application-first auth entry (no duplicated marketing landing page) while corporate WhatsApp mockups remain synchronized'
   );
 
-  pass('WhatsApp mockups on both relyvora.com and ng.relyvora.com render payment_link_v1 & order_dispatched_v1 from the template registry with zero "Secured by Relyvora" text');
+  pass('WhatsApp mockups on relyvora.com render payment_link_v1 & order_dispatched_v1 from the template registry and ng.relyvora.com (/ng) serves application-first auth entry');
 
   console.log('\n======================================================================');
   console.log(`CORPORATE DESIGN REFINEMENT SUITE SUMMARY: ${passed}/4 CHECKS PASSED`);

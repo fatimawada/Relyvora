@@ -9,8 +9,7 @@ import {
 import { Transaction } from '@/lib/types';
 import { calculatePricing, formatNaira, MINIMUM_PROTECTION_FEE } from '@/lib/pricing';
 import { StatusBadge } from '@/components/StatusBadge';
-import { TurnstileWidget } from '@/components/common/TurnstileWidget';
-import { Logo } from '@/components/brand/Logo';
+import { SellerAuthScreen } from '@/components/auth/SellerAuthScreen';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
 import {
   AlertCircle,
@@ -22,15 +21,15 @@ import {
   Copy,
   ExternalLink,
   HelpCircle,
+  Home,
   Info,
-  KeyRound,
   Landmark,
   LayoutDashboard,
   Link2,
   Loader2,
   Lock,
   LogOut,
-  Mail,
+  MoreHorizontal,
   Package,
   Plus,
   RefreshCw,
@@ -39,6 +38,7 @@ import {
   Settings,
   ShieldCheck,
   Truck,
+  X,
   XCircle,
 } from 'lucide-react';
 
@@ -161,21 +161,12 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<DashboardSection>('overview');
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [orderFilter, setOrderFilter] = useState<'all' | 'attention' | 'active' | 'completed' | 'closed'>('all');
   const [orderQuery, setOrderQuery] = useState('');
 
-  // Logged-out seller sign-in state (6-digit email OTP)
+  // Authenticated seller session email
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPhase, setLoginPhase] = useState<'email' | 'otp'>('email');
-  const [loginOtpCode, setLoginOtpCode] = useState('');
-  const [loginCaptchaToken, setLoginCaptchaToken] = useState('');
-  const [loginCaptchaResetKey, setLoginCaptchaResetKey] = useState(0);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginNotice, setLoginNotice] = useState<string | null>(null);
-  const [loginNeedsSignup, setLoginNeedsSignup] = useState(false);
-  const [isSendingCode, setIsSendingCode] = useState(false);
-  const [isVerifyingCode, setIsVerifyingCode] = useState(false);
 
   // Payment link creation state
   const [itemName, setItemName] = useState('');
@@ -193,8 +184,6 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [cancellingId, setCancellingId] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
-
-  const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 
   const formatAmountInput = (raw: string): string => {
     const digitsOnly = raw.replace(/[^\d]/g, '');
@@ -375,121 +364,25 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     refreshVendorPortal();
   }, [refreshVendorPortal]);
 
-  const handleSendOtpCode = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    setLoginError(null);
-    setLoginNotice(null);
-    setLoginNeedsSignup(false);
-
-    const targetEmail = loginEmail.trim().toLowerCase();
-    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
-      setLoginError('Enter a valid email address.');
-      return;
-    }
-
-    if (turnstileSiteKey && !loginCaptchaToken.trim()) {
-      setLoginError('Security check is still finishing. Please try again in a moment.');
-      return;
-    }
-
-    setIsSendingCode(true);
-    try {
-      const { error } = await supabase.auth.signInWithOtp({
-        email: targetEmail,
-        options: {
-          shouldCreateUser: false,
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
-          ...(loginCaptchaToken.trim() ? { captchaToken: loginCaptchaToken.trim() } : {}),
-        },
-      });
-
-      setLoginCaptchaToken('');
-      setLoginCaptchaResetKey((k) => k + 1);
-
-      if (error) {
-        if (/signups not allowed|user not found/i.test(error.message || '')) {
-          setLoginNeedsSignup(true);
-          setLoginError('No seller account found for that email. Create your seller account first.');
-        } else {
-          setLoginError(error.message || 'Could not send sign-in code. Please try again.');
-        }
-        return;
-      }
-
-      setLoginEmail(targetEmail);
-      setLoginOtpCode('');
-      setLoginPhase('otp');
-      setLoginNotice(`We sent a 6-digit code to ${targetEmail}.`);
-    } catch {
-      setLoginError('Network error while sending code. Please try again.');
-      setLoginCaptchaToken('');
-      setLoginCaptchaResetKey((k) => k + 1);
-    } finally {
-      setIsSendingCode(false);
-    }
-  };
-
-  const handleVerifyOtpCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    setLoginNotice(null);
-
-    const cleanCode = loginOtpCode.replace(/\D/g, '').trim();
-    if (cleanCode.length !== 6) {
-      setLoginError('Enter the 6-digit code from your email.');
-      return;
-    }
-
-    setIsVerifyingCode(true);
-    try {
-      const targetEmail = loginEmail.trim().toLowerCase();
-      let res = await supabase.auth.verifyOtp({
-        email: targetEmail,
-        token: cleanCode,
-        type: 'email',
-      });
-
-      if (res.error) {
-        const signupFallback = await supabase.auth.verifyOtp({
-          email: targetEmail,
-          token: cleanCode,
-          type: 'signup',
-        });
-        if (!signupFallback.error && signupFallback.data?.session) {
-          res = signupFallback;
-        }
-      }
-
-      if (res.error || !res.data?.session) {
-        setLoginError('That 6-digit code is invalid or has expired. Tap "Send a new code" to get a fresh one.');
-        return;
-      }
-
-      setLoginOtpCode('');
-      setLoginPhase('email');
-      await refreshVendorPortal();
-    } catch {
-      setLoginError('Unable to verify that code. Send a new code and try again.');
-    } finally {
-      setIsVerifyingCode(false);
-    }
-  };
-
   const handleVendorSignOut = async () => {
+    setMobileMoreOpen(false);
     try {
       window.localStorage.removeItem('relyvora_pending_onboarding_profile');
     } catch {
       // ignore storage errors
     }
-    await supabase.auth.signOut();
+    await supabase.auth.signOut().catch(() => {});
     setSessionEmail(null);
     setVendorStatus(null);
     setTransactions([]);
     setGeneratedTx(null);
-    setLoginPhase('email');
-    setLoginOtpCode('');
-    setLoginError(null);
-    setLoginNotice(null);
+    if (typeof window !== 'undefined') {
+      const target =
+        window.location.hostname.startsWith('ng.') || window.location.hostname.startsWith('staging.')
+          ? '/'
+          : '/ng';
+      window.location.assign(target);
+    }
   };
 
   const handleGenerateLink = async (e: React.FormEvent) => {
@@ -602,222 +495,9 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     );
   }
 
-  // LOGGED-OUT VIEW: Clean two-column sign-in experience (zero order form or orders list rendered)
+  // LOGGED-OUT VIEW: Shared application-first seller sign-in screen (zero order form or orders list rendered)
   if (!sessionEmail) {
-    return (
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 py-10 sm:py-16 w-full">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-stretch">
-          {/* Desktop Brand Panel */}
-          <div className="hidden lg:flex lg:col-span-5 rounded-3xl bg-[#0A1B3D] text-white p-8 flex-col justify-between space-y-8">
-            <div className="space-y-5">
-              <span className="inline-flex items-center px-3 py-1 rounded-full text-xs font-semibold bg-white/10 text-[#5BE3AB] border border-white/15">
-                Relyvora Nigeria
-              </span>
-              <h2 className="!text-2xl font-heading font-semibold text-white leading-snug">
-                Manage protected orders and seller payouts in one place.
-              </h2>
-              <p className="text-sm text-white/75 leading-relaxed">
-                Confirm full buyer funding before dispatch, track six-digit delivery confirmations, and keep every order documented.
-              </p>
-            </div>
-
-            <div className="space-y-3 text-xs text-white/85">
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-[#5BE3AB] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Passwordless six-digit email code sign-in</span>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-[#5BE3AB] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Sellers receive the agreed order amount without fee deduction</span>
-              </div>
-              <div className="flex items-start gap-2.5">
-                <CheckCircle2 className="w-4 h-4 text-[#5BE3AB] shrink-0 mt-0.5" aria-hidden="true" />
-                <span>Clear dispatch proof and structured dispute support</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Sign-In Card */}
-          <div className="lg:col-span-7 flex items-center justify-center">
-            <div className="w-full max-w-md bg-surface border border-border rounded-3xl p-6 sm:p-8 shadow-xs space-y-6">
-              <div className="space-y-2 text-left">
-                <div className="lg:hidden pb-2">
-                  <Logo variant="full" height={28} withLink={false} />
-                </div>
-                <h1 className="!text-2xl font-heading font-semibold text-main tracking-tight">
-                  Seller sign in
-                </h1>
-                <p className="text-sm text-muted leading-relaxed">
-                  Enter your seller account email and we will send you a six-digit sign-in code.
-                </p>
-              </div>
-
-              {loginError && (
-                <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2">
-                  <div className="flex items-start gap-2">
-                    <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
-                    <span>{loginError}</span>
-                  </div>
-                  {loginNeedsSignup && (
-                    <div>
-                      <Link href="/vendor/onboarding" className="font-semibold text-accent hover:underline">
-                        Create your seller account
-                      </Link>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {loginNotice && (
-                <div role="status" className="p-3.5 rounded-xl bg-accent/10 border border-accent/25 text-xs text-main">
-                  {loginNotice}
-                </div>
-              )}
-
-              {loginPhase === 'email' ? (
-                <form onSubmit={(e) => handleSendOtpCode(e)} noValidate className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="seller-signin-email" className="block text-xs font-semibold text-main">
-                      Email address
-                    </label>
-                    <p id="seller-signin-email-hint" className="text-[11px] text-muted">
-                      Use the email address registered with your Relyvora seller account.
-                    </p>
-                    <div className="relative">
-                      <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                      <input
-                        id="seller-signin-email"
-                        type="email"
-                        required
-                        autoComplete="email"
-                        aria-describedby="seller-signin-email-hint"
-                        placeholder="you@yourstore.com"
-                        value={loginEmail}
-                        onChange={(e) => {
-                          setLoginEmail(e.target.value);
-                          if (loginError) setLoginError(null);
-                        }}
-                        className="w-full bg-site border border-border rounded-xl pl-10 pr-3.5 py-3 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
-                      />
-                    </div>
-                  </div>
-
-                  <TurnstileWidget
-                    siteKey={turnstileSiteKey}
-                    resetKey={loginCaptchaResetKey}
-                    theme="light"
-                    appearance="interaction-only"
-                    onVerify={(token) => {
-                      setLoginCaptchaToken(token);
-                      setLoginError(null);
-                    }}
-                    onExpire={() => setLoginCaptchaToken('')}
-                  />
-
-                  <button
-                    type="submit"
-                    disabled={isSendingCode}
-                    className="w-full py-3.5 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
-                  >
-                    {isSendingCode ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                        <span>Sending code...</span>
-                      </>
-                    ) : (
-                      <span>Send sign-in code</span>
-                    )}
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={handleVerifyOtpCode} noValidate className="space-y-4">
-                  <div className="space-y-1.5">
-                    <label htmlFor="seller-signin-otp" className="block text-xs font-semibold text-main">
-                      6-digit email code
-                    </label>
-                    <p id="seller-signin-otp-hint" className="text-[11px] text-muted">
-                      Enter the six-digit code sent to {loginEmail}.
-                    </p>
-                    <div className="relative">
-                      <KeyRound className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
-                      <input
-                        id="seller-signin-otp"
-                        type="text"
-                        inputMode="numeric"
-                        autoComplete="one-time-code"
-                        aria-describedby="seller-signin-otp-hint"
-                        maxLength={6}
-                        placeholder="000000"
-                        value={loginOtpCode}
-                        onChange={(e) => {
-                          setLoginOtpCode(e.target.value.replace(/\D/g, ''));
-                          setLoginError(null);
-                        }}
-                        className="w-full bg-site border border-border rounded-xl pl-10 pr-3.5 py-3 text-center text-lg font-heading tabular-nums font-bold tracking-[0.25em] text-main placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:font-normal placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
-                      />
-                    </div>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isVerifyingCode || loginOtpCode.trim().length !== 6}
-                    className="w-full py-3.5 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
-                  >
-                    {isVerifyingCode ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                        <span>Signing in...</span>
-                      </>
-                    ) : (
-                      <span>Verify and sign in</span>
-                    )}
-                  </button>
-
-                  <TurnstileWidget
-                    siteKey={turnstileSiteKey}
-                    resetKey={loginCaptchaResetKey}
-                    theme="light"
-                    appearance="interaction-only"
-                    onVerify={(token) => setLoginCaptchaToken(token)}
-                    onExpire={() => setLoginCaptchaToken('')}
-                  />
-
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-xs">
-                    <button
-                      type="button"
-                      disabled={isSendingCode}
-                      onClick={() => handleSendOtpCode(undefined)}
-                      className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
-                    >
-                      {isSendingCode ? 'Sending...' : 'Send a new code'}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLoginPhase('email');
-                        setLoginOtpCode('');
-                        setLoginError(null);
-                        setLoginNotice(null);
-                      }}
-                      className="text-muted hover:text-main cursor-pointer"
-                    >
-                      Use a different email
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="pt-4 border-t border-border text-center text-xs text-muted">
-                New to Relyvora?{' '}
-                <Link href="/vendor/onboarding" className="font-semibold text-accent hover:underline">
-                  Create your seller account
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
+    return <SellerAuthScreen onAuthenticated={refreshVendorPortal} />;
   }
 
   // AUTHENTICATED SELLER APPLICATION SHELL
@@ -971,34 +651,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         </aside>
 
         {/* Main Workspace Column */}
-        <div className="lg:col-span-9 min-w-0 space-y-6">
-          {/* Mobile Section Navigation Strip */}
-          <nav
-            aria-label="Seller sections"
-            className="lg:hidden flex items-center gap-1.5 overflow-x-auto pb-1 -mx-1 px-1"
-          >
-            {sidebarItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateSection(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap border transition-colors cursor-pointer shrink-0 ${
-                    isActive
-                      ? 'bg-accent text-white border-accent'
-                      : 'bg-surface text-muted border-border hover:text-main'
-                  }`}
-                >
-                  <Icon className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
-
+        <div className="lg:col-span-9 min-w-0 space-y-6 pb-8 lg:pb-0">
           {/* Workspace Header Bar */}
           <div className="bg-surface border border-border rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
             <div className="space-y-1 min-w-0">
@@ -1879,11 +1532,20 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
           {/* ===================== HELP SECTION ===================== */}
           {activeSection === 'help' && (
             <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-5">
-              <div className="border-b border-border pb-4">
-                <h2 className="!text-lg font-heading font-semibold text-main">Seller help &amp; support</h2>
-                <p className="text-xs text-muted mt-0.5">
-                  Key operational guidelines for dispatching orders and completing delivery confirmation.
-                </p>
+              <div className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h2 className="!text-lg font-heading font-semibold text-main">Seller help &amp; support</h2>
+                  <p className="text-xs text-muted mt-0.5">
+                    Operational guidelines for dispatching orders and completing delivery confirmation.
+                  </p>
+                </div>
+                <Link
+                  href="/about"
+                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1 shrink-0"
+                >
+                  <span>About Relyvora</span>
+                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                </Link>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
@@ -1912,10 +1574,11 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                     <a href="mailto:support@relyvora.com" className="text-accent font-semibold underline">
                       support@relyvora.com
                     </a>{' '}
-                    with your order reference. You can also review our{' '}
-                    <Link href="/terms" target="_blank" className="text-accent underline">Terms</Link>,{' '}
-                    <Link href="/disputes" target="_blank" className="text-accent underline">Dispute Policy</Link>, and{' '}
-                    <Link href="/prohibited-items" target="_blank" className="text-accent underline">Prohibited Items</Link>.
+                    with your order reference. Review{' '}
+                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent underline">Terms</Link>,{' '}
+                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent underline">Privacy</Link>,{' '}
+                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent underline">Dispute Policy</Link>, and{' '}
+                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent underline">Prohibited Items</Link>.
                   </p>
                 </div>
               </div>
@@ -1923,6 +1586,210 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
           )}
         </div>
       </div>
+
+      {/* Mobile Bottom Sheet Drawer ("More" -> Disputes, Settings, Help, Account, Legal, Sign out) */}
+      {mobileMoreOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="More seller options"
+          className="lg:hidden fixed inset-0 z-50 flex flex-col justify-end bg-[#0A1B3D]/50 backdrop-blur-xs"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="bg-surface rounded-t-3xl border-t border-border p-5 pb-[calc(1.25rem+env(safe-area-inset-bottom))] space-y-4 shadow-2xl max-h-[82vh] overflow-y-auto"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3 pb-3 border-b border-border">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-[#0A1B3D] text-white flex items-center justify-center font-heading font-bold text-sm shrink-0">
+                  {avatarInitials}
+                </div>
+                <div className="min-w-0">
+                  <p className="text-sm font-heading font-semibold text-main truncate">{storeName}</p>
+                  <p className="text-[11px] text-muted truncate">{sessionEmail}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                aria-label="Close menu"
+                className="p-2 rounded-xl text-muted hover:text-main hover:bg-site cursor-pointer"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              {[
+                {
+                  id: 'disputes' as DashboardSection,
+                  label: 'Disputes',
+                  icon: Scale,
+                  badge: disputeOrders.filter((d) => d.status === 'DISPUTED').length || undefined,
+                },
+                { id: 'settings' as DashboardSection, label: 'Account settings', icon: Settings },
+                { id: 'help' as DashboardSection, label: 'Help & support', icon: HelpCircle },
+              ].map((item) => {
+                const Icon = item.icon;
+                const isActive = activeSection === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      navigateSection(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium cursor-pointer transition-colors ${
+                      isActive ? 'bg-accent/10 text-accent font-semibold' : 'text-main hover:bg-site'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-3">
+                      <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                      <span>{item.label}</span>
+                    </span>
+                    {item.badge !== undefined && (
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-100 text-rose-800">
+                        {item.badge}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-3 border-t border-border flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted px-1">
+              <Link href="/about" onClick={() => setMobileMoreOpen(false)} className="hover:text-main">
+                About Relyvora
+              </Link>
+              <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main">
+                Terms
+              </Link>
+              <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-main">
+                Privacy
+              </Link>
+              <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="hover:text-main">
+                Dispute Policy
+              </Link>
+              <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="hover:text-main">
+                Prohibited Items
+              </Link>
+            </div>
+
+            <div className="pt-2 border-t border-border">
+              <button
+                type="button"
+                onClick={handleVendorSignOut}
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 text-sm font-semibold cursor-pointer transition-colors"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+                <span>Sign out</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Application-Style Fixed Bottom Navigation (Home, Orders, Create, Payments, More) */}
+      <nav
+        aria-label="Mobile seller navigation"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface/95 backdrop-blur-md border-t border-border pb-[env(safe-area-inset-bottom)] shadow-[0_-4px_16px_rgba(10,27,61,0.06)]"
+      >
+        <div className="grid grid-cols-5 h-16 max-w-lg mx-auto px-1">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateSection('overview');
+            }}
+            aria-current={activeSection === 'overview' && !mobileMoreOpen ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              activeSection === 'overview' && !mobileMoreOpen ? 'text-accent' : 'text-muted hover:text-main'
+            }`}
+          >
+            <Home className="w-5 h-5" aria-hidden="true" />
+            <span>Home</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateSection('orders');
+            }}
+            aria-current={activeSection === 'orders' && !mobileMoreOpen ? 'page' : undefined}
+            className={`relative flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              activeSection === 'orders' && !mobileMoreOpen ? 'text-accent' : 'text-muted hover:text-main'
+            }`}
+          >
+            <span className="relative">
+              <Package className="w-5 h-5" aria-hidden="true" />
+              {metrics.attentionOrders > 0 && (
+                <span
+                  aria-label={`${metrics.attentionOrders} orders need attention`}
+                  className="absolute -top-1 -right-1.5 min-w-[14px] h-[14px] px-0.5 rounded-full bg-amber-500 text-white text-[9px] font-bold flex items-center justify-center"
+                >
+                  {metrics.attentionOrders > 9 ? '9+' : metrics.attentionOrders}
+                </span>
+              )}
+            </span>
+            <span>Orders</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateSection('links');
+            }}
+            aria-current={activeSection === 'links' && !mobileMoreOpen ? 'page' : undefined}
+            className="flex flex-col items-center justify-center gap-0.5 text-[11px] font-semibold cursor-pointer"
+          >
+            <span
+              className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors shadow-xs ${
+                activeSection === 'links' && !mobileMoreOpen
+                  ? 'bg-[#0A1B3D] text-white'
+                  : 'bg-accent text-white'
+              }`}
+            >
+              <Plus className="w-5 h-5" aria-hidden="true" />
+            </span>
+            <span className={activeSection === 'links' && !mobileMoreOpen ? 'text-main' : 'text-accent'}>
+              Create
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileMoreOpen(false);
+              navigateSection('settlements');
+            }}
+            aria-current={activeSection === 'settlements' && !mobileMoreOpen ? 'page' : undefined}
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              activeSection === 'settlements' && !mobileMoreOpen ? 'text-accent' : 'text-muted hover:text-main'
+            }`}
+          >
+            <Landmark className="w-5 h-5" aria-hidden="true" />
+            <span>Payments</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileMoreOpen((open) => !open)}
+            aria-expanded={mobileMoreOpen}
+            className={`flex flex-col items-center justify-center gap-1 text-[11px] font-semibold cursor-pointer transition-colors ${
+              mobileMoreOpen || ['disputes', 'settings', 'help'].includes(activeSection)
+                ? 'text-accent'
+                : 'text-muted hover:text-main'
+            }`}
+          >
+            <MoreHorizontal className="w-5 h-5" aria-hidden="true" />
+            <span>More</span>
+          </button>
+        </div>
+      </nav>
     </div>
   );
 }

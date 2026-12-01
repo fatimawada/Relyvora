@@ -112,6 +112,7 @@ async function main() {
     const themeToggleSrc = fs.readFileSync('components/ui/ThemeToggle.tsx', 'utf8');
     const footerSrc = fs.readFileSync('components/ProductFooter.tsx', 'utf8');
     const ngPageSrc = fs.readFileSync('app/(app)/ng/page.tsx', 'utf8');
+    const authScreenSrc = fs.readFileSync('components/auth/SellerAuthScreen.tsx', 'utf8');
     const onboardingSrc = fs.readFileSync('components/vendor/VendorOnboardingFlow.tsx', 'utf8');
     const portalSrc = fs.readFileSync('components/vendor/VendorPortalClient.tsx', 'utf8');
     const paySrc = fs.readFileSync('app/(app)/pay/[id]/page.tsx', 'utf8');
@@ -140,16 +141,18 @@ async function main() {
     assert(
       !onboardingSrc.includes('Use a confirmation link instead') &&
         !portalSrc.includes('Send a sign-in link instead') &&
+        !authScreenSrc.includes('Send a sign-in link instead') &&
         !orderSrc.includes('Send a sign-in link instead') &&
-        ngPageSrc.includes('Create your seller account') &&
-        footerSrc.includes('Create your seller account') &&
+        ngPageSrc.includes('SellerAuthScreen') &&
+        authScreenSrc.includes('Create an account') &&
+        footerSrc.includes('About Relyvora') &&
         onboardingSrc.includes('Create your seller account') &&
-        portalSrc.includes('Create your seller account') &&
+        portalSrc.includes('SellerAuthScreen') &&
         paySrc.includes('Test code: in live mode this is sent by WhatsApp.') &&
         orderSrc.includes('Test code: in live mode this is sent by WhatsApp.') &&
         !portalSrc.includes('Payments open soon') &&
         !portalSrc.includes('Waitlisted'),
-      'One 6-digit OTP UI flow, consistent "Create your seller account" label, accurate test-code copy, and zero sandbox Waitlisted/Payments-open-soon copy'
+      'One 6-digit OTP UI flow, application-first SellerAuthScreen, accurate test-code copy, and zero sandbox Waitlisted/Payments-open-soon copy'
     );
 
     // -------------------------------------------------------------------

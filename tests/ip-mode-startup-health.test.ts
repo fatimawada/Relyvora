@@ -499,17 +499,19 @@ async function runSuite() {
 
     const turnstileWidgetSrc = fs.readFileSync('components/common/TurnstileWidget.tsx', 'utf8');
     const vendorPortalSrc = fs.readFileSync('components/vendor/VendorPortalClient.tsx', 'utf8');
+    const sellerAuthSrc = fs.readFileSync('components/auth/SellerAuthScreen.tsx', 'utf8');
     const onboardingFlowSrc = fs.readFileSync('components/vendor/VendorOnboardingFlow.tsx', 'utf8');
 
     assert(
       turnstileWidgetSrc.includes('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit') &&
         turnstileWidgetSrc.includes('NEXT_PUBLIC_TURNSTILE_SITE_KEY') &&
-        vendorPortalSrc.includes('<TurnstileWidget') &&
-        vendorPortalSrc.includes('captchaToken: loginCaptchaToken.trim()') &&
+        vendorPortalSrc.includes('<SellerAuthScreen') &&
+        sellerAuthSrc.includes('<TurnstileWidget') &&
+        sellerAuthSrc.includes('captchaToken: loginCaptchaToken.trim()') &&
         onboardingFlowSrc.includes('<TurnstileWidget') &&
         onboardingFlowSrc.includes('captchaToken: currentCaptchaToken') &&
         !onboardingFlowSrc.includes('Paste verified CAPTCHA challenge response token'),
-      'Cloudflare Turnstile widget renders on /vendor sign-in and /vendor/onboarding and passes captchaToken into supabase.auth.signInWithOtp options'
+      'Cloudflare Turnstile widget renders on /ng & /vendor sign-in (SellerAuthScreen) and /vendor/onboarding and passes captchaToken into supabase.auth.signInWithOtp options'
     );
 
     const authCallbackSrc = fs.readFileSync('app/auth/callback/route.ts', 'utf8');
