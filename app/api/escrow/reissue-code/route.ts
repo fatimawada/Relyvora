@@ -216,7 +216,7 @@ export async function POST(request: NextRequest) {
             : 'Test mode: WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS. Use the test verification code shown.',
           buyer_phone_masked: maskedPhone,
           expiresInMinutes: 10,
-          ...(isLive ? {} : { sandbox_otp: otpCode }),
+          ...(!isLive && process.env.VERCEL_ENV !== 'production' ? { sandbox_otp: otpCode } : {}),
         });
       }
 
@@ -414,7 +414,7 @@ export async function POST(request: NextRequest) {
       code_expires_at: expiresAt,
       previous_code_expired: wasExpired,
       buyer_phone_masked: maskedPhone,
-      ...(isLive ? {} : { sandbox_release_code: newCode }),
+      ...(!isLive && process.env.VERCEL_ENV !== 'production' ? { sandbox_release_code: newCode } : {}),
     });
   } catch (err: any) {
     console.error('Unhandled error in reissue-code:', err);

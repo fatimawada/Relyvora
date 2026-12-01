@@ -13,6 +13,7 @@ export const SAFE_TRANSACTION_PUBLIC_COLUMNS = `
   total_amount,
   amount_paid,
   excess_amount,
+  excess_refund_amount,
   vendor_handle,
   status,
   payments_mode,
@@ -21,6 +22,15 @@ export const SAFE_TRANSACTION_PUBLIC_COLUMNS = `
   released_at,
   disputed_at,
   dispute_reason,
+  buyer_notes,
+  delivery_type,
+  delivery_window_days,
+  dispatch_deadline_at,
+  delivery_deadline_at,
+  expires_at,
+  expired_at,
+  cancelled_at,
+  cancellation_reason,
   virtual_account_number,
   virtual_bank_name,
   virtual_account_name,
@@ -39,4 +49,37 @@ export const SAFE_TRANSACTION_PUBLIC_COLUMNS = `
   buyer_terms_version,
   buyer_age_confirmed,
   pricing_snapshot
+`;
+
+/**
+ * Extended safe projection for authorized order views (GET /api/escrow/[id]).
+ * Explicitly excludes all secrets, HMAC hashes, OTP hashes, ciphertext, and raw PII.
+ */
+export const SAFE_TRANSACTION_AUTH_DETAIL_COLUMNS = `
+  ${SAFE_TRANSACTION_PUBLIC_COLUMNS},
+  cancelled_by,
+  courier_name,
+  courier_phone,
+  tracking_number,
+  dispatch_notes,
+  dispatch_proof_count,
+  handover_proof_count,
+  vendor_paid_at,
+  cooling_window_hours,
+  dispute_scenario,
+  dispute_raised_by,
+  dispute_response_deadline_at,
+  counterparty_response_text,
+  counterparty_responded_at,
+  resolution_action,
+  resolution_notes,
+  resolved_at,
+  review_hold_reason,
+  order_block_reason,
+  anchor_transfer_id,
+  anchor_revenue_transfer_id,
+  anchor_vendor_transfer_id,
+  anchor_fee_transfer_id,
+  refund_transfer_id,
+  payout_transfer_id
 `;

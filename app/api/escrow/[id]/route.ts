@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getServerPaymentsMode } from '@/lib/paymentsMode';
 import { maskPhoneNumber } from '@/lib/smsDelivery';
-import { SAFE_TRANSACTION_PUBLIC_COLUMNS } from '@/lib/transactionSelect';
+import { SAFE_TRANSACTION_AUTH_DETAIL_COLUMNS } from '@/lib/transactionSelect';
 import {
   applyWhatsappVerificationRedaction,
   selectTransactionWithWhatsapp,
@@ -42,7 +42,7 @@ export async function GET(
     const { data: tx, error } = await selectTransactionWithWhatsapp<any>(
       supabase,
       cleanId,
-      `${SAFE_TRANSACTION_PUBLIC_COLUMNS}, buyer_phone, virtual_nuban_id, vendor_id`
+      `${SAFE_TRANSACTION_AUTH_DETAIL_COLUMNS}, buyer_phone, virtual_nuban_id, vendor_id`
     );
 
     if (error) {
@@ -73,8 +73,19 @@ export async function GET(
     const actor = await resolveOrderActor(request, tx, supabase);
     const withRedaction = applyWhatsappVerificationRedaction(tx);
 
-    // Explicitly presented bad/wrong-order/foreign credentials always fail with 403/401
-    if (!actor.authenticated && actor.statusCode === 403) {
+    const isPublicCheckoutStatus = ['AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'].includes(tx.status);
+
+    // Explicitly presented bad/wrong-order/foreign credentials always fail with 403/401 on paid/active orders.
+    // On pre-payment checkout links (AWAITING_PAYMENT / EXPIRED / CANCELLED), a stale buyer cookie from
+    // an earlier order or an unrelated seller session falls through cleanly to the unauthenticated checkout preview.
+    if (
+      !actor.authenticated &&
+      actor.statusCode === 403 &&
+      !(
+        isPublicCheckoutStatus &&
+        (actor.code === 'BUYER_SESSION_ORDER_MISMATCH' || actor.code === 'FORBIDDEN_ORDER_ACCESS')
+      )
+    ) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Forbidden' },
         { status: 403 }
@@ -83,7 +94,7 @@ export async function GET(
 
     // Public unauthenticated checkout preview is strictly restricted to pre-payment / expired / cancelled links
     if (!actor.authenticated) {
-      if (['AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'].includes(tx.status)) {
+      if (isPublicCheckoutStatus) {
         const cfg = await getDeliveryAndLifecycleConfig(supabase);
         const deliveryType = tx.delivery_type === 'interstate' ? 'interstate' : 'same_city';
         const checkoutPreview = {
@@ -96,6 +107,8 @@ export async function GET(
           protection_fee: withRedaction.protection_fee,
           total_amount: withRedaction.total_amount,
           amount_paid: withRedaction.amount_paid || 0,
+          excess_amount: withRedaction.excess_amount || 0,
+          buyer_notes: tx.buyer_notes || null,
           vendor_handle: withRedaction.vendor_handle,
           status: withRedaction.status,
           payments_mode: withRedaction.payments_mode || getServerPaymentsMode(),
@@ -103,11 +116,18 @@ export async function GET(
           delivery_window_days:
             Number(tx.delivery_window_days) ||
             (deliveryType === 'interstate' ? cfg.delivery.interstate_days : cfg.delivery.same_city_days),
+          grace_days: cfg.delivery.grace_days,
+          dispatch_window_days:
+            deliveryType === 'interstate'
+              ? cfg.delivery.interstate_dispatch_deadline_days
+              : cfg.delivery.dispatch_deadline_days,
           expires_at: tx.expires_at || null,
           expired_at: tx.expired_at || null,
           cancelled_at: tx.cancelled_at || null,
+          cancellation_reason: tx.cancellation_reason || null,
           buyer_terms_accepted_at: tx.buyer_terms_accepted_at || null,
           buyer_terms_version: tx.buyer_terms_version || null,
+          buyer_age_confirmed: Boolean(tx.buyer_age_confirmed),
           virtual_account_number:
             tx.status === 'AWAITING_PAYMENT' ? withRedaction.virtual_account_number : null,
           virtual_bank_name:
@@ -225,6 +245,14 @@ export async function GET(
       delivery_window_days:
         Number(tx.delivery_window_days) ||
         (deliveryType === 'interstate' ? cfg.delivery.interstate_days : cfg.delivery.same_city_days),
+      grace_days: cfg.delivery.grace_days,
+      dispatch_window_days:
+        deliveryType === 'interstate'
+          ? cfg.delivery.interstate_dispatch_deadline_days
+          : cfg.delivery.dispatch_deadline_days,
+      buyer_notes: tx.buyer_notes || null,
+      review_hold_reason: tx.review_hold_reason || null,
+      order_block_reason: tx.order_block_reason || null,
       dispatch_deadline_at: tx.dispatch_deadline_at || null,
       delivery_deadline_at: tx.delivery_deadline_at || null,
       is_dispatch_overdue: isDispatchOverdue,

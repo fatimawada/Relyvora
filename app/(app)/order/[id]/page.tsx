@@ -7,10 +7,12 @@ import { isLiveMode } from '@/lib/paymentsMode';
 import { supabase } from '@/lib/supabase';
 import { Transaction } from '@/lib/types';
 import { formatNaira } from '@/lib/pricing';
+import { formatShortOrderRef, formatWatDate, formatWatDateTime } from '@/lib/dateFormat';
 import { DISPUTE_SCENARIOS } from '@/lib/disputeScenarios';
 import { StatusBadge } from '@/components/StatusBadge';
 import { EscrowStepper } from '@/components/EscrowStepper';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
+import { EvidenceUploadField } from '@/components/common/EvidenceUploadField';
 import { NIGERIAN_BANKS } from '@/components/vendor/VendorOnboardingFlow';
 import confetti from 'canvas-confetti';
 import {
@@ -97,7 +99,7 @@ function EscrowTrackerContent() {
     payoutAvailableAt?: string | null;
     coolingWindowHours?: number;
   } | null>(null);
-  const [sandboxSkipCoolingHold, setSandboxSkipCoolingHold] = useState(true);
+  const [sandboxSkipCoolingHold, setSandboxSkipCoolingHold] = useState(false);
   const [isVerifying, setIsVerifying] = useState(false);
 
   // Vendor dispatch proof state
@@ -113,6 +115,7 @@ function EscrowTrackerContent() {
   const [handoverFile, setHandoverFile] = useState<File | null>(null);
   const [isUploadingHandover, setIsUploadingHandover] = useState(false);
   const [handoverNotice, setHandoverNotice] = useState<string | null>(null);
+  const [handoverError, setHandoverError] = useState<string | null>(null);
 
   // Dispute modal state (buyer & vendor)
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
@@ -147,7 +150,7 @@ function EscrowTrackerContent() {
   const [refundErrorMsg, setRefundErrorMsg] = useState<string | null>(null);
   const [isSubmittingRefund, setIsSubmittingRefund] = useState(false);
 
-  // Buyer release code from localStorage (Sandbox mode ONLY)
+  // Ephemeral in-memory sandbox test release code (never stored in URL or browser storage)
   const [buyerReleaseCode, setBuyerReleaseCode] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -172,25 +175,22 @@ function EscrowTrackerContent() {
 
   const liveMode = isLiveMode() || transaction?.payments_mode === 'live';
 
+  // Defense-in-depth: scrub any legacy stored release code or stray ?code= URL parameter
   useEffect(() => {
-    if (liveMode) {
-      setBuyerReleaseCode(null);
-      return;
-    }
-    if (typeof window !== 'undefined' && id) {
-      const cached = localStorage.getItem(`relyvora_buyer_escrow_${id}`);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed.releaseCode) {
-            setBuyerReleaseCode(parsed.releaseCode);
-          }
-        } catch {
-          // ignore
-        }
+    if (typeof window === 'undefined') return;
+    if (id) {
+      try {
+        window.localStorage.removeItem(`relyvora_buyer_escrow_${id}`);
+      } catch {
+        // ignore storage errors
       }
     }
-  }, [id, liveMode]);
+    const currentUrl = new URL(window.location.href);
+    if (currentUrl.searchParams.has('code')) {
+      currentUrl.searchParams.delete('code');
+      window.history.replaceState({}, '', currentUrl.pathname + currentUrl.search + currentUrl.hash);
+    }
+  }, [id]);
 
   const getOrderAuthHeaders = async (): Promise<Record<string, string>> => {
     try {
@@ -317,7 +317,7 @@ function EscrowTrackerContent() {
     setVendorLoginMsg(null);
     const targetEmail = vendorLoginEmail.trim().toLowerCase();
     if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
-      setVendorLoginErr('Enter a valid vendor email address.');
+      setVendorLoginErr('Enter a valid seller email address.');
       return;
     }
     if (turnstileSiteKey && !vendorLoginCaptchaToken.trim()) {
@@ -484,16 +484,6 @@ function EscrowTrackerContent() {
       if (json.success) {
         if (!liveMode && json.sandbox_release_code) {
           setBuyerReleaseCode(json.sandbox_release_code);
-          if (typeof window !== 'undefined') {
-            localStorage.setItem(
-              `relyvora_buyer_escrow_${transaction.id}`,
-              JSON.stringify({
-                transactionId: transaction.id,
-                releaseCode: json.sandbox_release_code,
-                timestamp: Date.now(),
-              })
-            );
-          }
         }
         setResendSuccess(
           json.whatsappSent === true
@@ -516,10 +506,14 @@ function EscrowTrackerContent() {
     }
   };
 
-  // Vendor Action: Mark Dispatched with mandatory Proof of Dispatch
+  // Seller Action: Mark Dispatched with mandatory Dispatch details & proof
   const handleMarkDispatched = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!transaction || transaction.status !== 'FUNDS_LOCKED') return;
+    if (!dispatchProofFile) {
+      setDispatchError('Please attach a package photo, video, or waybill receipt before marking dispatched.');
+      return;
+    }
     setDispatchError(null);
     setIsDispatching(true);
     try {
@@ -555,12 +549,13 @@ function EscrowTrackerContent() {
     }
   };
 
-  // Vendor Action: Upload Delivery Handover Proof
+  // Seller Action: Upload Delivery Handover Proof
   const handleUploadHandoverProof = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!transaction || !handoverFile) return;
     setIsUploadingHandover(true);
     setHandoverNotice(null);
+    setHandoverError(null);
     try {
       const authHeaders = await getOrderAuthHeaders();
       const fd = new FormData();
@@ -575,14 +570,14 @@ function EscrowTrackerContent() {
       });
       const json = await res.json();
       if (json.success) {
-        setHandoverNotice('Handover proof uploaded privately.');
+        setHandoverNotice('Handover proof uploaded securely to private storage.');
         setHandoverFile(null);
         await loadTransaction();
       } else {
-        alert(json.error || 'Failed to upload handover proof.');
+        setHandoverError(json.error || 'Failed to upload handover proof.');
       }
     } catch (err: any) {
-      alert(err?.message || 'Network error uploading handover proof.');
+      setHandoverError(err?.message || 'Network error uploading handover proof.');
     } finally {
       setIsUploadingHandover(false);
     }
@@ -1015,7 +1010,7 @@ function EscrowTrackerContent() {
               }`}
             >
               <Store className="w-3.5 h-3.5 text-accent" />
-              <span>Vendor Account</span>
+              <span>Seller Account</span>
             </button>
           </div>
 
@@ -1106,7 +1101,7 @@ function EscrowTrackerContent() {
               <input
                 type="email"
                 required
-                placeholder="Vendor account email"
+                placeholder="Seller account email"
                 value={vendorLoginEmail}
                 onChange={(e) => setVendorLoginEmail(e.target.value)}
                 className="w-full bg-site border border-border rounded-xl px-3 py-2.5 text-xs text-main"
@@ -1208,55 +1203,80 @@ function EscrowTrackerContent() {
     (transaction.whatsapp_delivery_status === 'failed' || Boolean(transaction.code_expired)) &&
     ['FUNDS_LOCKED', 'DISPATCHED'].includes(transaction.status);
 
+  const isInterstate = transaction.delivery_type === 'interstate';
+  const deliveryWindowDays = Number(transaction.delivery_window_days) || (isInterstate ? 7 : 3);
+  const graceDays = Number(transaction.grace_days ?? 3);
+  const dispatchWindowDays = Number(transaction.dispatch_window_days) || (isInterstate ? 7 : 3);
+  const shortOrderRef = formatShortOrderRef(transaction.id);
+
+  const sellerEvidenceFiles = Array.isArray(transaction.evidence_summary?.ownFiles)
+    ? transaction.evidence_summary.ownFiles.filter(
+        (f: any) =>
+          f.evidence_category === 'DISPATCH_PROOF' || f.evidence_category === 'DELIVERY_HANDOVER_PROOF'
+      )
+    : [];
+
   return (
-    <div className="max-w-3xl mx-auto px-4 py-6 sm:py-8 space-y-6 w-full">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+    <div className="max-w-3xl mx-auto px-4 py-6 sm:py-8 space-y-5 w-full">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <Link
           href={perspective === 'vendor' ? '/vendor' : '/'}
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-main transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>{perspective === 'vendor' ? 'Seller Dashboard' : 'Return to Relyvora'}</span>
+          <span>{perspective === 'vendor' ? 'Back to Seller Dashboard' : 'Return to Relyvora'}</span>
         </Link>
 
         <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
-          <div className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-surface text-main border border-border shadow-xs">
-            {perspective === 'vendor' ? (
-              <Store className="w-3.5 h-3.5 text-accent" />
-            ) : (
+          {authenticatedRole === 'ADMIN' && (
+            <div className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-surface text-main border border-border">
+              <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+              <span>Operations Review</span>
+            </div>
+          )}
+          {authenticatedRole === 'BUYER' && (
+            <div className="px-3 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-surface text-main border border-border">
               <User className="w-3.5 h-3.5 text-accent" />
-            )}
-            <span>
-              {authenticatedRole === 'ADMIN'
-                ? 'Operations Review Session'
-                : perspective === 'vendor'
-                  ? 'Seller Session'
-                  : 'Verified Buyer Session'}
-            </span>
-          </div>
+              <span>Verified Buyer</span>
+            </div>
+          )}
           <button
             type="button"
             onClick={loadTransaction}
-            className="px-3 py-2 rounded-xl text-xs font-semibold text-main hover:bg-site bg-surface border border-border flex items-center gap-1.5 cursor-pointer"
+            className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-main hover:bg-site bg-surface border border-border flex items-center gap-1.5 cursor-pointer"
             title="Refresh order status"
           >
             <RefreshCw className="w-3.5 h-3.5 text-accent" />
             <span>Refresh</span>
           </button>
-          <button
-            type="button"
-            onClick={handleSwitchOrderSession}
-            className="px-3 py-2 rounded-xl text-xs font-semibold text-muted hover:text-main bg-site border border-border cursor-pointer"
-          >
-            Sign Out
-          </button>
+          {authenticatedRole === 'BUYER' && (
+            <button
+              type="button"
+              onClick={handleSwitchOrderSession}
+              className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-muted hover:text-main bg-site border border-border cursor-pointer"
+            >
+              Sign out
+            </button>
+          )}
         </div>
       </div>
 
+      {!liveMode && perspective === 'vendor' && isNewPayment && (
+        <div
+          role="status"
+          className="bg-surface border border-border rounded-2xl p-3.5 text-xs text-muted flex items-start gap-2.5"
+        >
+          <Store className="w-4 h-4 text-accent shrink-0 mt-0.5" aria-hidden="true" />
+          <p className="leading-relaxed">
+            <strong className="text-main">Seller view active:</strong> You are signed in as the seller for this order in this browser. To preview the buyer tracking view, open this link in a private window or another browser.
+          </p>
+        </div>
+      )}
+
       <EscrowStepper status={transaction.status} transaction={transaction} />
 
-      {/* Failed Delivery / Expired Code Recovery Banner */}
-      {showResendPromptBanner && (
+      {/* Failed Delivery / Expired Code Recovery Banner (Buyer only) */}
+      {perspective === 'buyer' && showResendPromptBanner && (
         <div
           role="status"
           className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-amber-900"
@@ -1266,11 +1286,11 @@ function EscrowTrackerContent() {
             <div className="space-y-0.5">
               <p className="font-bold">
                 {transaction.code_expired
-                  ? 'Your release code window expired — your money stays safely held in escrow.'
+                  ? 'Your release code expired — your money stays safely held.'
                   : "Didn't receive your code? Send it again."}
               </p>
               <p className="text-[11px] opacity-90">
-                Request a fresh 6-digit release code via verified WhatsApp OTP. Your previous code is disabled immediately.
+                Request a fresh 6-digit release code via verified WhatsApp OTP. Your previous code is disabled immediately. Payment is never released automatically solely because a deadline passed.
               </p>
             </div>
           </div>
@@ -1279,7 +1299,7 @@ function EscrowTrackerContent() {
             onClick={handleStartResendCode}
             className="shrink-0 px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs cursor-pointer"
           >
-            Didn&apos;t receive your code? Send it again
+            Send a new code
           </button>
         </div>
       )}
@@ -1294,13 +1314,13 @@ function EscrowTrackerContent() {
           <div className="space-y-1">
             <p className="font-bold">
               {transaction.order_blocked
-                ? 'Escrow Order Blocked Pending Security Investigation'
+                ? 'Order Blocked Pending Security Investigation'
                 : 'Trust & Safety Review Hold Active — Payout Paused'}
             </p>
             <p className="opacity-90">
               {transaction.order_block_reason ||
                 transaction.review_hold_reason ||
-                'Our risk desk is reviewing this order before payout can be released. Buyer funds remain safe in escrow.'}
+                'Our risk desk is reviewing this order before payout can be released. Buyer funds remain protected.'}
             </p>
           </div>
         </div>
@@ -1326,7 +1346,7 @@ function EscrowTrackerContent() {
               </p>
               <p>
                 {coolingNotice?.message ||
-                  `Release code verified (${transaction.payout_available_at ? `payout scheduled after ${new Date(transaction.payout_available_at).toLocaleString('en-NG', { dateStyle: 'short', timeStyle: 'short' })}` : 'cooling period active'}). Buyer may still raise a fraud/security dispute before payout completes.`}
+                  `Release code verified (${transaction.payout_available_at ? `payout scheduled after ${formatWatDateTime(transaction.payout_available_at)}` : 'cooling period active'}). Buyer may still report a security issue before payout completes.`}
               </p>
               {coolingSettleError && <p className="text-rose-700 font-semibold">{coolingSettleError}</p>}
             </div>
@@ -1344,30 +1364,28 @@ function EscrowTrackerContent() {
         </div>
       )}
 
-      {/* Order Overview & Delivery Deadlines */}
-      <div className="bg-surface rounded-3xl border border-border p-5 sm:p-6 shadow-xs space-y-4 transition-colors">
+      {/* Order Overview & Authoritative WAT Schedule */}
+      <div className="bg-surface rounded-3xl border border-border p-5 sm:p-6 shadow-xs space-y-5 transition-colors">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-4">
-          <div>
+          <div className="min-w-0">
             <span className="text-[11px] font-bold uppercase tracking-wider text-muted block">
-              Order Reference
+              Order Reference &middot; {shortOrderRef}
             </span>
             <h2 className="text-xl sm:text-2xl font-heading font-semibold text-main tracking-tight">
               {transaction.item_name}
             </h2>
             <div className="flex flex-wrap items-center gap-2 mt-1 text-xs text-muted">
-              <span>ID: {transaction.id.slice(0, 8)}...</span>
-              <span>•</span>
-              <span>Vendor: {transaction.vendor_handle}</span>
-              <span>•</span>
+              <span>Seller: <strong className="text-main">{transaction.vendor_handle}</strong></span>
+              <span>&middot;</span>
               <span>
-                {transaction.delivery_type === 'interstate'
-                  ? `Interstate (${transaction.delivery_window_days || 7}d + 3d grace)`
-                  : `Same-City (${transaction.delivery_window_days || 3}d + 3d grace)`}
+                {isInterstate
+                  ? `Interstate (${deliveryWindowDays}d delivery + ${graceDays}d grace)`
+                  : `Same-City (${deliveryWindowDays}d delivery + ${graceDays}d grace)`}
               </span>
             </div>
           </div>
-          <div className="self-start sm:self-auto flex flex-col sm:items-end">
-            <span className="text-xl sm:text-2xl font-heading font-bold text-main">
+          <div className="self-start sm:self-auto flex flex-col sm:items-end shrink-0">
+            <span className="text-xl sm:text-2xl font-heading font-bold tabular-nums text-main">
               {formatNaira(Number(transaction.total_amount))}
             </span>
             <div className="mt-1">
@@ -1376,35 +1394,64 @@ function EscrowTrackerContent() {
           </div>
         </div>
 
-        {/* Delivery & Dispatch Deadlines Row */}
+        {/* Authoritative Nigerian WAT Schedule Breakdown (Section 11) */}
         {!isAwaitingPayment && !isTerminated && (
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-[11px]">
-            <div className={`p-2.5 rounded-xl border ${transaction.is_dispatch_overdue ? 'bg-rose-50 border-rose-200 text-rose-800' : 'bg-site border-border text-muted'}`}>
-              <span className="font-bold block text-main">Dispatch Deadline</span>
-              <span>
-                {transaction.dispatched_at
-                  ? `Dispatched ${new Date(transaction.dispatched_at).toLocaleDateString('en-NG')}`
-                  : transaction.dispatch_deadline_at
-                    ? new Date(transaction.dispatch_deadline_at).toLocaleString('en-NG', { dateStyle: 'short', timeStyle: 'short' })
-                    : 'Within 3 days of payment'}
-              </span>
+          <div className="space-y-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
+              <div
+                className={`p-3 rounded-xl border ${
+                  transaction.is_dispatch_overdue
+                    ? 'bg-rose-50 border-rose-200 text-rose-900'
+                    : 'bg-site border-border text-muted'
+                }`}
+              >
+                <span className="font-bold block text-main">Dispatch deadline</span>
+                <span className="font-heading tabular-nums block mt-0.5">
+                  {transaction.dispatch_deadline_at
+                    ? formatWatDateTime(transaction.dispatch_deadline_at)
+                    : `Within ${dispatchWindowDays} days of payment`}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border bg-site border-border text-muted">
+                <span className="font-bold block text-main">Actual dispatch date</span>
+                <span className="font-heading tabular-nums block mt-0.5">
+                  {transaction.dispatched_at
+                    ? formatWatDateTime(transaction.dispatched_at)
+                    : 'Not yet dispatched'}
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border bg-site border-border text-muted">
+                <span className="font-bold block text-main">Agreed delivery target</span>
+                <span className="font-heading tabular-nums block mt-0.5">
+                  {transaction.delivery_deadline_at
+                    ? formatWatDate(transaction.delivery_deadline_at)
+                    : `${deliveryWindowDays} days from payment`}
+                </span>
+                <span className="text-[10px] opacity-80 block mt-0.5">
+                  {deliveryWindowDays}-day {isInterstate ? 'interstate' : 'same-city'} window
+                </span>
+              </div>
+
+              <div className="p-3 rounded-xl border bg-site border-border text-muted">
+                <span className="font-bold block text-main">Release code expiry</span>
+                <span className="font-heading tabular-nums block mt-0.5">
+                  {transaction.code_expires_at
+                    ? formatWatDateTime(transaction.code_expires_at)
+                    : 'Active while order is protected'}
+                </span>
+                <span className="text-[10px] opacity-80 block mt-0.5">
+                  Includes {graceDays}-day grace period
+                </span>
+              </div>
             </div>
-            <div className="p-2.5 rounded-xl border bg-site border-border text-muted">
-              <span className="font-bold block text-main">Delivery Target</span>
-              <span>
-                {transaction.delivery_deadline_at
-                  ? new Date(transaction.delivery_deadline_at).toLocaleDateString('en-NG', { dateStyle: 'medium' })
-                  : `${transaction.delivery_window_days || 3} days from payment`}
-              </span>
-            </div>
-            <div className="p-2.5 rounded-xl border bg-site border-border text-muted">
-              <span className="font-bold block text-main">Code Window (with Grace)</span>
-              <span>
-                {transaction.code_expires_at
-                  ? new Date(transaction.code_expires_at).toLocaleDateString('en-NG', { dateStyle: 'medium' })
-                  : 'Active while in escrow'}
-              </span>
-            </div>
+
+            {transaction.is_dispatch_overdue && (
+              <p className="text-[11px] text-rose-800 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">
+                Dispatch deadline has passed. Buyer funds remain protected and are never released automatically when a deadline expires.
+              </p>
+            )}
           </div>
         )}
 
@@ -1506,39 +1553,40 @@ function EscrowTrackerContent() {
                   </div>
                 )}
 
-              <form onSubmit={handleUploadDisputeEvidence} className="pt-2 border-t border-border space-y-2">
-                <span className="text-[11px] font-bold text-main block">
-                  Upload Evidence ({perspective.toUpperCase()} — JPG/PNG/WEBP/PDF max 10MB, MP4 max 25MB):
-                </span>
+              <form onSubmit={handleUploadDisputeEvidence} className="pt-2 border-t border-border space-y-2.5">
+                <EvidenceUploadField
+                  label={`Add dispute evidence (${perspective === 'vendor' ? 'Seller' : 'Buyer'})`}
+                  file={extraEvidenceFile}
+                  onFileChange={(f) => {
+                    setExtraEvidenceFile(f);
+                    setEvidenceError(null);
+                  }}
+                  isUploading={isUploadingEvidence}
+                  successMessage={evidenceNotice}
+                  errorMessage={evidenceError}
+                  compact
+                />
                 <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="file"
-                    accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf"
-                    onChange={(e) => setExtraEvidenceFile(e.target.files?.[0] || null)}
-                    className="flex-1 text-xs text-main"
-                  />
                   <input
                     type="text"
                     placeholder="Short caption (optional)"
                     value={extraEvidenceNote}
                     onChange={(e) => setExtraEvidenceNote(e.target.value)}
-                    className="flex-1 bg-site border border-border rounded-lg px-2.5 py-1.5 text-xs text-main"
+                    className="flex-1 bg-site border border-border rounded-xl px-3 py-2 text-xs text-main"
                   />
                   <button
                     type="submit"
                     disabled={isUploadingEvidence || !extraEvidenceFile}
-                    className="px-3.5 py-1.5 rounded-lg bg-accent text-white font-bold text-xs cursor-pointer disabled:opacity-50"
+                    className="min-h-[38px] px-4 py-2 rounded-xl bg-accent text-white font-bold text-xs cursor-pointer disabled:opacity-50"
                   >
-                    {isUploadingEvidence ? 'Uploading...' : 'Upload'}
+                    {isUploadingEvidence ? 'Uploading...' : 'Upload evidence'}
                   </button>
                 </div>
-                {evidenceNotice && <p className="text-[11px] text-emerald-600 font-semibold">{evidenceNotice}</p>}
-                {evidenceError && <p className="text-[11px] text-rose-600 font-semibold">{evidenceError}</p>}
               </form>
 
               <form onSubmit={handleSubmitDisputeResponse} className="pt-2 border-t border-border space-y-2">
                 <label className="text-[11px] font-bold text-main block">
-                  Submit Written Response ({perspective.toUpperCase()}):
+                  Submit Written Response ({perspective === 'vendor' ? 'Seller' : 'Buyer'}):
                 </label>
                 <div className="flex gap-2">
                   <input
@@ -1564,20 +1612,57 @@ function EscrowTrackerContent() {
 
         {/* PERSPECTIVE 1: BUYER VIEW */}
         {perspective === 'buyer' && !isAwaitingPayment && !isTerminated && (
-          <div className="space-y-6 pt-2">
+          <div className="space-y-5 pt-2">
+            {/* Buyer Dispatch Summary (shown once seller has dispatched) */}
+            {transaction.dispatched_at && (
+              <div className="bg-site border border-border rounded-2xl p-4 sm:p-5 space-y-2.5">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h3 className="text-sm font-heading font-semibold text-main flex items-center gap-2">
+                    <Truck className="w-4 h-4 text-accent" aria-hidden="true" />
+                    <span>Dispatch details</span>
+                  </h3>
+                  <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent/10 text-accent border border-accent/20">
+                    <Check className="w-3 h-3" aria-hidden="true" />
+                    <span>Dispatched {formatWatDateTime(transaction.dispatched_at)}</span>
+                  </span>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs pt-1">
+                  <div className="bg-surface border border-border rounded-xl p-3">
+                    <span className="text-[11px] text-muted block">Courier / rider</span>
+                    <span className="font-semibold text-main">{transaction.courier_name || 'Logged by seller'}</span>
+                  </div>
+                  {transaction.courier_phone && (
+                    <div className="bg-surface border border-border rounded-xl p-3">
+                      <span className="text-[11px] text-muted block">Rider phone</span>
+                      <span className="font-semibold text-main font-heading tabular-nums">{transaction.courier_phone}</span>
+                    </div>
+                  )}
+                  {transaction.tracking_number && (
+                    <div className="bg-surface border border-border rounded-xl p-3">
+                      <span className="text-[11px] text-muted block">Waybill / reference</span>
+                      <span className="font-semibold text-main font-heading tabular-nums">{transaction.tracking_number}</span>
+                    </div>
+                  )}
+                </div>
+                {transaction.dispatch_notes && (
+                  <p className="text-xs text-muted">Note from seller: {transaction.dispatch_notes}</p>
+                )}
+              </div>
+            )}
+
             {!isReleased && !isDisputed && (
-              <div className="bg-surface text-main rounded-3xl p-6 sm:p-7 shadow-card relative overflow-hidden border-2 border-accent/30">
+              <div className="bg-surface text-main rounded-3xl p-5 sm:p-6 shadow-card relative overflow-hidden border-2 border-accent/30">
                 <div className="relative z-10 space-y-4 text-center sm:text-left">
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-accent/10 text-accent border border-accent/25 self-center sm:self-auto">
                       <KeyRound className="w-3.5 h-3.5 text-accent" />
                       <span>Delivery Release Code</span>
                     </div>
-                    <span className="text-xs text-muted">Step 3 of 4: Doorstep Handover</span>
+                    <span className="text-xs text-muted">Inspect package before sharing</span>
                   </div>
 
                   {liveMode ? (
-                    <div className="space-y-4 pt-2">
+                    <div className="space-y-4 pt-1">
                       <div className="space-y-2">
                         <h3 className="text-lg sm:text-xl font-heading font-bold text-main">
                           Your release code was sent to {transaction.buyer_phone_masked || 'your WhatsApp number'}
@@ -1591,7 +1676,7 @@ function EscrowTrackerContent() {
                         <button
                           type="button"
                           onClick={handleStartResendCode}
-                          className="px-4 py-2.5 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center gap-2 border border-border transition-all cursor-pointer"
+                          className="min-h-[40px] px-4 py-2 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center gap-2 border border-border transition-all cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5 text-accent" />
                           <span>Didn&apos;t receive your code? Send it again</span>
@@ -1600,14 +1685,20 @@ function EscrowTrackerContent() {
                     </div>
                   ) : (
                     <>
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pt-1">
                         <div>
-                          <h3 className="text-sm font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 inline-block">
+                          <h3 className="text-xs font-semibold text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1 inline-block">
                             Test code: in live mode this is sent by WhatsApp.
                           </h3>
-                          <div className="text-4xl sm:text-5xl font-heading tabular-nums font-bold tracking-widest text-accent mt-2 select-all">
-                            {activeReleaseCode || '------'}
-                          </div>
+                          {activeReleaseCode ? (
+                            <div className="text-4xl sm:text-5xl font-heading tabular-nums font-bold tracking-widest text-accent mt-2 select-all">
+                              {activeReleaseCode}
+                            </div>
+                          ) : (
+                            <p className="text-xs text-muted mt-2 max-w-md leading-relaxed">
+                              Release codes are never stored in browser storage or page URLs. Tap &ldquo;Issue new test code&rdquo; if you need a fresh sandbox code for this order.
+                            </p>
+                          )}
                         </div>
 
                         <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2">
@@ -1615,16 +1706,16 @@ function EscrowTrackerContent() {
                             <button
                               type="button"
                               onClick={handleCopyCode}
-                              className="px-4 py-2.5 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center justify-center gap-2 border border-border transition-all cursor-pointer"
+                              className="min-h-[40px] px-4 py-2 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center justify-center gap-2 border border-border transition-all cursor-pointer"
                             >
                               {copiedCode ? <Check className="w-4 h-4 text-accent" /> : <Copy className="w-4 h-4" />}
-                              <span>{copiedCode ? 'Copied' : 'Copy Code'}</span>
+                              <span>{copiedCode ? 'Copied' : 'Copy code'}</span>
                             </button>
                           )}
                           <button
                             type="button"
                             onClick={handleStartResendCode}
-                            className="px-4 py-2.5 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center justify-center gap-2 border border-border transition-all cursor-pointer"
+                            className="min-h-[40px] px-4 py-2 rounded-xl bg-site hover:bg-border/40 text-main text-xs font-bold flex items-center justify-center gap-2 border border-border transition-all cursor-pointer"
                           >
                             <RefreshCw className="w-3.5 h-3.5 text-accent" />
                             <span>Issue new test code</span>
@@ -1665,7 +1756,7 @@ function EscrowTrackerContent() {
                 <CheckCircle2 className="w-10 h-10 text-accent mx-auto" />
                 <h3 className="text-base font-heading font-semibold text-main">Order Completed &amp; Funds Released</h3>
                 <p className="text-xs text-muted max-w-md mx-auto">
-                  The delivery release code was verified and funds of {formatNaira(Number(transaction.item_price))} were moved to the vendor.
+                  The delivery release code was verified and funds of {formatNaira(Number(transaction.item_price))} were moved to the seller.
                 </p>
                 <div className="bg-surface border border-border rounded-xl p-3 text-left text-xs space-y-1.5 max-w-md mx-auto">
                   <div className="flex items-center justify-between gap-2">
@@ -1804,11 +1895,14 @@ function EscrowTrackerContent() {
               </div>
             )}
 
-            {/* Buyer Open Dispute Button */}
+            {/* Buyer Report a Problem / Support Row */}
             {!isReleased && !isDisputed && (
-              <div className="pt-2 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="pt-3 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3">
                 <div className="text-xs text-muted text-center sm:text-left">
-                  <span>Received something wrong, late, or damaged?</span>
+                  <span>Received something wrong, late, or damaged?</span>{' '}
+                  <a href="mailto:support@relyvora.com" className="text-accent font-semibold hover:underline">
+                    Contact support
+                  </a>
                 </div>
                 <button
                   type="button"
@@ -1819,248 +1913,330 @@ function EscrowTrackerContent() {
                     setDisputeError(null);
                     setIsDisputeModalOpen(true);
                   }}
-                  className="w-full sm:w-auto px-5 py-3 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+                  className="w-full sm:w-auto min-h-[42px] px-5 py-2.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-800 font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                 >
                   <AlertTriangle className="w-4 h-4 text-rose-700" />
-                  <span>Wrong / Undelivered — Raise Dispute</span>
+                  <span>Report a problem</span>
                 </button>
               </div>
             )}
           </div>
         )}
 
-        {/* PERSPECTIVE 2: VENDOR VIEW */}
+        {/* PERSPECTIVE 2: SELLER VIEW (State-prioritised actions, consistent terminology) */}
         {perspective === 'vendor' && !isAwaitingPayment && !isTerminated && (
-          <div className="space-y-6 pt-2">
-            {/* 1. Proof of Dispatch Form */}
-            <div className="bg-site border border-border rounded-2xl p-5 space-y-4">
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-sm font-heading font-semibold text-main">
-                    1. Proof of Dispatch &amp; Waybill
-                  </h3>
-                  <p className="text-xs text-muted">
-                    Upload dispatch proof (photo, waybill receipt, or video) and courier details before marking dispatched.
-                  </p>
-                </div>
-                {transaction.status === 'DISPATCHED' || isReleased ? (
-                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-accent/10 text-accent border border-accent/20">
-                    <Check className="w-3.5 h-3.5 text-accent" />
-                    <span>Dispatched</span>
-                  </span>
-                ) : null}
-              </div>
-
-              {transaction.status === 'FUNDS_LOCKED' && (
-                <form onSubmit={handleMarkDispatched} className="space-y-3">
-                  {dispatchError && (
-                    <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
-                      {dispatchError}
+          <div className="space-y-5 pt-2">
+            {/* Primary Action when DISPATCHED: Confirm Delivery first; when FUNDS_LOCKED: Dispatch Details first */}
+            {(() => {
+              const confirmDeliverySection = (
+                <div key="confirm-delivery" className="bg-site border border-border rounded-2xl p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-heading font-semibold text-main">
+                        Confirm delivery
+                      </h3>
+                      <p className="text-xs text-muted mt-0.5 leading-relaxed">
+                        Enter the 6-digit release code shared by the buyer or dispatch rider after order inspection.
+                      </p>
                     </div>
-                  )}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      required
-                      placeholder="Courier / Dispatch Rider Name *"
-                      value={carrierName}
-                      onChange={(e) => setCarrierName(e.target.value)}
-                      className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
-                    />
-                    <input
-                      type="tel"
-                      required
-                      placeholder="Rider or courier phone *"
-                      value={carrierPhone}
-                      onChange={(e) => setCarrierPhone(e.target.value)}
-                      className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
-                    />
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      required={transaction.delivery_type === 'interstate'}
-                      placeholder={
-                        transaction.delivery_type === 'interstate'
-                          ? 'Waybill / Tracking Number (Required for Interstate) *'
-                          : 'Tracking / Waybill Ref (optional)'
-                      }
-                      value={trackingReference}
-                      onChange={(e) => setTrackingReference(e.target.value)}
-                      className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
-                    />
-                    <input
-                      type="text"
-                      placeholder="Dispatch Notes (optional)"
-                      value={dispatchNotes}
-                      onChange={(e) => setDispatchNotes(e.target.value)}
-                      className="bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
-                    />
-                  </div>
-                  <div className="bg-surface border border-border rounded-xl p-3 space-y-1.5">
-                    <label className="block text-[11px] font-bold text-main flex items-center gap-1.5">
-                      <Upload className="w-3.5 h-3.5 text-accent" />
-                      <span>Upload Package Photo, Video or Waybill Receipt *</span>
-                    </label>
-                    <input
-                      type="file"
-                      required
-                      accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf"
-                      onChange={(e) => setDispatchProofFile(e.target.files?.[0] || null)}
-                      className="w-full text-xs text-main"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={isDispatching}
-                    className="w-full py-3 px-4 rounded-xl bg-accent hover:opacity-90 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-card disabled:opacity-60 cursor-pointer"
-                  >
-                    <Truck className="w-4 h-4 text-white" />
-                    <span>{isDispatching ? 'Uploading & Updating Dispatch...' : 'Submit Proof & Mark Dispatched'}</span>
-                  </button>
-                </form>
-              )}
-
-              {(transaction.status === 'DISPATCHED' || isReleased) && (
-                <div className="space-y-3 text-xs">
-                  <div className="bg-surface border border-border rounded-xl p-3 flex flex-wrap gap-4 text-muted">
-                    <span>
-                      Courier: <strong className="text-main">{transaction.courier_name || 'Logged'}</strong>
-                    </span>
-                    {transaction.tracking_number && (
-                      <span>
-                        Tracking: <strong className="text-main">{transaction.tracking_number}</strong>
+                    {transaction.status === 'DISPATCHED' && !isDisputed && !isReleased && (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent/10 text-accent border border-accent/20">
+                        Next step
                       </span>
                     )}
-                    <span>
-                      Dispatch Proof Files:{' '}
-                      <strong className="text-main">{transaction.evidence_summary?.dispatchProofCount ?? 1}</strong>
-                    </span>
                   </div>
 
-                  {!isReleased && (
-                    <form onSubmit={handleUploadHandoverProof} className="bg-surface border border-border rounded-xl p-3 flex flex-col sm:flex-row sm:items-center gap-2">
-                      <input
-                        type="file"
-                        accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf"
-                        onChange={(e) => setHandoverFile(e.target.files?.[0] || null)}
-                        className="flex-1 text-xs text-main"
+                  {isDisputed ? (
+                    <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-rose-800">
+                      <AlertOctagon className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
+                      <div>
+                        <strong>Code entry paused:</strong> This order is under dispute review. Payout cannot be released until resolved.
+                      </div>
+                    </div>
+                  ) : isCodeLocked ? (
+                    <div className="bg-rose-50 border-2 border-rose-200 rounded-2xl p-5 space-y-2">
+                      <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
+                        <AlertOctagon className="w-5 h-5 text-rose-700" />
+                        <span>Security lockout active</span>
+                      </div>
+                      <p className="text-xs text-rose-800 leading-relaxed">
+                        Code verification locked after 5 incorrect attempts. Please contact Relyvora Support.
+                      </p>
+                    </div>
+                  ) : isReleased ? (
+                    <div className="bg-accent/10 border border-accent/20 rounded-xl p-4 space-y-2.5">
+                      <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-accent">
+                        <span>Settlement confirmed ({formatNaira(Number(transaction.item_price))})</span>
+                        <Sparkles className="w-4 h-4 text-accent" />
+                      </div>
+                      <div className="bg-surface border border-border rounded-lg p-3 text-xs space-y-1.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted">Seller payout transfer:</span>
+                          <span className="font-semibold text-main">
+                            {formatNaira(Number(transaction.item_price))} &middot; {transaction.anchor_vendor_transfer_id || transaction.payout_transfer_id || 'Recorded'}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-muted">Protection fee transfer:</span>
+                          <span className="font-semibold text-main">
+                            {formatNaira(Number(transaction.protection_fee))} &middot; {transaction.anchor_fee_transfer_id || 'Recorded'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <form onSubmit={handleVerifyCode} className="space-y-3">
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <input
+                          id="vendor-release-code-input"
+                          name="releaseCode"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={6}
+                          placeholder="6-digit release code"
+                          value={enteredCode}
+                          onChange={(e) => {
+                            setEnteredCode(e.target.value.replace(/\D/g, ''));
+                            setVerificationError(null);
+                          }}
+                          className="flex-1 min-h-[48px] bg-surface border border-border rounded-xl px-4 py-3 text-lg font-heading tabular-nums font-bold tracking-widest text-main text-center focus:outline-none focus:ring-2 focus:ring-accent"
+                        />
+                        <button
+                          type="submit"
+                          disabled={isVerifying || enteredCode.trim().length !== 6}
+                          className="min-h-[48px] px-5 py-3 rounded-xl bg-accent hover:opacity-95 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-card disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          <CheckCircle2 className="w-4 h-4" />
+                          <span>{isVerifying ? 'Verifying...' : 'Verify release code'}</span>
+                        </button>
+                      </div>
+
+                      {verificationError && (
+                        <div role="status" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center gap-2">
+                          <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+                          <span>{verificationError}</span>
+                        </div>
+                      )}
+
+                      {/* Isolated Sandbox Cooling-Hold Testing Drawer (Default OFF, hidden in production/live) */}
+                      {!liveMode && (
+                        <details className="rounded-xl border border-amber-200 bg-amber-50/70 p-3 text-xs">
+                          <summary className="cursor-pointer font-semibold text-amber-950 select-none">
+                            Sandbox testing options (standard cooling hold active by default)
+                          </summary>
+                          <div className="mt-2.5 pt-2.5 border-t border-amber-200/80 space-y-2">
+                            <p className="text-[11px] text-amber-900 leading-relaxed">
+                              By default, delivery verification follows the real cooling-hold rule. Enable accelerated settlement below only when testing post-cooling settlement in sandbox. This option is unavailable and rejected in live/production mode.
+                            </p>
+                            <label className="flex items-start gap-2 text-xs text-amber-950 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={sandboxSkipCoolingHold}
+                                onChange={(e) => setSandboxSkipCoolingHold(e.target.checked)}
+                                className="mt-0.5 rounded border-amber-400 text-accent focus:ring-accent cursor-pointer"
+                              />
+                              <span>Accelerate sandbox settlement (skip cooling hold for this test run)</span>
+                            </label>
+                          </div>
+                        </details>
+                      )}
+                    </form>
+                  )}
+                </div>
+              );
+
+              const dispatchDetailsSection = (
+                <div key="dispatch-details" className="bg-site border border-border rounded-2xl p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-3 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-heading font-semibold text-main">
+                        Dispatch details
+                      </h3>
+                      <p className="text-xs text-muted mt-0.5 leading-relaxed">
+                        {transaction.status === 'FUNDS_LOCKED'
+                          ? 'Upload a package photo, video, or waybill receipt and enter courier details to mark this order dispatched.'
+                          : 'Recorded courier details and private dispatch evidence for this order.'}
+                      </p>
+                    </div>
+                    {transaction.status === 'DISPATCHED' || isReleased ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-semibold bg-accent/10 text-accent border border-accent/20">
+                        <Check className="w-3.5 h-3.5 text-accent" />
+                        <span>Dispatched</span>
+                      </span>
+                    ) : transaction.status === 'FUNDS_LOCKED' ? (
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-accent/10 text-accent border border-accent/20">
+                        Next step
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {transaction.status === 'FUNDS_LOCKED' && (
+                    <form onSubmit={handleMarkDispatched} className="space-y-3.5">
+                      {dispatchError && (
+                        <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
+                          {dispatchError}
+                        </div>
+                      )}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          required
+                          placeholder="Courier or dispatch rider name *"
+                          value={carrierName}
+                          onChange={(e) => setCarrierName(e.target.value)}
+                          className="min-h-[42px] bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
+                        />
+                        <input
+                          type="tel"
+                          required
+                          placeholder="Rider or courier phone *"
+                          value={carrierPhone}
+                          onChange={(e) => setCarrierPhone(e.target.value)}
+                          className="min-h-[42px] bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <input
+                          type="text"
+                          required={isInterstate}
+                          placeholder={
+                            isInterstate
+                              ? 'Waybill or tracking number (required for interstate) *'
+                              : 'Tracking or waybill reference (optional)'
+                          }
+                          value={trackingReference}
+                          onChange={(e) => setTrackingReference(e.target.value)}
+                          className="min-h-[42px] bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Dispatch notes (optional)"
+                          value={dispatchNotes}
+                          onChange={(e) => setDispatchNotes(e.target.value)}
+                          className="min-h-[42px] bg-surface border border-border rounded-xl px-3 py-2 text-xs text-main"
+                        />
+                      </div>
+
+                      <EvidenceUploadField
+                        label="Package photo, video, or waybill receipt"
+                        file={dispatchProofFile}
+                        onFileChange={(f) => {
+                          setDispatchProofFile(f);
+                          setDispatchError(null);
+                        }}
+                        required
+                        isUploading={isDispatching}
                       />
+
                       <button
                         type="submit"
-                        disabled={isUploadingHandover || !handoverFile}
-                        className="px-3.5 py-2 rounded-lg bg-site border border-border hover:bg-border/40 text-main font-bold text-xs cursor-pointer disabled:opacity-50"
+                        disabled={isDispatching}
+                        className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-card disabled:opacity-60 cursor-pointer"
                       >
-                        {isUploadingHandover ? 'Uploading...' : 'Add Delivery Handover Proof'}
+                        <Truck className="w-4 h-4 text-white" />
+                        <span>{isDispatching ? 'Uploading & marking dispatched...' : 'Submit dispatch details'}</span>
                       </button>
                     </form>
                   )}
-                  {handoverNotice && <p className="text-[11px] text-emerald-600 font-semibold">{handoverNotice}</p>}
-                </div>
-              )}
-            </div>
 
-            {/* 2. Code Verification Input */}
-            <div className="bg-site border border-border rounded-2xl p-5 space-y-4">
-              <div>
-                <h3 className="text-sm font-heading font-semibold text-main">2. Unlock Escrow Payout</h3>
-                <p className="text-xs text-muted mt-0.5">
-                  Ask the buyer or delivery rider for the 6-digit release code given upon inspection.
-                </p>
-              </div>
+                  {(transaction.status === 'DISPATCHED' || isReleased || isDisputed) && (
+                    <div className="space-y-3 text-xs">
+                      <div className="bg-surface border border-border rounded-xl p-3.5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-muted">
+                        <div>
+                          <span className="text-[11px] block">Courier / rider</span>
+                          <strong className="text-main">{transaction.courier_name || 'Logged'}</strong>
+                        </div>
+                        {transaction.courier_phone && (
+                          <div>
+                            <span className="text-[11px] block">Courier phone</span>
+                            <strong className="text-main font-heading tabular-nums">{transaction.courier_phone}</strong>
+                          </div>
+                        )}
+                        {transaction.tracking_number && (
+                          <div>
+                            <span className="text-[11px] block">Waybill / tracking</span>
+                            <strong className="text-main font-heading tabular-nums">{transaction.tracking_number}</strong>
+                          </div>
+                        )}
+                        <div>
+                          <span className="text-[11px] block">Dispatched at</span>
+                          <strong className="text-main font-heading tabular-nums">
+                            {formatWatDateTime(transaction.dispatched_at, 'Recorded')}
+                          </strong>
+                        </div>
+                      </div>
 
-              {isDisputed ? (
-                <div className="bg-rose-50 border border-rose-200 rounded-xl p-3.5 flex items-start gap-2.5 text-xs text-rose-800">
-                  <AlertOctagon className="w-4 h-4 text-rose-700 shrink-0 mt-0.5" />
-                  <div>
-                    <strong>Code Entry Disabled:</strong> This transaction is in dispute. Escrow funds cannot be released until resolved.
-                  </div>
-                </div>
-              ) : isCodeLocked ? (
-                <div className="bg-rose-50 border-2 border-rose-200 rounded-2xl p-5 space-y-2">
-                  <div className="flex items-center gap-2 text-rose-800 font-bold text-sm">
-                    <AlertOctagon className="w-5 h-5 text-rose-700" />
-                    <span>SECURITY LOCKOUT ACTIVATED</span>
-                  </div>
-                  <p className="text-xs text-rose-800 leading-relaxed">
-                    Locked after 5 incorrect attempts. Please contact Relyvora Support.
-                  </p>
-                </div>
-              ) : isReleased ? (
-                <div className="bg-accent/10 border border-accent/20 rounded-xl p-4 space-y-2">
-                  <div className="flex items-center justify-center gap-1.5 text-xs font-bold text-accent">
-                    <span>Payout Unlocked ({formatNaira(Number(transaction.item_price))})</span>
-                    <Sparkles className="w-4 h-4 text-accent" />
-                  </div>
-                  <div className="bg-surface border border-border rounded-lg p-3 text-xs space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted">Seller Settlement Transfer:</span>
-                      <span className="font-semibold text-main">
-                        {formatNaira(Number(transaction.item_price))} &middot; {transaction.anchor_vendor_transfer_id || transaction.payout_transfer_id || 'Recorded'}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted">Protection Fee Transfer:</span>
-                      <span className="font-semibold text-main">
-                        {formatNaira(Number(transaction.protection_fee))} &middot; {transaction.anchor_fee_transfer_id || 'Recorded'}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <form onSubmit={handleVerifyCode} className="space-y-3">
-                  <div className="flex gap-2">
-                    <input
-                      id="vendor-release-code-input"
-                      name="releaseCode"
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      placeholder="6-digit code"
-                      value={enteredCode}
-                      onChange={(e) => {
-                        setEnteredCode(e.target.value.replace(/\D/g, ''));
-                        setVerificationError(null);
-                      }}
-                      className="flex-1 bg-surface border border-border rounded-xl px-4 py-3 text-lg font-heading tabular-nums font-bold tracking-widest text-main text-center focus:outline-none focus:ring-2 focus:ring-accent"
-                    />
-                    <button
-                      type="submit"
-                      disabled={isVerifying || enteredCode.trim().length !== 6}
-                      className="px-5 py-3 rounded-xl bg-accent hover:opacity-90 text-white font-bold text-xs sm:text-sm flex items-center justify-center gap-2 transition-all shadow-card disabled:opacity-50 cursor-pointer"
-                    >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>Verify &amp; Release</span>
-                    </button>
-                  </div>
+                      {sellerEvidenceFiles.length > 0 && (
+                        <div className="space-y-1.5">
+                          <span className="text-[11px] font-semibold text-muted block">
+                            Uploaded dispatch &amp; handover files ({sellerEvidenceFiles.length}):
+                          </span>
+                          <div className="space-y-1.5">
+                            {sellerEvidenceFiles.map((f: any) => (
+                              <div
+                                key={f.id}
+                                className="flex items-center justify-between gap-2 bg-surface px-3 py-2 rounded-xl border border-border"
+                              >
+                                <span className="truncate text-[11px] font-medium text-main">
+                                  {f.original_filename || f.evidence_category}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenOwnEvidenceFile(f.id)}
+                                  className="text-[11px] font-semibold text-accent hover:underline inline-flex items-center gap-1 cursor-pointer shrink-0"
+                                >
+                                  <span>View</span>
+                                  <ExternalLink className="w-3 h-3" />
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
 
-                  {!liveMode && (
-                    <label className="flex items-center gap-2 text-xs text-muted cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={sandboxSkipCoolingHold}
-                        onChange={(e) => setSandboxSkipCoolingHold(e.target.checked)}
-                        className="rounded border-border text-accent focus:ring-accent cursor-pointer"
-                      />
-                      <span>Settle payout and fee transfer immediately in test mode (skip cooling hold)</span>
-                    </label>
-                  )}
-
-                  {verificationError && (
-                    <div role="status" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800 flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
-                      <span>{verificationError}</span>
+                      {transaction.status === 'DISPATCHED' && !isReleased && !isDisputed && (
+                        <details className="rounded-xl border border-border bg-surface p-3.5">
+                          <summary className="cursor-pointer text-xs font-semibold text-main select-none">
+                            Add delivery handover proof (optional)
+                          </summary>
+                          <form onSubmit={handleUploadHandoverProof} className="mt-3 pt-3 border-t border-border space-y-3">
+                            <EvidenceUploadField
+                              label="Delivery handover photo or signed waybill"
+                              file={handoverFile}
+                              onFileChange={(f) => {
+                                setHandoverFile(f);
+                                setHandoverError(null);
+                              }}
+                              isUploading={isUploadingHandover}
+                              successMessage={handoverNotice}
+                              errorMessage={handoverError}
+                              compact
+                            />
+                            <button
+                              type="submit"
+                              disabled={isUploadingHandover || !handoverFile}
+                              className="min-h-[38px] px-4 py-2 rounded-xl bg-site border border-border hover:bg-border/35 text-main font-bold text-xs cursor-pointer disabled:opacity-50"
+                            >
+                              {isUploadingHandover ? 'Uploading...' : 'Upload handover proof'}
+                            </button>
+                          </form>
+                        </details>
+                      )}
                     </div>
                   )}
-                </form>
-              )}
-            </div>
+                </div>
+              );
 
-            {/* Vendor Dispute Button (Scenario 2 / Scenario 3 Hostage / Unreachable Buyer) */}
+              return transaction.status === 'FUNDS_LOCKED'
+                ? [dispatchDetailsSection, confirmDeliverySection]
+                : [confirmDeliverySection, dispatchDetailsSection];
+            })()}
+
+            {/* Seller Report a Problem Row */}
             {!isReleased && !isDisputed && (
-              <div className="pt-2 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-4">
-                <div className="text-xs text-muted">
-                  <span>Buyer refusing delivery or withholding code after taking item?</span>
+              <div className="pt-3 border-t border-border flex flex-col sm:flex-row items-center justify-between gap-3">
+                <div className="text-xs text-muted text-center sm:text-left">
+                  <span>Buyer refusing delivery or withholding release code after receiving the order?</span>
                 </div>
                 <button
                   type="button"
@@ -2071,10 +2247,10 @@ function EscrowTrackerContent() {
                     setDisputeError(null);
                     setIsDisputeModalOpen(true);
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs flex items-center gap-2 cursor-pointer"
+                  className="w-full sm:w-auto min-h-[40px] px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 border border-amber-200 text-amber-900 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer shrink-0"
                 >
                   <AlertTriangle className="w-4 h-4" />
-                  <span>Open Vendor Dispute</span>
+                  <span>Report a problem</span>
                 </button>
               </div>
             )}
@@ -2177,7 +2353,7 @@ function EscrowTrackerContent() {
               <div className="flex items-center gap-2">
                 <AlertOctagon className="w-5 h-5 text-rose-600" />
                 <h3 className="font-heading font-semibold text-base text-rose-950">
-                  {disputeRole === 'VENDOR' ? 'Open Vendor Dispute' : 'Freeze Escrow & Open Dispute'}
+                  {disputeRole === 'VENDOR' ? 'Report a problem' : 'Report a problem & pause payout'}
                 </h3>
               </div>
               <button onClick={() => setIsDisputeModalOpen(false)} className="text-rose-700 hover:text-rose-950 cursor-pointer">
@@ -2220,17 +2396,14 @@ function EscrowTrackerContent() {
                 />
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-main uppercase mb-1.5">
-                  Attach Evidence File (optional, private):
-                </label>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp,video/mp4,application/pdf"
-                  onChange={(e) => setDisputeFile(e.target.files?.[0] || null)}
-                  className="w-full text-xs text-main"
-                />
-              </div>
+              <EvidenceUploadField
+                label="Attach supporting evidence (optional)"
+                file={disputeFile}
+                onFileChange={(f) => setDisputeFile(f)}
+                disabled={isSubmittingDispute}
+                isUploading={isSubmittingDispute}
+                compact
+              />
 
               {disputeRole === 'BUYER' && otpSent && (
                 <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 space-y-2">

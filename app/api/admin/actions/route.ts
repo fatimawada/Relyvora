@@ -151,7 +151,7 @@ export async function POST(request: NextRequest) {
         success: true,
         maskedBuyerPhone: delivery.maskedPhone,
         codeExpiresAt: life.codeExpiresAt,
-        ...(!isLive ? { sandbox_release_code: rawCode } : {}),
+        ...(!isLive && process.env.VERCEL_ENV !== 'production' ? { sandbox_release_code: rawCode } : {}),
       });
     }
 

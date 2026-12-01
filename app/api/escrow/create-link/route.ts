@@ -2,19 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { calculatePricing } from '@/lib/pricing';
-import { isLiveMode, getServerPaymentsMode } from '@/lib/paymentsMode';
+import { getServerPaymentsMode } from '@/lib/paymentsMode';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
-import { getAnchorFboAccountId } from '@/lib/anchor';
 import { AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
 import {
   getVendorAllowlistModeServer,
   validateOrderCreationServer,
 } from '@/lib/safetyLimits';
-import {
-  generateCryptographicReleaseCode,
-  computeReleaseCodeHmac,
-  calculateDeliveryWindowCodeExpiration,
-} from '@/lib/releaseCode';
 import { getDeliveryAndLifecycleConfig } from '@/lib/orderLifecycle';
 import { resolveVendorSessionForWrite } from '@/lib/orderAuth';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
@@ -194,7 +188,6 @@ export async function POST(request: NextRequest) {
 
     const txId = crypto.randomUUID();
     const now = new Date().toISOString();
-    const isLive = isLiveMode();
 
     const lcConfig = await getDeliveryAndLifecycleConfig(supabase);
     const deliveryWindowDays =
@@ -205,11 +198,9 @@ export async function POST(request: NextRequest) {
       Date.now() + lcConfig.lifecycle.payment_expiry_hours * 3600 * 1000
     ).toISOString();
 
-    const rawCode = isLive ? null : generateCryptographicReleaseCode();
-    const hmacHash = rawCode ? computeReleaseCodeHmac(txId, rawCode) : null;
-    const codeExpiresAt = rawCode
-      ? calculateDeliveryWindowCodeExpiration(deliveryType, lcConfig.delivery).codeExpiresAt
-      : null;
+    // Release codes are generated strictly AFTER payment confirmation (never at unpaid link creation)
+    const hmacHash: string | null = null;
+    const codeExpiresAt: string | null = null;
 
     // Collection Virtual NUBAN is activated only after buyer verification + explicit Terms acceptance (Phase F).
     const virtualNubanId: string | null = null;
@@ -336,8 +327,9 @@ export async function POST(request: NextRequest) {
       whatsappError = waResult.error;
     }
 
+    const { release_code_hash: _ignoredHash, ...safeData } = data as Record<string, any>;
     const sanitizedTx = applyWhatsappVerificationRedaction({
-      ...data,
+      ...safeData,
       buyer_whatsapp_consent: hasWhatsappConsent,
       buyer_phone_verified: false,
       buyer_phone_verified_at: null,
@@ -358,7 +350,6 @@ export async function POST(request: NextRequest) {
       transaction: sanitizedTx,
       whatsapp_delivery_status: whatsappStatus,
       ...(whatsappError ? { whatsapp_error: whatsappError } : {}),
-      ...(isLive ? {} : { sandbox_release_code: rawCode }),
     }, { status: 201 });
   } catch (err: any) {
     console.error('Unhandled error in create-link:', err);

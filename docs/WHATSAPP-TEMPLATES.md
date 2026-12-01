@@ -108,11 +108,11 @@ curl -X POST "https://graph.facebook.com/v21.0/${WHATSAPP_WABA_ID}/message_templ
 ### 1. `payment_link_v1` (`UTILITY`) — Live on Meta
 - **Body:**
   > Hello. {{1}} has created a payment link on Relyvora for {{2}} (₦{{3}}). Your payment is securely held until your order is delivered. Tap Continue to open your payment page.
-- **Footer:** `Secured by Relyvora Escrow`
+- **Footer:** `Not expecting this? Tap “Not my order.”`
 - **Buttons:**
   - `0` (`QUICK_REPLY`): `Continue` *(code-only payload: `CONFIRM_ORDER:<txId>`)*
   - `1` (`QUICK_REPLY`): `Not my order` *(code-only payload: `NOT_ME_ORDER:<txId>`)*
-  - `2` (`URL`): `Open payment page` — `https://ng.relyvora.com/pay/{{1}}`
+  - `2` (`URL`): `Review and pay` — `https://ng.relyvora.com/pay/{{1}}`
 - **Variables & Sample Values:**
   1. Body `{{1}}` (Vendor Display Name): `Kemi Luxury Hairs`
   2. Body `{{2}}` (Item Name): `24-inch Raw Vietnamese Bone Straight Wig`
@@ -141,7 +141,7 @@ curl -X POST "https://graph.facebook.com/v21.0/${WHATSAPP_WABA_ID}/message_templ
 - **Body:**
   > Good news: {{1}} marked your order {{2}} (Ref: {{3}}) as dispatched with {{4}}. Please inspect your package carefully on arrival before finalizing order handover on Relyvora.
 - **Buttons:**
-  - `0` (`URL`): `Track Order` — `https://ng.relyvora.com/order/{{1}}`
+  - `0` (`URL`): `View Order` — `https://ng.relyvora.com/order/{{1}}`
 - **Variables & Sample Values:**
   1. Body `{{1}}` (Vendor Display Name): `Kemi Luxury Hairs`
   2. Body `{{2}}` (Item Name): `24-inch Raw Vietnamese Bone Straight Wig`

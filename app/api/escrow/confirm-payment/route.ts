@@ -48,6 +48,27 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'transactionId is required.' }, { status: 400 });
     }
 
+    const ALLOWED_BANK_TRANSFER_METHODS = new Set([
+      'BANK_TRANSFER',
+      'SANDBOX_VIRTUAL_NUBAN',
+      'VIRTUAL_NUBAN',
+      'VIRTUAL_NUBAN_TRANSFER',
+      'TRANSFER',
+    ]);
+    const normalizedMethod = String(paymentMethod || '').trim().toUpperCase();
+    if (!ALLOWED_BANK_TRANSFER_METHODS.has(normalizedMethod)) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'UNSUPPORTED_PAYMENT_METHOD',
+          error: 'Only bank transfer payments are supported on Relyvora.',
+        },
+        { status: 400 }
+      );
+    }
+    const authoritativeMethod =
+      normalizedMethod === 'TRANSFER' ? 'BANK_TRANSFER' : normalizedMethod;
+
     const supabase = getServiceSupabase();
 
     // 1. Distributed IP + Transaction Rate Limiting (Fail Closed)
@@ -136,7 +157,7 @@ export async function POST(request: NextRequest) {
         buyer_phone_verified_at: existing.buyer_phone_verified_at || now,
         failed_code_attempts: 0,
         code_locked: false,
-        payment_method: paymentMethod,
+        payment_method: authoritativeMethod,
         paid_at: now,
         updated_at: now,
       })
@@ -155,20 +176,21 @@ export async function POST(request: NextRequest) {
       entryType: 'DEPOSIT_LOCKED',
       amount: Number(existing.total_amount) || 0,
       currency: 'NGN',
-      fromAccount: `Buyer (${paymentMethod})`,
+      fromAccount: `Buyer (${authoritativeMethod})`,
       toAccount: existing.virtual_account_number || 'Relyvora Escrow Vault',
       idempotencyKey: `ledger_${transactionId}_DEPOSIT_LOCKED`,
       metadata: {
-        paymentMethod,
+        paymentMethod: authoritativeMethod,
         mode: 'sandbox',
         virtualAccountNumber: existing.virtual_account_number || null,
       },
     });
 
+    const isSandboxNonProd = !isLiveMode() && process.env.VERCEL_ENV !== 'production';
     const response = NextResponse.json({
       success: true,
       transaction: updated,
-      sandbox_release_code: rawCode,
+      ...(isSandboxNonProd ? { sandbox_release_code: rawCode } : {}),
       code_notice: 'Test code: in live mode this is sent by WhatsApp.',
     });
 

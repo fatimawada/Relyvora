@@ -8,6 +8,7 @@ import { isLiveMode } from '@/lib/paymentsMode';
 import { isCheckoutEnabled } from '@/lib/safetyLimits';
 import { Transaction } from '@/lib/types';
 import { formatNaira } from '@/lib/pricing';
+import { formatShortOrderRef, formatWatDateTime } from '@/lib/dateFormat';
 import { Logo } from '@/components/brand/Logo';
 import { StatusBadge } from '@/components/StatusBadge';
 import { SimulatedPaymentModal } from '@/components/SimulatedPaymentModal';
@@ -24,53 +25,61 @@ import {
   Copy,
   Building2,
   RefreshCw,
-  ArrowLeft,
   MessageCircle,
   Clock,
   XCircle,
+  KeyRound,
+  Mail,
 } from 'lucide-react';
+
+type TransferCheckFeedback =
+  | { kind: 'pending'; message: string }
+  | { kind: 'partial'; message: string }
+  | { kind: 'excess'; message: string }
+  | { kind: 'error'; message: string }
+  | null;
 
 export default function BuyerCheckoutPage() {
   const params = useParams();
   const router = useRouter();
   const id = params?.id as string;
 
-  const [transaction, setTransaction] = useState<Transaction | null>(null);
+  const [transaction, setTransaction] = useState<(Transaction & Record<string, any>) | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [errorKind, setErrorKind] = useState<'unavailable' | 'temporary' | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+
   const [copiedAccount, setCopiedAccount] = useState(false);
+  const [copiedAmount, setCopiedAmount] = useState(false);
+  const [copiedSandboxCode, setCopiedSandboxCode] = useState(false);
+
   const [isCheckingStatus, setIsCheckingStatus] = useState(false);
+  const [statusFeedback, setStatusFeedback] = useState<TransferCheckFeedback>(null);
+
   const [isResendingWhatsapp, setIsResendingWhatsapp] = useState(false);
   const [resendWhatsappNotice, setResendWhatsappNotice] = useState<string | null>(null);
   const [resendWhatsappError, setResendWhatsappError] = useState<string | null>(null);
+
   const [buyerTermsAccepted, setBuyerTermsAccepted] = useState(false);
   const [buyerAgeConfirmed, setBuyerAgeConfirmed] = useState(false);
   const [isSavingConsent, setIsSavingConsent] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
-  const [storedReleaseCode, setStoredReleaseCode] = useState<string | null>(null);
+
+  // Ephemeral in-memory sandbox test code ONLY for the active buyer tab (never persisted to browser storage or URL)
+  const [sessionSandboxCode, setSessionSandboxCode] = useState<string | null>(null);
 
   const liveMode = isLiveMode() || transaction?.payments_mode === 'live';
 
+  // Scrub any legacy client-stored release code from browser storage immediately
   useEffect(() => {
-    if (liveMode) {
-      setStoredReleaseCode(null);
-      return;
-    }
     if (typeof window !== 'undefined' && id) {
-      const cached = localStorage.getItem(`relyvora_buyer_escrow_${id}`);
-      if (cached) {
-        try {
-          const parsed = JSON.parse(cached);
-          if (parsed.releaseCode) {
-            setStoredReleaseCode(parsed.releaseCode);
-          }
-        } catch {
-          // ignore
-        }
+      try {
+        window.localStorage.removeItem(`relyvora_buyer_escrow_${id}`);
+      } catch {
+        // ignore storage restrictions
       }
     }
-  }, [id, liveMode]);
+  }, [id]);
 
   const loadTransaction = async () => {
     if (!id) return;
@@ -105,27 +114,29 @@ export default function BuyerCheckoutPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [id, router]);
 
-  // Real-time polling for incoming bank transfer and WhatsApp confirmation status
+  // Background polling while awaiting bank transfer or WhatsApp confirmation
   useEffect(() => {
     if (!id || !transaction || transaction.status !== 'AWAITING_PAYMENT') return;
 
     const interval = setInterval(async () => {
-      const { data, code, transactionPreview } = await getTransactionById(id);
-      if (data) {
-        if (
-          data.status !== transaction.status ||
-          data.buyer_phone_verified !== transaction.buyer_phone_verified ||
-          data.whatsapp_blocked !== transaction.whatsapp_blocked
-        ) {
-          setTransaction(data);
+      try {
+        const { data, code, transactionPreview } = await getTransactionById(id);
+        if (data) {
+          const changed =
+            data.status !== transaction.status ||
+            data.buyer_phone_verified !== transaction.buyer_phone_verified ||
+            data.whatsapp_blocked !== transaction.whatsapp_blocked ||
+            Number(data.amount_paid || 0) !== Number(transaction.amount_paid || 0);
+          if (changed) {
+            setTransaction(data);
+          }
+        } else if (code === 'AUTH_REQUIRED' && transactionPreview?.status === 'FUNDS_LOCKED') {
+          router.push(`/order/${encodeURIComponent(id)}`);
         }
-        if (data.status === 'FUNDS_LOCKED') {
-          router.push(`/order/${data.id}?new_payment=true`);
-        }
-      } else if (code === 'AUTH_REQUIRED' && transactionPreview?.status === 'FUNDS_LOCKED') {
-        router.push(`/order/${encodeURIComponent(id)}?new_payment=true`);
+      } catch {
+        // Silent background poll retry
       }
-    }, 4000);
+    }, 5000);
 
     return () => clearInterval(interval);
   }, [
@@ -133,6 +144,7 @@ export default function BuyerCheckoutPage() {
     transaction?.status,
     transaction?.buyer_phone_verified,
     transaction?.whatsapp_blocked,
+    transaction?.amount_paid,
     router,
   ]);
 
@@ -170,10 +182,10 @@ export default function BuyerCheckoutPage() {
             : prev
         );
       } else if (!json.success) {
-        setConsentError(json.error || 'Could not record consent.');
+        setConsentError(json.error || 'Could not record your acceptance. Please try again.');
       }
-    } catch (err: any) {
-      setConsentError(err?.message || 'Network error saving terms consent.');
+    } catch {
+      setConsentError('Network error while saving your acceptance. Please try again.');
     } finally {
       setIsSavingConsent(false);
     }
@@ -202,81 +214,132 @@ export default function BuyerCheckoutPage() {
       } else {
         setConsentError(json.error || 'Could not confirm order in test mode.');
       }
-    } catch (err: any) {
-      setConsentError(err?.message || 'Network error confirming test order.');
+    } catch {
+      setConsentError('Network error confirming test order.');
     } finally {
       setIsSavingConsent(false);
     }
   };
 
+  // Sandbox-only confirmation handler — never writes codes to URLs or browser storage
   const handleConfirmPayment = async (method: string) => {
-    if (!transaction) return;
+    if (!transaction || liveMode) return;
     if ((!buyerTermsAccepted || !buyerAgeConfirmed) && !transaction.buyer_terms_accepted_at) {
-      setConsentError('Please accept the Terms and confirm you are 18+ before paying.');
+      setConsentError('Please accept the Terms and confirm you are 18+ before continuing.');
       return;
     }
 
-    try {
-      const res = await fetch('/api/escrow/confirm-payment', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          transactionId: transaction.id,
-          paymentMethod: method,
-        }),
-      });
+    const res = await fetch('/api/escrow/confirm-payment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        transactionId: transaction.id,
+        paymentMethod: method === 'BANK_TRANSFER' ? 'BANK_TRANSFER' : 'SANDBOX_VIRTUAL_NUBAN',
+      }),
+    });
 
-      const json = await res.json();
-      if (json.success && json.transaction) {
-        const code = json.sandbox_release_code || '';
-        const token = json.buyer_auth_token || '';
-
-        if (typeof window !== 'undefined' && code) {
-          localStorage.setItem(
-            `relyvora_buyer_escrow_${transaction.id}`,
-            JSON.stringify({
-              transactionId: transaction.id,
-              releaseCode: code,
-              authToken: token,
-              timestamp: Date.now(),
-            })
-          );
-        }
-
-        setStoredReleaseCode(code);
-        setTransaction(json.transaction);
-        setIsPaymentModalOpen(false);
-
-        router.push(`/order/${transaction.id}?new_payment=true&code=${code}`);
-      } else {
-        alert(`Payment error: ${json.error || 'Failed to process payment'}`);
-      }
-    } catch (err: any) {
-      alert(`Network error during payment confirmation: ${err.message}`);
+    const json = await res.json();
+    if (!res.ok || !json.success || !json.transaction) {
+      throw new Error(json.error || 'Failed to confirm test bank transfer.');
     }
+
+    setSessionSandboxCode(!liveMode && json.sandbox_release_code ? String(json.sandbox_release_code) : null);
+    setTransaction(json.transaction);
+    setStatusFeedback(null);
+    setIsPaymentModalOpen(false);
   };
 
+  // Strict read-only status check — NEVER confirms payment without verified backend evidence
   const handleCheckStatus = async () => {
     if (!id) return;
     setIsCheckingStatus(true);
+    setStatusFeedback(null);
     try {
-      const { data } = await getTransactionById(id);
+      const { data, status, code, transactionPreview } = await getTransactionById(id);
       if (data) {
         setTransaction(data);
-        if (data.status !== 'AWAITING_PAYMENT' && data.status !== 'EXPIRED' && data.status !== 'CANCELLED') {
-          router.push(`/order/${data.id}?new_payment=true`);
+        const total = Number(data.total_amount || 0);
+        const paid = Number(data.amount_paid || 0);
+        const excess = Number(data.excess_amount || 0);
+
+        if (data.status === 'EXPIRED' || data.status === 'CANCELLED') {
+          setStatusFeedback(null);
+        } else if (data.status !== 'AWAITING_PAYMENT') {
+          if (excess > 0 || paid > total) {
+            setStatusFeedback({
+              kind: 'excess',
+              message: `Payment confirmed. An excess transfer of ${formatNaira(excess || Math.max(0, paid - total))} was recorded for refund handling.`,
+            });
+          } else {
+            setStatusFeedback(null);
+          }
+        } else if (paid > 0 && paid < total) {
+          const remaining = Math.max(0, total - paid);
+          setStatusFeedback({
+            kind: 'partial',
+            message: `Partial transfer of ${formatNaira(paid)} received. Transfer the remaining ${formatNaira(remaining)} to complete payment.`,
+          });
+        } else {
+          setStatusFeedback({
+            kind: 'pending',
+            message:
+              'Payment confirmation pending. We have not received bank settlement confirmation yet — transfers typically settle within a few moments. Tap again shortly to re-check.',
+          });
         }
+      } else if (code === 'AUTH_REQUIRED' && transactionPreview?.status) {
+        router.push(`/order/${encodeURIComponent(id)}`);
+      } else if (code === 'TEMPORARILY_UNAVAILABLE' || (typeof status === 'number' && status >= 500)) {
+        setStatusFeedback({
+          kind: 'error',
+          message: 'Temporary payment verification issue. Please wait a moment and tap "I\'ve made the transfer" again.',
+        });
+      } else {
+        setStatusFeedback({
+          kind: 'error',
+          message: 'We could not verify payment status right now. Please try again shortly.',
+        });
       }
+    } catch {
+      setStatusFeedback({
+        kind: 'error',
+        message: 'Temporary network error while checking payment status. Please try again.',
+      });
     } finally {
       setIsCheckingStatus(false);
     }
   };
 
-  const handleCopyAccount = () => {
+  const handleCopyAccount = async () => {
     if (!transaction?.virtual_account_number) return;
-    navigator.clipboard.writeText(transaction.virtual_account_number);
-    setCopiedAccount(true);
-    setTimeout(() => setCopiedAccount(false), 2000);
+    try {
+      await navigator.clipboard.writeText(transaction.virtual_account_number);
+      setCopiedAccount(true);
+      setTimeout(() => setCopiedAccount(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopyAmount = async () => {
+    if (!transaction?.total_amount) return;
+    try {
+      await navigator.clipboard.writeText(String(Number(transaction.total_amount)));
+      setCopiedAmount(true);
+      setTimeout(() => setCopiedAmount(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
+
+  const handleCopySandboxCode = async () => {
+    if (!sessionSandboxCode) return;
+    try {
+      await navigator.clipboard.writeText(sessionSandboxCode);
+      setCopiedSandboxCode(true);
+      setTimeout(() => setCopiedSandboxCode(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
   };
 
   const handleResendWhatsapp = async () => {
@@ -291,13 +354,13 @@ export default function BuyerCheckoutPage() {
       const json = await res.json();
       if (res.ok && json.success) {
         setResendWhatsappNotice(
-          `Confirmation sent on WhatsApp to ${json.buyer_phone_masked || transaction.buyer_phone_masked || 'your number'}. Tap "Confirm this is me" in WhatsApp.`
+          `Confirmation sent on WhatsApp to ${json.buyer_phone_masked || transaction.buyer_phone_masked || 'your number'}. Tap Continue in WhatsApp to confirm this order.`
         );
       } else {
-        setResendWhatsappError(json.error || 'Could not re-send WhatsApp confirmation message.');
+        setResendWhatsappError(json.error || 'Could not re-send WhatsApp confirmation.');
       }
-    } catch (err: any) {
-      setResendWhatsappError(err?.message || 'Network error re-sending WhatsApp confirmation.');
+    } catch {
+      setResendWhatsappError('Network error re-sending WhatsApp confirmation.');
     } finally {
       setIsResendingWhatsapp(false);
     }
@@ -305,9 +368,9 @@ export default function BuyerCheckoutPage() {
 
   if (isLoading) {
     return (
-      <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
+      <div className="min-h-[65vh] flex flex-col items-center justify-center p-4 text-center">
         <div className="w-8 h-8 border-3 border-accent border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-sm font-medium text-muted">Loading secure checkout...</p>
+        <p className="text-sm font-medium text-muted">Loading protected checkout...</p>
       </div>
     );
   }
@@ -335,14 +398,14 @@ export default function BuyerCheckoutPage() {
               <button
                 type="button"
                 onClick={loadTransaction}
-                className="px-5 py-2.5 bg-accent hover:opacity-90 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity cursor-pointer"
+                className="px-5 py-2.5 bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity cursor-pointer"
               >
                 Try again
               </button>
             ) : (
               <Link
                 href="/"
-                className="px-5 py-2.5 bg-accent hover:opacity-90 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity text-center"
+                className="px-5 py-2.5 bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold rounded-xl transition-opacity text-center"
               >
                 Return to Relyvora
               </Link>
@@ -365,23 +428,197 @@ export default function BuyerCheckoutPage() {
   const consentRecorded =
     (buyerTermsAccepted && buyerAgeConfirmed) ||
     Boolean(transaction.buyer_terms_accepted_at && (transaction as any).buyer_age_confirmed !== false);
-  const sellerSubtotal =
-    Number(transaction.item_price || 0) + Number(transaction.delivery_fee || 0);
+
+  const itemPrice = Number(transaction.item_price || 0);
+  const deliveryFee = Number(transaction.delivery_fee || 0);
+  const sellerSubtotal = itemPrice + deliveryFee;
+  const protectionFee = Number(transaction.protection_fee || 0);
+  const totalAmount = Number(transaction.total_amount || 0);
+  const amountPaid = Number(transaction.amount_paid || 0);
+  const excessAmount = Number(transaction.excess_amount || 0);
+  const isPartialPayment =
+    transaction.status === 'AWAITING_PAYMENT' && amountPaid > 0 && amountPaid < totalAmount;
+  const remainingBalance = Math.max(0, totalAmount - amountPaid);
+  const shortRef = formatShortOrderRef(transaction.id);
+  const expiryDisplay = transaction.expires_at
+    ? formatWatDateTime(transaction.expires_at)
+    : transaction.created_at
+      ? formatWatDateTime(new Date(new Date(transaction.created_at).getTime() + 24 * 60 * 60 * 1000).toISOString())
+      : '24 hours from creation';
+
+  const renderBankTransferPanel = (isSandboxPanel: boolean) => {
+    const hasAccountNumber = Boolean(transaction.virtual_account_number);
+    return (
+      <div className="space-y-4">
+        <div className="bg-site border border-border rounded-2xl p-4 sm:p-5 space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div className="flex items-center gap-2">
+              <Building2 className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+              <span className="text-xs font-bold uppercase tracking-wider text-accent">
+                {isSandboxPanel ? 'Sandbox Bank Transfer Account' : 'Dedicated Bank Transfer Account'}
+              </span>
+            </div>
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border ${
+                isPartialPayment
+                  ? 'bg-amber-50 text-amber-900 border-amber-200'
+                  : 'bg-accent/10 text-accent border-accent/20'
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  isPartialPayment ? 'bg-amber-600' : 'bg-accent animate-pulse'
+                }`}
+              />
+              <span>{isPartialPayment ? 'Partial payment received' : 'Awaiting payment'}</span>
+            </span>
+          </div>
+
+          {isPartialPayment && (
+            <div
+              role="status"
+              className="bg-amber-50 border border-amber-200 rounded-xl p-3 text-xs text-amber-950 space-y-1"
+            >
+              <p className="font-semibold">
+                Partial transfer received: {formatNaira(amountPaid)} of {formatNaira(totalAmount)}
+              </p>
+              <p className="text-[11px] leading-relaxed">
+                Transfer the remaining <strong>{formatNaira(remainingBalance)}</strong> to this same account to confirm your order.
+              </p>
+            </div>
+          )}
+
+          <div className="bg-surface border border-border rounded-xl divide-y divide-border">
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm">
+              <span className="text-muted">Bank name</span>
+              <span className="font-semibold text-main text-right">
+                {transaction.virtual_bank_name || (isSandboxPanel ? 'Sandbox Virtual Bank' : 'Assigning bank...')}
+              </span>
+            </div>
+
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs sm:text-sm">
+              <span className="text-muted">Account name</span>
+              <span className="font-semibold text-main text-right truncate max-w-[220px] sm:max-w-[260px]">
+                {transaction.virtual_account_name || (isSandboxPanel ? `Relyvora Sandbox / ${transaction.vendor_handle}` : 'Assigning account...')}
+              </span>
+            </div>
+
+            <div className="px-3.5 py-3.5 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[11px] text-muted font-medium block">Account number</span>
+                <span className="text-xl sm:text-2xl font-bold font-heading tabular-nums tracking-wider text-accent select-all block mt-0.5">
+                  {transaction.virtual_account_number || 'Generating...'}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyAccount}
+                disabled={!hasAccountNumber}
+                aria-label="Copy bank account number"
+                className="min-h-[40px] px-3.5 py-2 bg-accent hover:opacity-95 text-white text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {copiedAccount ? <Check className="w-3.5 h-3.5" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5" aria-hidden="true" />}
+                <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <span className="text-[11px] text-muted font-medium block">
+                  {isPartialPayment ? 'Remaining amount payable' : 'Exact amount payable'}
+                </span>
+                <span className="text-base sm:text-lg font-bold font-heading tabular-nums text-main">
+                  {formatNaira(isPartialPayment ? remainingBalance : totalAmount)}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={handleCopyAmount}
+                aria-label="Copy exact transfer amount"
+                className="min-h-[36px] px-3 py-1.5 bg-site hover:bg-border/40 border border-border text-main text-xs font-semibold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer shrink-0"
+              >
+                {copiedAmount ? <Check className="w-3.5 h-3.5 text-accent" aria-hidden="true" /> : <Copy className="w-3.5 h-3.5 text-muted" aria-hidden="true" />}
+                <span>{copiedAmount ? 'Copied' : 'Copy'}</span>
+              </button>
+            </div>
+
+            <div className="px-3.5 py-3 flex items-center justify-between gap-3 text-xs">
+              <span className="text-muted">Payment deadline</span>
+              <span className="font-heading tabular-nums font-medium text-main text-right">
+                {expiryDisplay}
+              </span>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted leading-relaxed">
+            Pay by bank transfer from your bank app, internet banking or your bank&apos;s USSD code. Transfer the exact amount.
+          </p>
+
+          {statusFeedback && (
+            <div
+              role={statusFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`rounded-xl p-3.5 text-xs leading-relaxed border ${
+                statusFeedback.kind === 'error'
+                  ? 'bg-rose-50 border-rose-200 text-rose-900'
+                  : statusFeedback.kind === 'partial'
+                    ? 'bg-amber-50 border-amber-200 text-amber-950'
+                    : 'bg-surface border-border text-main'
+              }`}
+            >
+              {statusFeedback.message}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleCheckStatus}
+            disabled={isCheckingStatus}
+            className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-surface hover:bg-border/25 text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 border border-border transition-colors cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw
+              className={`w-4 h-4 text-accent ${isCheckingStatus ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            <span>{isCheckingStatus ? 'Checking transfer status...' : "I've made the transfer"}</span>
+          </button>
+          <p className="text-[11px] text-muted text-center">
+            Checks bank settlement status automatically. Payments confirm only once funds arrive.
+          </p>
+        </div>
+
+        {isSandboxPanel && (
+          <div className="space-y-3 bg-amber-50 border border-amber-200 rounded-2xl p-4">
+            <div className="flex items-start gap-2.5 text-xs text-amber-950">
+              <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <p className="leading-relaxed">
+                <strong>Sandbox mode:</strong> Use the isolated test control below to record a test bank transfer deposit without moving real money.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setIsPaymentModalOpen(true)}
+              className="w-full min-h-[46px] py-3 px-5 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-opacity cursor-pointer"
+            >
+              <CheckCircle2 className="w-4 h-4 text-white" aria-hidden="true" />
+              <span>Confirm Test Bank Transfer ({formatNaira(totalAmount)})</span>
+            </button>
+          </div>
+        )}
+      </div>
+    );
+  };
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-9 space-y-5 w-full">
-      {/* Main 2-Column Desktop / Single-Column Mobile Checkout Layout */}
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8 space-y-5 w-full">
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-6 items-start">
-        {/* LEFT COLUMN: Order Summary & Desktop Protection Guide */}
-        <div className="lg:col-span-5 space-y-5">
+        {/* LEFT COLUMN: Focused Order Summary */}
+        <div className="lg:col-span-5 space-y-4">
           <div className="bg-surface rounded-2xl sm:rounded-3xl border border-border shadow-xs overflow-hidden">
-            <div className="p-4 sm:p-5 border-b border-border bg-site/60 flex items-center justify-between gap-3">
+            <div className="px-4 py-3.5 sm:px-5 sm:py-4 border-b border-border bg-site/60 flex items-center justify-between gap-3">
               <div className="flex items-center gap-2.5 min-w-0">
-                <Logo variant="symbol" height={26} withLink={false} />
+                <Logo variant="symbol" height={24} withLink={false} />
                 <div className="min-w-0">
-                  <span className="text-[11px] font-semibold text-muted block">
-                    Seller
-                  </span>
+                  <span className="text-[11px] font-medium text-muted block">Seller</span>
                   <span className="text-xs sm:text-sm font-semibold text-main truncate block">
                     {transaction.vendor_handle}
                   </span>
@@ -390,250 +627,282 @@ export default function BuyerCheckoutPage() {
               <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
             </div>
 
-            <div className="p-4 sm:p-6 space-y-4">
-              <div>
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-muted block mb-1">
-                  Order Details
-                </span>
-                <h1 className="text-lg sm:text-2xl font-heading font-bold text-main tracking-tight">
+            <div className="p-4 sm:p-5 space-y-4">
+              <div className="space-y-1">
+                <div className="flex items-center justify-between gap-2 text-[11px] text-muted">
+                  <span className="font-semibold uppercase tracking-wider">Order Summary</span>
+                  <span className="font-heading tabular-nums font-medium">{shortRef}</span>
+                </div>
+                <h1 className="text-lg sm:text-xl font-heading font-bold text-main tracking-tight">
                   {transaction.item_name}
                 </h1>
                 {transaction.buyer_notes && (
-                  <p className="text-xs text-muted mt-1 leading-relaxed">
+                  <p className="text-xs text-muted leading-relaxed">
                     Note: {transaction.buyer_notes}
                   </p>
                 )}
               </div>
 
-              {/* Clean Payment Breakdown */}
-              <div className="bg-site border border-border rounded-2xl p-3.5 sm:p-4 space-y-2">
+              {/* Authoritative Financial Breakdown */}
+              <div className="bg-site border border-border rounded-2xl p-3.5 sm:p-4 space-y-2.5">
                 <div className="flex items-center justify-between text-xs sm:text-sm text-muted">
-                  <span>Item price</span>
+                  <span>Agreed order amount</span>
                   <span className="font-semibold text-main font-heading tabular-nums">
-                    {formatNaira(Number(transaction.item_price))}
+                    {formatNaira(itemPrice)}
                   </span>
                 </div>
 
-                {Number(transaction.delivery_fee || 0) > 0 && (
+                {deliveryFee > 0 && (
                   <div className="flex items-center justify-between text-xs sm:text-sm text-muted">
-                    <span>Delivery charges</span>
+                    <span>Delivery charge</span>
                     <span className="font-semibold text-main font-heading tabular-nums">
-                      {formatNaira(Number(transaction.delivery_fee))}
+                      {formatNaira(deliveryFee)}
                     </span>
                   </div>
                 )}
 
-                <div className="flex items-center justify-between text-xs sm:text-sm text-muted pt-2 border-t border-border">
-                  <span>Amount payable to seller</span>
-                  <span className="font-semibold text-main font-heading tabular-nums">
-                    {formatNaira(sellerSubtotal)}
-                  </span>
-                </div>
+                {deliveryFee > 0 && (
+                  <div className="flex items-center justify-between text-xs sm:text-sm text-muted pt-2 border-t border-border">
+                    <span>Amount payable to seller</span>
+                    <span className="font-semibold text-main font-heading tabular-nums">
+                      {formatNaira(sellerSubtotal)}
+                    </span>
+                  </div>
+                )}
 
                 <div className="flex items-start justify-between gap-2 text-xs sm:text-sm text-muted">
                   <div>
                     <span className="flex items-center gap-1 font-medium text-main">
                       <span>Buyer protection fee (3%)</span>
                       <span title="3% buyer protection fee (minimum ₦500), paid by the buyer">
-                        <HelpCircle className="w-3.5 h-3.5 text-muted" />
+                        <HelpCircle className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
                       </span>
                     </span>
-                    <p className="text-[11px] text-muted">Paid by buyer (minimum ₦500)</p>
+                    <p className="text-[11px] text-muted">Minimum ₦500, paid by buyer</p>
                   </div>
                   <span className="font-semibold text-accent font-heading tabular-nums shrink-0">
-                    +{formatNaira(Number(transaction.protection_fee))}
+                    +{formatNaira(protectionFee)}
                   </span>
                 </div>
 
-                <div className="pt-2.5 border-t border-border flex items-baseline justify-between gap-2">
+                <div className="pt-3 border-t border-border flex items-baseline justify-between gap-2">
                   <div>
                     <span className="text-xs sm:text-sm font-bold text-main block">
-                      Total payable by buyer
+                      Total payable
                     </span>
                     <span className="text-[11px] text-muted">
-                      Valid until{' '}
-                      {transaction.expires_at
-                        ? new Date(transaction.expires_at).toLocaleString('en-NG', {
-                            dateStyle: 'medium',
-                            timeStyle: 'short',
-                          })
-                        : '24 hours from creation'}
+                      Valid until {expiryDisplay}
                     </span>
                   </div>
-                  <span className="text-lg sm:text-2xl font-heading font-bold tabular-nums text-main">
-                    {formatNaira(Number(transaction.total_amount))}
+                  <span className="text-xl sm:text-2xl font-heading font-bold tabular-nums text-main">
+                    {formatNaira(totalAmount)}
                   </span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Desktop How Protection Works Card */}
+          {/* Desktop Concise Protection Summary */}
           <div className="hidden lg:block bg-surface rounded-3xl border border-border p-5 space-y-3.5 shadow-xs">
             <h2 className="text-xs font-bold text-muted uppercase tracking-wider flex items-center gap-1.5">
-              <ShieldCheck className="w-4 h-4 text-accent" />
+              <ShieldCheck className="w-4 h-4 text-accent" aria-hidden="true" />
               <span>How Relyvora Protects This Order</span>
             </h2>
-            <ol className="space-y-3">
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-xs mt-0.5">
+            <ol className="space-y-2.5 text-xs text-muted leading-relaxed">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-[11px] mt-0.5">
                   1
                 </span>
-                <div className="text-xs text-muted leading-relaxed">
-                  <strong className="text-main block">Payment held before dispatch</strong>
-                  Your bank transfer is held securely. The seller does not receive payout until delivery is verified.
-                </div>
+                <span>
+                  <strong className="text-main">Held before dispatch:</strong> Your bank transfer is held securely until delivery is verified.
+                </span>
               </li>
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-xs mt-0.5">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-[11px] mt-0.5">
                   2
                 </span>
-                <div className="text-xs text-muted leading-relaxed">
-                  <strong className="text-main block">Inspect at delivery</strong>
-                  Check your package when the dispatch rider arrives before authorising settlement.
-                </div>
+                <span>
+                  <strong className="text-main">Inspect on arrival:</strong> Check your package before authorising payment to the seller.
+                </span>
               </li>
-              <li className="flex items-start gap-3">
-                <span className="w-6 h-6 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-xs mt-0.5">
+              <li className="flex items-start gap-2.5">
+                <span className="w-5 h-5 rounded-full bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0 font-bold text-[11px] mt-0.5">
                   3
                 </span>
-                <div className="text-xs text-muted leading-relaxed">
-                  <strong className="text-main block">Authorise with a six-digit code</strong>
-                  Share your private six-digit release code only after checking the items. Giving the code releases the money.
-                </div>
+                <span>
+                  <strong className="text-main">6-digit release code:</strong> Share your private code only when satisfied. Giving the code releases the money.
+                </span>
               </li>
             </ol>
           </div>
         </div>
 
-        {/* RIGHT COLUMN: Payment / Consent / Bank Transfer Action Panel */}
+        {/* RIGHT COLUMN: Focused Action Panel */}
         <div className="lg:col-span-7 space-y-4">
           <div className="bg-surface rounded-2xl sm:rounded-3xl border border-border shadow-xs p-5 sm:p-7 space-y-5">
-            {/* Terminal Unpaid States (EXPIRED / CANCELLED) */}
             {isExpired ? (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-2.5">
-                <Clock className="w-8 h-8 text-amber-700 mx-auto" />
-                <h2 className="text-base font-heading font-semibold text-main">Payment Link Expired</h2>
-                <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                  This unpaid payment link expired and its temporary virtual bank account has been closed. Ask {transaction.vendor_handle} for a fresh payment link before transferring any funds.
+                <Clock className="w-8 h-8 text-amber-700 mx-auto" aria-hidden="true" />
+                <h2 className="text-base font-heading font-semibold text-main">Payment link expired</h2>
+                <p className="text-xs sm:text-sm text-muted leading-relaxed max-w-md mx-auto">
+                  This unpaid payment link expired and its temporary virtual bank account has been closed. Ask {transaction.vendor_handle} for a new payment link before transferring any funds.
                 </p>
               </div>
             ) : isCancelled ? (
               <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-2.5">
-                <XCircle className="w-8 h-8 text-rose-700 mx-auto" />
-                <h2 className="text-base font-heading font-semibold text-main">Order Cancelled</h2>
-                <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                  This order was cancelled ({transaction.cancellation_reason || 'pre-dispatch seller cancellation'}). Do not transfer funds to any closed account.
+                <XCircle className="w-8 h-8 text-rose-700 mx-auto" aria-hidden="true" />
+                <h2 className="text-base font-heading font-semibold text-main">Order cancelled</h2>
+                <p className="text-xs sm:text-sm text-muted leading-relaxed max-w-md mx-auto">
+                  This order was cancelled ({transaction.cancellation_reason || 'cancelled before dispatch'}). Do not transfer funds to any closed account.
                 </p>
               </div>
             ) : isAlreadyPaid ? (
-              !liveMode && storedReleaseCode ? (
-                <div className="bg-surface border-2 border-accent/35 rounded-2xl p-6 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-accent/15 text-accent flex items-center justify-center mx-auto border border-accent/30">
-                    <CheckCircle2 className="w-6 h-6" />
+              /* Polished Buyer Payment Confirmation View (Section 7) */
+              <div className="space-y-5">
+                <div className="text-center space-y-2.5">
+                  <div className="w-12 h-12 rounded-full bg-accent/15 text-accent flex items-center justify-center mx-auto border border-accent/25">
+                    <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
                   </div>
-                  <div className="space-y-1.5">
-                    <span className="inline-block text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-3 py-1 rounded-full">
-                      Test code: in live mode this is sent by WhatsApp.
-                    </span>
-                    <h2 className="text-lg sm:text-xl font-heading font-bold text-main pt-1">
-                      Your Six-Digit Delivery Release Code
-                    </h2>
-                    <p className="text-xs text-muted max-w-sm mx-auto leading-relaxed">
-                      Give the code to the dispatch rider only after you have opened the package and checked the items.
+                  <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-accent bg-accent/10 border border-accent/20 px-3 py-0.5 rounded-full">
+                    Payment Confirmed &amp; Protected
+                  </span>
+                  <h2 className="text-xl sm:text-2xl font-heading font-bold text-main">
+                    {formatNaira(totalAmount)} received
+                  </h2>
+                  <p className="text-xs sm:text-sm text-muted max-w-md mx-auto leading-relaxed">
+                    Your payment to <strong className="text-main">{transaction.vendor_handle}</strong> is securely held. The seller has been notified to dispatch your order.
+                  </p>
+                </div>
+
+                {excessAmount > 0 && (
+                  <div role="status" className="bg-amber-50 border border-amber-200 rounded-xl p-3.5 text-xs text-amber-950">
+                    An excess transfer of <strong>{formatNaira(excessAmount)}</strong> was detected above the order total and is flagged for refund handling.
+                  </div>
+                )}
+
+                <div className="bg-site border border-border rounded-2xl p-4 space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted">Order description</span>
+                    <span className="font-semibold text-main text-right">{transaction.item_name}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted">Seller</span>
+                    <span className="font-semibold text-main text-right">{transaction.vendor_handle}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted">Reference</span>
+                    <span className="font-heading tabular-nums font-semibold text-main">{shortRef}</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <span className="text-muted">Current status</span>
+                    <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
+                  </div>
+                  <div className="pt-2.5 border-t border-border">
+                    <span className="font-semibold text-main block mb-0.5">What happens next</span>
+                    <p className="text-muted leading-relaxed">
+                      Wait for the seller to mark your order dispatched. When your package arrives, inspect it carefully before sharing your 6-digit release code.
                     </p>
-                  </div>
-                  <div className="py-1">
-                    <div className="bg-site border-2 border-dashed border-accent rounded-xl py-3 px-6 inline-block font-heading tabular-nums text-3xl font-bold tracking-widest text-accent select-all">
-                      {storedReleaseCode}
-                    </div>
-                  </div>
-                  <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-left flex items-start gap-2.5 text-xs text-amber-900 max-w-md mx-auto">
-                    <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                    <span>
-                      <strong>Giving the code releases the money.</strong> Keep this code private until inspection at delivery.
-                    </span>
-                  </div>
-                  <div className="pt-1">
-                    <Link
-                      href={`/order/${transaction.id}?code=${storedReleaseCode}`}
-                      className="inline-flex items-center gap-1.5 px-6 py-3 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-xs sm:text-sm transition-opacity shadow-card"
-                    >
-                      <span>Open Order Tracker</span>
-                      <ArrowRight className="w-3.5 h-3.5" />
-                    </Link>
                   </div>
                 </div>
-              ) : (
-                <div className="bg-surface border-2 border-accent/35 rounded-2xl p-6 text-center space-y-4">
-                  <div className="w-12 h-12 rounded-full bg-accent/15 text-accent flex items-center justify-center mx-auto border border-accent/30">
-                    <CheckCircle2 className="w-6 h-6" />
-                  </div>
-                  <div className="space-y-2">
-                    <span className="inline-block text-[11px] font-semibold uppercase tracking-wider text-accent bg-accent/10 border border-accent/20 px-3 py-0.5 rounded-full">
-                      Payment Confirmed &amp; Held
-                    </span>
-                    <h2 className="text-lg sm:text-xl font-heading font-bold text-main">
-                      {liveMode
-                        ? `Your release code was sent to ${transaction.buyer_phone_masked || 'your WhatsApp number'}`
-                        : 'Protected order funded in test mode'}
-                    </h2>
-                    <p className="text-xs sm:text-sm text-muted max-w-md mx-auto leading-relaxed">
-                      Give the code to the dispatch rider only after you have opened the package and checked the items.
+
+                {/* Private Release Code Guidance (Never in URL, never in browser storage) */}
+                {liveMode ? (
+                  <div className="bg-surface border border-accent/25 rounded-2xl p-4 space-y-2 text-xs">
+                    <div className="flex items-center gap-2 font-semibold text-main">
+                      <KeyRound className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                      <span>Private 6-digit delivery release code</span>
+                    </div>
+                    <p className="text-muted leading-relaxed">
+                      Your private release code is delivered only to {transaction.buyer_phone_masked || 'your verified WhatsApp number'}. Give the code only after inspecting your package.
                     </p>
-                    <div className="p-3.5 bg-amber-50 border border-amber-200 rounded-xl text-left flex items-start gap-2.5 text-xs text-amber-900 max-w-md mx-auto">
-                      <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                      <span>
-                        <strong>Giving the code releases the money.</strong>{' '}
-                        {liveMode
-                          ? 'The release code is sent only to the buyer — never share it before inspecting your package.'
-                          : 'Test code: in live mode this is sent by WhatsApp. Open the order tracker below to manage delivery.'}
+                  </div>
+                ) : (
+                  <div className="bg-surface border border-accent/30 rounded-2xl p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-2 flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-main">
+                        <KeyRound className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                        <span>Delivery release code</span>
+                      </span>
+                      <span className="text-[11px] font-semibold text-amber-900 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+                        Test code: in live mode this is sent by WhatsApp.
                       </span>
                     </div>
+                    {sessionSandboxCode ? (
+                      <div className="flex items-center justify-between gap-3 bg-site border border-dashed border-accent rounded-xl px-4 py-3">
+                        <span className="font-heading tabular-nums text-2xl sm:text-3xl font-bold tracking-widest text-accent select-all">
+                          {sessionSandboxCode}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleCopySandboxCode}
+                          className="min-h-[38px] px-3.5 py-1.5 rounded-lg bg-surface border border-border hover:bg-border/25 text-xs font-semibold text-main flex items-center gap-1.5 cursor-pointer"
+                        >
+                          {copiedSandboxCode ? <Check className="w-3.5 h-3.5 text-accent" /> : <Copy className="w-3.5 h-3.5" />}
+                          <span>{copiedSandboxCode ? 'Copied' : 'Copy code'}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-xs text-muted leading-relaxed">
+                        For your security, release codes are not stored in page URLs or browser storage. Open your order tracker below if you need to issue a fresh test code.
+                      </p>
+                    )}
+                    <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-xl p-2.5 leading-relaxed">
+                      <strong>Giving the code releases the money.</strong> Keep your release code private until you have opened and checked your package.
+                    </p>
                   </div>
+                )}
+
+                <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
                   <Link
                     href={`/order/${transaction.id}`}
-                    className="w-full py-3.5 px-4 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-opacity shadow-card"
+                    className="flex-1 min-h-[46px] py-3 px-5 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm flex items-center justify-center gap-2 transition-opacity shadow-card"
                   >
-                    <span>Go to Order Tracker</span>
-                    <ArrowRight className="w-4 h-4" />
+                    <span>Track your order</span>
+                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
+                  <a
+                    href="mailto:support@relyvora.com"
+                    className="min-h-[46px] py-3 px-4 rounded-xl bg-site hover:bg-border/30 border border-border text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors"
+                  >
+                    <Mail className="w-4 h-4 text-muted" aria-hidden="true" />
+                    <span>Contact support</span>
+                  </a>
                 </div>
-              )
+              </div>
             ) : !isCheckoutEnabled() ? (
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-6 text-center space-y-2">
-                <AlertCircle className="w-8 h-8 text-amber-700 mx-auto" />
-                <h2 className="text-base font-heading font-semibold text-main">Checkout Temporarily Paused</h2>
+                <AlertCircle className="w-8 h-8 text-amber-700 mx-auto" aria-hidden="true" />
+                <h2 className="text-base font-heading font-semibold text-main">Checkout temporarily paused</h2>
                 <p className="text-xs sm:text-sm text-muted">
-                  Payment collection is temporarily paused for maintenance. Please try again shortly or contact your seller.
+                  Payment collection is temporarily paused for maintenance. Please try again shortly or contact the seller.
                 </p>
               </div>
             ) : transaction.whatsapp_blocked ? (
               <div className="bg-rose-50 border border-rose-200 rounded-2xl p-6 text-center space-y-2.5">
-                <ShieldAlert className="w-8 h-8 text-rose-700 mx-auto" />
-                <h2 className="text-base font-heading font-semibold text-main">Order Blocked</h2>
+                <ShieldAlert className="w-8 h-8 text-rose-700 mx-auto" aria-hidden="true" />
+                <h2 className="text-base font-heading font-semibold text-main">Order blocked</h2>
                 <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                  This payment link has been blocked because the recipient reported &quot;Not me&quot; or opted out on WhatsApp. Bank transfer details are unavailable.
+                  This payment link has been blocked because the recipient reported &quot;Not my order&quot; or opted out on WhatsApp. Bank transfer details are unavailable.
                 </p>
               </div>
             ) : !transaction.buyer_phone_verified ? (
               <div className="space-y-5">
                 <div className="flex items-start gap-3.5">
                   <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent border border-accent/20 flex items-center justify-center shrink-0">
-                    <MessageCircle className="w-5 h-5" />
+                    <MessageCircle className="w-5 h-5" aria-hidden="true" />
                   </div>
                   <div className="space-y-1">
                     <h2 className="text-base font-heading font-bold text-main">
                       {liveMode
-                        ? 'Confirm your WhatsApp number to continue'
-                        : 'Confirm your order to view test payment details'}
+                        ? 'Confirm this order on WhatsApp to continue'
+                        : 'Confirm your order to view test bank details'}
                     </h2>
                     <p className="text-xs sm:text-sm text-muted leading-relaxed">
                       {!liveMode
-                        ? 'Test mode is active — no real money moves. Confirm this order below to view your test virtual bank account details.'
+                        ? 'Test mode is active — no real money moves. Confirm this order below to view your sandbox virtual bank account details.'
                         : transaction.has_buyer_phone
-                          ? `For your security, open WhatsApp on ${transaction.buyer_phone_masked || 'your number'} and tap "Confirm this is me" before viewing the bank transfer details.`
-                          : 'This payment link requires a verified WhatsApp number from your seller before bank transfer details can be shown.'}
+                          ? `For your security, open WhatsApp on ${transaction.buyer_phone_masked || 'your number'} and tap "Continue" before viewing the bank transfer details.`
+                          : 'This payment link requires a verified WhatsApp number from the seller before bank transfer details can be shown.'}
                     </p>
                   </div>
                 </div>
@@ -663,10 +932,10 @@ export default function BuyerCheckoutPage() {
                       onClick={handleSandboxConfirmOrder}
                       disabled={isSavingConsent}
                       data-testid="sandbox-confirm-order-btn"
-                      className="flex-1 py-3 px-4 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50 shadow-card"
+                      className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50 shadow-card"
                     >
-                      <CheckCircle2 className="w-4 h-4" />
-                      <span>{isSavingConsent ? 'Confirming test order...' : 'Confirm order (Test mode)'}</span>
+                      <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+                      <span>{isSavingConsent ? 'Confirming order...' : 'Confirm order (Test mode)'}</span>
                     </button>
                   )}
                   {transaction.has_buyer_phone && (
@@ -674,13 +943,13 @@ export default function BuyerCheckoutPage() {
                       type="button"
                       onClick={handleResendWhatsapp}
                       disabled={isResendingWhatsapp}
-                      className={`flex-1 py-3 px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50 ${
+                      className={`flex-1 min-h-[44px] py-3 px-4 rounded-xl font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-opacity cursor-pointer disabled:opacity-50 ${
                         liveMode
-                          ? 'bg-accent hover:opacity-90 text-white shadow-card'
+                          ? 'bg-accent hover:opacity-95 text-white shadow-card'
                           : 'bg-surface hover:bg-site border border-border text-main'
                       }`}
                     >
-                      <MessageCircle className="w-4 h-4" />
+                      <MessageCircle className="w-4 h-4" aria-hidden="true" />
                       <span>{isResendingWhatsapp ? 'Sending on WhatsApp...' : 'Re-send WhatsApp confirmation'}</span>
                     </button>
                   )}
@@ -688,9 +957,9 @@ export default function BuyerCheckoutPage() {
                     type="button"
                     onClick={handleCheckStatus}
                     disabled={isCheckingStatus}
-                    className="flex-1 py-3 px-4 rounded-xl bg-surface hover:bg-site border border-border text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
+                    className="flex-1 min-h-[44px] py-3 px-4 rounded-xl bg-surface hover:bg-site border border-border text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-50"
                   >
-                    <RefreshCw className={`w-3.5 h-3.5 text-accent ${isCheckingStatus ? 'animate-spin' : ''}`} />
+                    <RefreshCw className={`w-3.5 h-3.5 text-accent ${isCheckingStatus ? 'animate-spin' : ''}`} aria-hidden="true" />
                     <span>{isCheckingStatus ? 'Checking...' : 'Refresh status'}</span>
                   </button>
                 </div>
@@ -699,14 +968,14 @@ export default function BuyerCheckoutPage() {
               <div className="space-y-5">
                 <div className="border-b border-border pb-4">
                   <h2 className="text-lg font-heading font-bold text-main">
-                    Complete Your Protected Payment
+                    Pay by Bank Transfer
                   </h2>
-                  <p className="text-xs text-muted mt-0.5">
-                    No buyer account is needed. Confirm the order terms below to reveal your dedicated bank transfer details.
+                  <p className="text-xs text-muted mt-0.5 leading-relaxed">
+                    No buyer sign-up required. Confirm the order terms below to reveal your dedicated bank transfer details.
                   </p>
                 </div>
 
-                {/* Mandatory Buyer Terms, Age Eligibility & Privacy Notice Gate */}
+                {/* Mandatory Legal Acceptance Gate */}
                 <div className="bg-site border border-border rounded-2xl p-4 space-y-3">
                   <label htmlFor="buyerTermsConsent" className="flex items-start gap-2.5 cursor-pointer text-xs text-main">
                     <input
@@ -749,7 +1018,7 @@ export default function BuyerCheckoutPage() {
                   </label>
 
                   <p className="text-[11px] text-muted leading-relaxed pt-2 border-t border-border">
-                    <strong className="text-main">Privacy Notice:</strong> Relyvora processes your WhatsApp number, order details, and verification logs to deliver this protected transaction in accordance with our{' '}
+                    <strong className="text-main">Privacy Notice:</strong> Relyvora processes your WhatsApp number, order details, and verification logs to protect this transaction in accordance with our{' '}
                     <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
                       Privacy Policy
                     </Link>
@@ -757,147 +1026,59 @@ export default function BuyerCheckoutPage() {
                   </p>
 
                   {consentError && (
-                    <p role="alert" className="text-xs text-rose-700 font-medium">{consentError}</p>
+                    <p role="alert" className="text-xs text-rose-700 font-medium">
+                      {consentError}
+                    </p>
                   )}
                 </div>
 
                 {!consentRecorded ? (
                   <div className="bg-site border border-dashed border-border rounded-2xl p-5 text-center text-xs text-muted">
-                    Confirm both checkboxes above to display your dedicated bank transfer details.
+                    Accept both checkboxes above to display your dedicated bank transfer details.
                   </div>
+                ) : liveMode ? (
+                  renderBankTransferPanel(false)
                 ) : (
-                  <div className="space-y-4">
-                    {(liveMode || transaction.virtual_account_number) && (
-                      <div className="bg-surface text-main rounded-2xl p-5 space-y-4 border border-border shadow-xs">
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2">
-                            <Building2 className="w-5 h-5 text-accent" />
-                            <span className="text-xs font-bold uppercase tracking-wider text-accent">
-                              {liveMode ? 'Dedicated Bank Transfer Account' : 'Test Virtual Bank Account'}
-                            </span>
-                          </div>
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-accent/10 text-accent border border-accent/20">
-                            <span className="w-2 h-2 rounded-full bg-accent animate-pulse" />
-                            <span>Awaiting Transfer</span>
-                          </span>
-                        </div>
-
-                        <div className="space-y-3 bg-site border border-border rounded-xl p-4">
-                          <div className="flex items-center justify-between gap-3 text-xs">
-                            <span className="text-muted font-medium">Bank</span>
-                            <span className="font-semibold text-main">{transaction.virtual_bank_name || 'Providus Bank'}</span>
-                          </div>
-
-                          <div className="flex items-center justify-between gap-3 text-xs">
-                            <span className="text-muted font-medium">Account Name</span>
-                            <span className="font-semibold text-main truncate max-w-[220px]">
-                              {transaction.virtual_account_name || `Relyvora / ${transaction.vendor_handle}`}
-                            </span>
-                          </div>
-
-                          <div className="pt-2.5 border-t border-border flex items-center justify-between gap-3">
-                            <div>
-                              <span className="text-[11px] text-muted font-medium block">Account Number</span>
-                              <span className="text-2xl font-bold font-heading tabular-nums tracking-widest text-accent select-all">
-                                {transaction.virtual_account_number || 'Generating...'}
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={handleCopyAccount}
-                              disabled={!transaction.virtual_account_number}
-                              className="px-3.5 py-2 bg-accent hover:opacity-90 text-white text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-opacity cursor-pointer disabled:opacity-50"
-                            >
-                              {copiedAccount ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                              <span>{copiedAccount ? 'Copied' : 'Copy'}</span>
-                            </button>
-                          </div>
-
-                          <div className="pt-2.5 border-t border-border flex items-center justify-between gap-3">
-                            <span className="text-xs text-muted font-medium">Exact Transfer Amount</span>
-                            <span className="text-base font-bold font-heading tabular-nums text-main">
-                              {formatNaira(Number(transaction.total_amount))}
-                            </span>
-                          </div>
-
-                          <div className="pt-2.5 border-t border-border flex items-center justify-between gap-3 text-xs">
-                            <span className="text-muted font-medium">Link Expiry</span>
-                            <span className="font-heading tabular-nums font-medium text-main text-right">
-                              {transaction.expires_at
-                                ? new Date(transaction.expires_at).toLocaleString('en-NG', {
-                                    dateStyle: 'medium',
-                                    timeStyle: 'short',
-                                  })
-                                : transaction.created_at
-                                  ? `${new Date(new Date(transaction.created_at).getTime() + 24 * 60 * 60 * 1000).toLocaleString('en-NG', {
-                                      dateStyle: 'medium',
-                                      timeStyle: 'short',
-                                    })} (24h window)`
-                                  : '24 hours'}
-                            </span>
-                          </div>
-                        </div>
-
-                        <p className="text-xs text-muted leading-relaxed">
-                          Pay by bank transfer from your bank app, internet banking, or USSD. Transfer the exact amount shown above.
-                        </p>
-
-                        <button
-                          type="button"
-                          onClick={handleCheckStatus}
-                          disabled={isCheckingStatus}
-                          className="w-full py-3 px-4 rounded-xl bg-site hover:bg-border/40 text-main font-semibold text-xs flex items-center justify-center gap-2 border border-border transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className={`w-3.5 h-3.5 text-accent ${isCheckingStatus ? 'animate-spin' : ''}`} />
-                          <span>{isCheckingStatus ? 'Checking payment status...' : "I've Sent the Transfer — Check Status"}</span>
-                        </button>
-                      </div>
-                    )}
-
-                    {!liveMode && (
-                      <div className="space-y-3 bg-amber-50 border border-amber-200 rounded-2xl p-4">
-                        <p className="text-xs text-amber-950 font-medium leading-relaxed">
-                          Test mode: confirm a test deposit below to walk through the protected order flow. No real money moves.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => setIsPaymentModalOpen(true)}
-                          className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-opacity cursor-pointer"
-                        >
-                          <Lock className="w-4 h-4 text-white" />
-                          <span>Confirm Test Payment ({formatNaira(Number(transaction.total_amount))})</span>
-                        </button>
-                      </div>
-                    )}
-
-                    <div className="flex items-center justify-center gap-3 text-[11px] text-muted text-center flex-wrap pt-1">
-                      <span className="flex items-center gap-1">
-                        <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-                        Protected Custody
-                      </span>
-                      <span>&middot;</span>
-                      <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
-                      <span>&middot;</span>
-                      <span>{liveMode ? 'Pay by Bank Transfer' : 'Test Mode'}</span>
-                    </div>
-                  </div>
+                  renderBankTransferPanel(true)
                 )}
+
+                {/* Footer trust + support row */}
+                <div className="flex items-center justify-between gap-3 text-[11px] text-muted flex-wrap pt-2 border-t border-border">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="inline-flex items-center gap-1">
+                      <ShieldCheck className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
+                      <span>Protected bank transfer</span>
+                    </span>
+                    <span>&middot;</span>
+                    <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
+                  </div>
+                  <a
+                    href="mailto:support@relyvora.com"
+                    className="inline-flex items-center gap-1 font-semibold text-main hover:text-accent transition-colors"
+                  >
+                    <Mail className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Need help?</span>
+                  </a>
+                </div>
               </div>
             )}
           </div>
 
-          {/* Compact Mobile Protection Summary (below primary action so mobile checkout stays focused) */}
+          {/* Compact Mobile Protection Summary */}
           <details className="lg:hidden bg-surface rounded-2xl border border-border p-4 text-xs text-muted">
-            <summary className="font-semibold text-main cursor-pointer flex items-center gap-2 list-none">
-              <ShieldCheck className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
-              <span>How Relyvora protects this order</span>
+            <summary className="font-semibold text-main cursor-pointer flex items-center justify-between gap-2 list-none">
+              <span className="inline-flex items-center gap-2">
+                <ShieldCheck className="w-4 h-4 text-accent shrink-0" aria-hidden="true" />
+                <span>How Relyvora protects this order</span>
+              </span>
+              <span className="text-[11px] text-accent font-semibold">Details</span>
             </summary>
             <ol className="mt-3 pt-3 border-t border-border space-y-2.5 leading-relaxed">
               <li>
-                <strong className="text-main">1. Payment held before dispatch:</strong> The seller does not receive payout until delivery is verified.
+                <strong className="text-main">1. Held before dispatch:</strong> Your bank transfer is held securely until delivery is verified.
               </li>
               <li>
-                <strong className="text-main">2. Inspect at delivery:</strong> Check your order when it arrives before authorising settlement.
+                <strong className="text-main">2. Inspect on arrival:</strong> Check your order when it arrives before authorising settlement.
               </li>
               <li>
                 <strong className="text-main">3. Six-digit release code:</strong> Share your private code only after checking the items.
@@ -912,8 +1093,11 @@ export default function BuyerCheckoutPage() {
           isOpen={isPaymentModalOpen}
           onClose={() => setIsPaymentModalOpen(false)}
           onConfirmPayment={handleConfirmPayment}
-          totalAmount={Number(transaction.total_amount)}
+          totalAmount={totalAmount}
           itemName={transaction.item_name}
+          bankName={transaction.virtual_bank_name}
+          accountName={transaction.virtual_account_name}
+          accountNumber={transaction.virtual_account_number}
         />
       )}
     </div>

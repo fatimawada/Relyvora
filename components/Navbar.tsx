@@ -28,6 +28,7 @@ export function Navbar() {
   const isAdminRoute = pathname.startsWith('/admin');
   const isVendorRoute = pathname === '/vendor' || pathname.startsWith('/vendor/');
   const isBuyerCheckoutRoute = pathname.startsWith('/pay/');
+  const isOrderRoute = pathname.startsWith('/order/');
   const isHome = pathname === '/' || pathname === '/ng';
 
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -154,16 +155,21 @@ export function Navbar() {
           )}
         </div>
 
-        {/* Focused buyer checkout indicator on /pay/[id] */}
+        {/* Focused buyer checkout indicator on /pay/[id], or calm buyer tracking badge on /order/[id] when unauthenticated */}
         {isBuyerCheckoutRoute ? (
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-semibold text-accent shrink-0">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Protected checkout</span>
           </div>
+        ) : isOrderRoute && authResolved && !isAuthenticated ? (
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-semibold text-accent shrink-0">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Order tracking</span>
+          </div>
         ) : (
           <>
-            {/* Center: Public Product Links (hidden inside authenticated seller shell and admin) */}
-            {!isAdminRoute && !(isVendorRoute && isAuthenticated) && (
+            {/* Center: Public Product Links (hidden inside authenticated seller shell, order pages, and admin) */}
+            {!isAdminRoute && !isOrderRoute && !(isVendorRoute && isAuthenticated) && (
               <nav aria-label="Primary navigation" className="hidden md:flex items-center gap-1">
                 {navItems.map((item) => (
                   <Link
@@ -263,8 +269,8 @@ export function Navbar() {
                 </div>
               )}
 
-              {/* Mobile Menu Toggle (public / non-admin routes) */}
-              {!isAdminRoute && !(isVendorRoute && isAuthenticated) && (
+              {/* Mobile Menu Toggle (public / non-admin / non-order routes) */}
+              {!isAdminRoute && !isOrderRoute && !(isVendorRoute && isAuthenticated) && (
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen((open) => !open)}
