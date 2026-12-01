@@ -12,10 +12,10 @@ import { getServerPaymentsMode } from '@/lib/paymentsMode';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Vendor Sign-Up & Verification — Relyvora Nigeria',
+  title: 'Seller Registration & Verification — Relyvora Nigeria',
   description: isAnchorBrandApproved()
     ? 'Create your Relyvora Nigeria seller account and verify your payout details powered by Anchor.'
-    : 'Create your Relyvora Nigeria seller account with email verification and WhatsApp updates.',
+    : 'Create your Relyvora Nigeria seller account with email verification and order notifications.',
 };
 
 export default async function VendorOnboardingPage() {

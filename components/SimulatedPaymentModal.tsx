@@ -58,64 +58,75 @@ export function SimulatedPaymentModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/70 backdrop-blur-xs animate-in fade-in duration-200">
-      <div 
-        className="bg-white rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-slate-200 transform transition-all"
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="test-payment-modal-title"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#0A2540]/60 backdrop-blur-xs"
+      onClick={() => !isProcessing && onClose()}
+    >
+      <div
+        className="bg-surface rounded-3xl max-w-md w-full overflow-hidden shadow-2xl border border-border"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="bg-surface text-main border-b border-border p-5 flex items-center justify-between relative overflow-hidden">
-          <div className="relative z-10">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-accent mb-1">
-              <ShieldCheck className="w-4 h-4 text-accent" />
-              <span>Test Payment Confirmation (Sandbox)</span>
+        <div className="bg-site text-main border-b border-border p-5 flex items-start justify-between gap-3">
+          <div>
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent mb-1">
+              <ShieldCheck className="w-3.5 h-3.5 text-accent" />
+              <span>Test Mode Payment Confirmation</span>
             </div>
-            <h3 className="text-xl font-bold text-main tracking-tight">
+            <h3 id="test-payment-modal-title" className="text-xl font-heading font-bold text-main tracking-tight">
               Pay {formatNaira(totalAmount)}
             </h3>
             <p className="text-xs text-muted mt-0.5 truncate max-w-[280px]">
-              Item: {itemName}
+              Order: {itemName}
             </p>
           </div>
           <button
+            type="button"
             onClick={onClose}
             disabled={isProcessing}
-            className="text-muted hover:text-main p-1 rounded-full transition-colors relative z-10"
+            aria-label="Close payment confirmation dialog"
+            className="text-muted hover:text-main p-1.5 rounded-lg hover:bg-surface transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Tab selection */}
-        <div className="grid grid-cols-3 bg-slate-100 p-1 border-b border-slate-200 text-xs font-semibold">
+        <div className="grid grid-cols-3 bg-site p-1.5 border-b border-border text-xs font-semibold gap-1">
           <button
-            onClick={() => setActiveTab('card')}
-            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
-              activeTab === 'card'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
-            }`}
-          >
-            <CreditCard className="w-3.5 h-3.5" />
-            <span>Card</span>
-          </button>
-          <button
+            type="button"
             onClick={() => setActiveTab('transfer')}
-            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeTab === 'transfer'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-surface text-main shadow-xs border border-border'
+                : 'text-muted hover:text-main'
             }`}
           >
             <Building2 className="w-3.5 h-3.5" />
             <span>Bank Transfer</span>
           </button>
           <button
+            type="button"
+            onClick={() => setActiveTab('card')}
+            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
+              activeTab === 'card'
+                ? 'bg-surface text-main shadow-xs border border-border'
+                : 'text-muted hover:text-main'
+            }`}
+          >
+            <CreditCard className="w-3.5 h-3.5" />
+            <span>Test Card</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setActiveTab('ussd')}
-            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all ${
+            className={`py-2 rounded-lg flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
               activeTab === 'ussd'
-                ? 'bg-white text-slate-900 shadow-xs'
-                : 'text-slate-500 hover:text-slate-800'
+                ? 'bg-surface text-main shadow-xs border border-border'
+                : 'text-muted hover:text-main'
             }`}
           >
             <PhoneCall className="w-3.5 h-3.5" />
@@ -128,43 +139,43 @@ export function SimulatedPaymentModal({
           {activeTab === 'card' && (
             <div className="space-y-3">
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Card Number (Simulated)
+                <label className="block text-xs font-semibold text-main mb-1">
+                  Test Card Number
                 </label>
                 <div className="relative">
                   <input
                     type="text"
                     value={cardNumber}
                     onChange={(e) => setCardNumber(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full bg-site border border-border rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-main focus:outline-none focus:ring-2 focus:ring-accent/25 focus:border-accent"
                   />
-                  <div className="absolute right-3 top-3 text-[10px] font-bold px-1.5 py-0.5 bg-blue-100 text-blue-800 rounded">
-                    TEST CARD
+                  <div className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-bold px-1.5 py-0.5 bg-accent/10 text-accent rounded">
+                    TEST
                   </div>
                 </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-main mb-1">
                     Valid Thru
                   </label>
                   <input
                     type="text"
                     value={expiry}
                     onChange={(e) => setExpiry(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full bg-site border border-border rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-main focus:outline-none focus:ring-2 focus:ring-accent/25 focus:border-accent"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <label className="block text-xs font-semibold text-main mb-1">
                     CVV
                   </label>
                   <input
                     type="text"
                     value={cvv}
                     onChange={(e) => setCvv(e.target.value)}
-                    className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-slate-900 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="w-full bg-site border border-border rounded-xl px-3.5 py-2.5 text-sm font-heading tabular-nums text-main focus:outline-none focus:ring-2 focus:ring-accent/25 focus:border-accent"
                   />
                 </div>
               </div>
@@ -172,52 +183,52 @@ export function SimulatedPaymentModal({
           )}
 
           {activeTab === 'transfer' && (
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 text-left space-y-3">
-              <div className="flex items-center justify-between text-xs text-slate-500">
+            <div className="bg-site border border-border rounded-2xl p-4 text-left space-y-3">
+              <div className="flex items-center justify-between text-xs text-muted">
                 <span>Bank Name</span>
-                <span className="font-bold text-slate-900">Providus Bank (Demo)</span>
+                <span className="font-semibold text-main">Providus Bank (Test)</span>
               </div>
-              <div className="flex items-center justify-between text-xs text-slate-500">
-                <span>Beneficiary Name</span>
-                <span className="font-bold text-slate-900">Relyvora Escrow / Trust</span>
+              <div className="flex items-center justify-between text-xs text-muted">
+                <span>Account Name</span>
+                <span className="font-semibold text-main">Relyvora Protected Order</span>
               </div>
-              <div className="pt-2 border-t border-slate-200 flex items-center justify-between">
+              <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
                 <div>
-                  <span className="text-[11px] font-semibold text-slate-400 block uppercase">Dedicated Virtual Account</span>
-                  <span className="text-lg font-heading tabular-nums font-bold text-slate-900">Sandbox Test Account</span>
+                  <span className="text-[11px] font-semibold text-muted block uppercase">Dedicated Virtual Account</span>
+                  <span className="text-base font-heading tabular-nums font-bold text-main">Test Virtual Account</span>
                 </div>
                 <button
                   type="button"
                   onClick={handleCopyAccount}
-                  className="px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-100 text-emerald-800 hover:bg-emerald-200 transition-colors flex items-center gap-1"
+                  className="px-2.5 py-1.5 text-xs font-semibold rounded-lg bg-accent/10 text-accent hover:bg-accent/20 transition-colors flex items-center gap-1 cursor-pointer"
                 >
-                  {copied ? <Check className="w-3.5 h-3.5 text-emerald-700" /> : <Copy className="w-3.5 h-3.5" />}
+                  {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                   <span>{copied ? 'Copied' : 'Copy'}</span>
                 </button>
               </div>
-              <p className="text-[11px] text-slate-500 italic">
-                Simulated transfers auto-confirm in this demo sandbox.
+              <p className="text-[11px] text-muted">
+                Test transfers confirm automatically without moving real funds.
               </p>
             </div>
           )}
 
           {activeTab === 'ussd' && (
-            <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4 space-y-2 text-center">
-              <span className="text-xs font-medium text-slate-500">Dial on your phone:</span>
-              <div className="text-xl font-heading tabular-nums font-bold text-slate-900 tracking-wider">
+            <div className="bg-site border border-border rounded-2xl p-4 space-y-2 text-center">
+              <span className="text-xs font-medium text-muted">Sample test USSD string</span>
+              <div className="text-xl font-heading tabular-nums font-bold text-main tracking-wider">
                 *737*000*45000#
               </div>
-              <p className="text-[11px] text-slate-500">
-                Supported for GTBank, Zenith, Access, and UBA simulation.
+              <p className="text-[11px] text-muted">
+                For test-mode walkthroughs only — no real bank charge occurs.
               </p>
             </div>
           )}
 
-          {/* Sandbox assurance disclaimer */}
+          {/* Test-mode disclosure */}
           <div className="bg-amber-50 border border-amber-200 rounded-xl p-3 flex items-start gap-2.5 text-left">
             <Lock className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-            <p className="text-[11px] text-amber-900 leading-tight">
-              <strong>Test Mode:</strong> Clicking below records a sandbox deposit for this virtual account without moving real money.
+            <p className="text-[11px] text-amber-900 leading-relaxed">
+              <strong>Test Mode:</strong> Clicking below records a test deposit for this virtual account without moving real money.
             </p>
           </div>
 
@@ -226,16 +237,16 @@ export function SimulatedPaymentModal({
             type="button"
             onClick={handlePay}
             disabled={isProcessing}
-            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm sm:text-base flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition-all transform active:scale-[0.99] disabled:opacity-70 disabled:cursor-not-allowed"
+            className="w-full py-3.5 px-4 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all disabled:opacity-60 cursor-pointer"
           >
             {isProcessing ? (
               <>
-                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                <span>Confirming Sandbox Payment...</span>
+                <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <span>Confirming Test Payment...</span>
               </>
             ) : (
               <>
-                <CheckCircle className="w-5 h-5 text-emerald-200" />
+                <CheckCircle className="w-4 h-4 text-white/90" />
                 <span>Confirm Test Payment ({formatNaira(totalAmount)})</span>
               </>
             )}

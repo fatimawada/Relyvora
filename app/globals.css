@@ -3,6 +3,7 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
   /* Light Theme Tokens */
   --bg: #F4F6F9;
   --surface: #FFFFFF;
@@ -23,6 +24,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   /* Dark Theme Tokens (Deep navy with emerald accents) */
   --bg: #071229;
   --surface: #0E2147;

@@ -49,31 +49,29 @@ export function ThemeToggle({ className = '' }: { className?: string }) {
       return;
     }
     setHidden(false);
+    let resolved: Theme = 'light';
     try {
       const stored = localStorage.getItem(STORAGE_KEY) as Theme | null;
-      if (stored === 'dark' || stored === 'light') {
-        applyTheme(stored);
-      }
+      resolved = stored === 'dark' ? 'dark' : 'light';
     } catch {
       /* storage unavailable */
     }
-    setTheme(document.documentElement.classList.contains('dark') ? 'dark' : 'light');
+    applyTheme(resolved);
+    setTheme(resolved);
 
-    const media = window.matchMedia('(prefers-color-scheme: dark)');
-    const onSystemChange = (e: MediaQueryListEvent) => {
-      if (localStorage.getItem(STORAGE_KEY)) return;
-      const next: Theme = e.matches ? 'dark' : 'light';
+    const onSync = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      const next: Theme = e.newValue === 'dark' ? 'dark' : 'light';
       applyTheme(next);
       setTheme(next);
     };
-    media.addEventListener('change', onSystemChange);
-
-    const onSync = (e: Event) => setTheme((e as CustomEvent<Theme>).detail);
     window.addEventListener('relyvora-theme-change', onSync);
+    window.addEventListener('storage', onStorage);
 
     return () => {
-      media.removeEventListener('change', onSystemChange);
       window.removeEventListener('relyvora-theme-change', onSync);
+      window.removeEventListener('storage', onStorage);
     };
   }, [pathname]);
 

@@ -1,9 +1,8 @@
 /**
  * Frontend-only copy and status configuration for the Relyvora Nigeria landing page (/ng).
  *
- * Keep all landing page copy here so early-access messaging and example previews
- * can be updated or toggled in one place without touching backend/WhatsApp modules
- * or requiring new Vercel environment variables.
+ * Uses the approved WhatsApp template registry preview (`lib/whatsappTemplatePreview.ts`)
+ * with fictional demonstration data (`GadgetStore`, `Wireless Headphones`, `₦46,350`).
  */
 
 import { LAUNCH_STATUS, isPreLaunchFlag } from '@/lib/feeConfig';
@@ -21,11 +20,6 @@ const NG_PAYMENT_LINK_PREVIEW = renderPaymentLinkTemplatePreview({
 });
 
 export interface NgLandingCopyConfig {
-  /**
-   * Master toggle for the early-access status line under the hero buttons.
-   * Respects existing LAUNCH_STATUS / PRE_LAUNCH / NEXT_PUBLIC_KYC_ENABLED flags
-   * and defaults to true while in pre-launch / early access.
-   */
   showEarlyAccessStatus: boolean;
   earlyAccessStatusLine: string;
   hero: {
@@ -77,40 +71,50 @@ export interface NgLandingCopyConfig {
       points: ReadonlyArray<string>;
     };
   };
+  pricing: {
+    heading: string;
+    subline: string;
+    highlights: ReadonlyArray<{
+      label: string;
+      value: string;
+      detail: string;
+    }>;
+  };
+  faq: {
+    heading: string;
+    subline: string;
+  };
   closingCta: {
     badge: string;
     heading: string;
     subline: string;
+    preLaunchNote: string;
     primaryCtaLabel: string;
     primaryCtaHref: string;
   };
 }
 
-/**
- * Determines whether the early-access status line should be displayed.
- * Respects existing pre-launch / launch status / NEXT_PUBLIC_KYC_ENABLED flags
- * without requiring any new Vercel environment variable.
- */
 export function isNgEarlyAccessActive(): boolean {
   const kycEnv = (process.env.NEXT_PUBLIC_KYC_ENABLED || '').trim().toLowerCase();
   if (kycEnv === 'true' && LAUNCH_STATUS === 'live' && !isPreLaunchFlag()) {
     return false;
   }
-  return LAUNCH_STATUS !== 'live' || isPreLaunchFlag() || true;
+  return LAUNCH_STATUS !== 'live' || isPreLaunchFlag();
 }
 
 export const NG_LANDING_COPY: NgLandingCopyConfig = {
-  showEarlyAccessStatus: false,
-  earlyAccessStatusLine: '',
+  showEarlyAccessStatus: isNgEarlyAccessActive(),
+  earlyAccessStatusLine:
+    'Early-access registration is open for Nigerian sellers ahead of live payment activation.',
   hero: {
-    eyebrow: '',
-    headline: 'Payment protection for',
-    headlineAccent: 'Nigerian social commerce.',
+    eyebrow: 'Relyvora Nigeria',
+    headline: 'Buy with confidence.',
+    headlineAccent: 'Sell with peace of mind.',
     subline:
-      'For online and social commerce orders across Nigeria—whether agreed on WhatsApp, Instagram, TikTok, or any messaging channel—buyer funds are held safely in a dedicated bank account while the seller dispatches the order. At delivery, the buyer inspects the package and hands over a 6-digit release code to pay the seller.',
+      'A safer way to buy and sell online in Nigeria. Confirm payment before dispatch, inspect orders at delivery and use a six-digit release code to authorise payment.',
     primaryCtaLabel: 'Create your seller account',
     primaryCtaHref: '/vendor/onboarding',
-    secondaryCtaLabel: 'See how a payment works',
+    secondaryCtaLabel: 'See how it works',
     secondaryCtaHref: '#how-it-works',
   },
   whatsappPreview: {
@@ -118,92 +122,120 @@ export const NG_LANDING_COPY: NgLandingCopyConfig = {
     senderSubtitle: 'Order payment notification',
     timestamp: '14:20',
     messageText: NG_PAYMENT_LINK_PREVIEW.bodyText,
-    footerText: NG_PAYMENT_LINK_PREVIEW.footerText || "Not expecting this? Tap 'Not my order.'",
+    footerText: NG_PAYMENT_LINK_PREVIEW.footerText || 'Secured by Relyvora Escrow',
     quickReplies: ['Continue', 'Not my order'],
     urlButtonLabel: 'Open payment page',
-    caption: 'Example message',
+    caption: 'Illustrative example using fictional GadgetStore order details',
   },
   trustStrip: [
     {
-      title: 'Funds held until delivery',
+      title: 'Order-specific bank transfer',
       description:
-        'The buyer pays into a dedicated virtual bank account for the order. Money stays locked until delivery is confirmed.',
+        'Buyers pay by Nigerian bank transfer to a temporary virtual account created for that order. No buyer account registration is required.',
     },
     {
-      title: '6-digit release code confirmation',
+      title: 'Six-digit release code',
       description:
-        'Only the buyer receives the 6-digit release code. Sharing the code after inspecting the package releases payment to the seller.',
+        'A unique confirmation code is sent privately to the buyer. Sharing it after inspecting the order authorises settlement to the seller.',
     },
     {
-      title: 'Built for Nigerian social commerce',
+      title: 'Structured dispute review',
       description:
-        'Designed for everyday online orders agreed across social platforms and messaging apps and paid by standard Nigerian bank transfer.',
+        'If an order does not arrive or does not match what was agreed, either side can open a review with photo or video evidence before settlement.',
     },
   ],
   howItWorks: {
-    heading: 'How it works',
-    subline: 'Four clear steps from payment link to doorstep payout.',
+    heading: 'How Relyvora works',
+    subline: 'Four structured steps from order link to delivery confirmation.',
     steps: [
       {
         stepNumber: '1',
-        title: 'Seller creates a payment link',
+        title: 'Create a payment link',
         description:
-          'The seller enters the item name, agreed price, and delivery window in their dashboard and shares the secure link in chat.',
+          'The seller enters the item, agreed price, delivery charges (if separate), and dispatch window, then shares the link in chat.',
       },
       {
         stepNumber: '2',
         title: 'Buyer pays and payment is protected',
         description:
-          'The buyer reviews the order details and transfers the exact amount to the dedicated bank account shown on the payment page, where funds stay securely held until delivery.',
+          'The buyer reviews the full breakdown, accepts the terms, and transfers the exact total to the temporary order account.',
       },
       {
         stepNumber: '3',
-        title: 'Seller dispatches the order',
+        title: 'Seller dispatches with proof',
         description:
-          'Once the transfer is locked, the seller sees payment confirmation, ships the package, and records dispatch proof.',
+          'Once payment is confirmed, the seller ships the order and records courier and dispatch proof before the dispatch deadline.',
       },
       {
         stepNumber: '4',
-        title: 'Buyer inspects and shares the 6-digit code',
+        title: 'Inspect and share the release code',
         description:
-          'At delivery, the buyer checks the order and hands over the 6-digit release code to release the money to the seller.',
+          'At delivery, the buyer inspects the item and provides their six-digit release code to confirm delivery and authorise seller payout.',
       },
     ],
   },
   comparison: {
-    heading: 'Clear protection on both sides of the order',
+    heading: 'Built for both sides of online commerce',
     subline:
-      'Buyers never pay blind into a personal account, and sellers never dispatch an order without committed payment.',
+      'Whether you agree on an order over WhatsApp, Instagram, TikTok, or any other channel, both sides get clear rules before money moves.',
     buyers: {
       badge: 'For buyers',
-      title: 'Pay upfront without risking your money on an unverified seller',
+      title: 'Inspect your order before payment is authorised',
       description:
-        'Your transfer is held safely until the package arrives and you confirm what is inside.',
+        'Pay by standard bank transfer without sending money unprotected to an unfamiliar personal account.',
       points: [
-        'Transfer to a dedicated order account instead of sending money unprotected to a stranger.',
-        'Open and check your package at delivery before handing over your 6-digit release code.',
-        'Your release code stays private to you until you are ready to approve delivery.',
-        'Raise a dispute with photo or video evidence if an order does not arrive or does not match.',
+        'Review the item price, delivery fee, and 3% protection fee clearly before paying.',
+        'Pay via bank transfer with no buyer account registration required.',
+        'Check your package on delivery before sharing your private six-digit release code.',
+        'Open a dispute with evidence if the order does not arrive or does not match.',
       ],
     },
     sellers: {
       badge: 'For sellers',
-      title: 'Dispatch every order knowing the buyer has already paid in full',
+      title: 'Confirm buyer funding before you dispatch',
       description:
-        'Stop losing rider fees and stock to buyers who cancel or refuse payment at the door.',
+        'Reduce failed pay-on-delivery trips and wasted courier charges by confirming payment upfront.',
       points: [
-        'Confirm that the full order amount is locked before handing your item to a dispatch rider.',
-        'Create and share a secure payment link in seconds across WhatsApp, Instagram, or your preferred messaging platform.',
-        'Enter the buyer release code at handover to unlock payout to your Nigerian bank account.',
-        'Submit dispatch and handover proof if a buyer is unreachable or withholds the code.',
+        'Create and share secure payment links in seconds on your preferred messaging platform.',
+        'Dispatch only after Relyvora confirms full buyer payment on the order.',
+        'Receive your agreed order amount on successful completion without fee deduction.',
+        'Submit dispatch and handover proof if a delivery issue or dispute occurs.',
       ],
     },
   },
-  closingCta: {
-    badge: 'Early access for Nigerian sellers',
-    heading: 'Create your seller account ahead of launch',
+  pricing: {
+    heading: 'Simple, transparent pricing',
     subline:
-      'Register your store name, email, and WhatsApp number now so your account is ready as soon as live payments open.',
+      'One straightforward fee paid by the buyer and shown clearly before checkout. Sellers receive the full agreed order amount on successful completion.',
+    highlights: [
+      {
+        label: 'Buyer protection fee',
+        value: '3%',
+        detail: 'Applied once to the agreed order amount (including delivery where included), minimum ₦500.',
+      },
+      {
+        label: 'Seller fee deduction',
+        value: '₦0',
+        detail: 'Sellers receive the agreed order amount without Relyvora fee deduction on successful settlement.',
+      },
+      {
+        label: 'Payment method',
+        value: 'Bank transfer',
+        detail: 'Standard Nigerian bank transfer into an order-specific temporary virtual account.',
+      },
+    ],
+  },
+  faq: {
+    heading: 'Frequently asked questions',
+    subline: 'Key answers about payments, release codes, pricing, and dispute review in Nigeria.',
+  },
+  closingCta: {
+    badge: isNgEarlyAccessActive() ? 'Early-access registration' : 'Get started',
+    heading: 'Ready to protect your online orders in Nigeria?',
+    subline:
+      'Create your seller account in minutes. Register your store now so your account is ready as live payments roll out across Nigeria.',
+    preLaunchNote:
+      'Live payments are not yet active during early access. Register now to secure your seller profile and receive notification when verification and live links open.',
     primaryCtaLabel: 'Create your seller account',
     primaryCtaHref: '/vendor/onboarding',
   },

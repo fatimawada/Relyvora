@@ -1,7 +1,6 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Pause, Play } from 'lucide-react';
 
 export interface DecorativeVideoPlayerProps {
   videoSrc: string;
@@ -18,13 +17,12 @@ export interface DecorativeVideoPlayerProps {
 }
 
 /**
- * Ambient cinematic decorative video component for Relyvora corporate visuals:
- * - Behaves as an ambient visual rather than an embedded media player (zero native browser video controls, zero large play overlays).
- * - Immediately applies `muted` and `defaultMuted` on the `<video>` element before calling `.play()` so Chrome/Safari/Firefox allow autoplay.
- * - Hero video (`lazyLoad={false}`) starts playback immediately (`autoPlay`, `preload="auto"`).
- * - Viewport-triggered video (`lazyLoad={true}`, e.g. `africa-expansion.mp4`) starts playback when 25-40% of the container enters the viewport, pauses when leaving the viewport, and resumes on re-entry.
- * - Respects `prefers-reduced-motion: reduce` by displaying the static poster/fallback image without autoplaying.
- * - Provides a subtle, unobtrusive keyboard-accessible pause/resume dot control in the corner (visible on keyboard focus or subtle hover) for WCAG 2.2.2 compliance.
+ * Ambient cinematic editorial video component for Relyvora corporate visuals:
+ * - Visually behaves like animated editorial imagery with ZERO floating play/pause overlays
+ *   or hover video-player icons inside the video frame.
+ * - Preserves muted autoplay, looping, viewport-based playback, poster images, and dimensions.
+ * - Respects `prefers-reduced-motion: reduce` by pausing motion and showing the static poster.
+ * - Provides a discreet, keyboard-accessible text toggle outside the video frame (WCAG 2.2.2).
  */
 export function DecorativeVideoPlayer({
   videoSrc,
@@ -44,22 +42,32 @@ export function DecorativeVideoPlayer({
 
   const [inViewport, setInViewport] = useState<boolean>(!lazyLoad);
   const [shouldLoadVideo, setShouldLoadVideo] = useState<boolean>(!lazyLoad);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState<boolean>(false);
+  const [motionOverride, setMotionOverride] = useState<boolean>(false);
   const [userPaused, setUserPaused] = useState<boolean>(false);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [videoError, setVideoError] = useState<boolean>(false);
 
-  // Restore explicit user pause preference across navigations if the visitor clicked Pause
+  // Detect prefers-reduced-motion and restore explicit user pause preference
   useEffect(() => {
+    if (typeof window === 'undefined') return;
     try {
-      if (typeof window !== 'undefined' && window.sessionStorage?.getItem('relyvora_pause_ambient_video') === '1') {
+      if (window.sessionStorage?.getItem('relyvora_pause_ambient_video') === '1') {
         setUserPaused(true);
       }
     } catch {
       // ignore storage errors
     }
+
+    const mq = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+    if (!mq) return;
+    setPrefersReducedMotion(mq.matches);
+    const onChange = (e: MediaQueryListEvent) => setPrefersReducedMotion(e.matches);
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
   }, []);
 
-  // IntersectionObserver: start playback when ~25–40% of the video is visible, pause when it leaves the viewport
+  // IntersectionObserver: start playback when ~25-40% of the video enters viewport, pause when leaving
   useEffect(() => {
     const el = wrapperRef.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
@@ -89,10 +97,11 @@ export function DecorativeVideoPlayer({
     return () => observer.disconnect();
   }, [lazyLoad]);
 
-  // Attempt muted inline playback whenever inViewport & shouldLoadVideo are true
+  const effectivePaused = userPaused || (prefersReducedMotion && !motionOverride);
+
   const attemptPlay = useCallback(() => {
     const video = videoRef.current;
-    if (!video || videoError || userPaused || !inViewport || !shouldLoadVideo) {
+    if (!video || videoError || effectivePaused || !inViewport || !shouldLoadVideo) {
       return;
     }
     video.defaultMuted = true;
@@ -109,13 +118,13 @@ export function DecorativeVideoPlayer({
           setIsPlaying(false);
         });
     }
-  }, [videoError, userPaused, inViewport, shouldLoadVideo]);
+  }, [videoError, effectivePaused, inViewport, shouldLoadVideo]);
 
   useEffect(() => {
     const video = videoRef.current;
     if (!video || videoError) return;
 
-    if (userPaused || !inViewport || !shouldLoadVideo) {
+    if (effectivePaused || !inViewport || !shouldLoadVideo) {
       if (!video.paused) {
         video.pause();
       }
@@ -124,28 +133,30 @@ export function DecorativeVideoPlayer({
     }
 
     attemptPlay();
-  }, [userPaused, inViewport, shouldLoadVideo, videoError, attemptPlay]);
+  }, [effectivePaused, inViewport, shouldLoadVideo, videoError, attemptPlay]);
 
   const handleTogglePlay = useCallback(() => {
     const video = videoRef.current;
-    if (!video) return;
 
     if (!shouldLoadVideo) {
       setShouldLoadVideo(true);
     }
 
-    if (video.paused || userPaused) {
+    if (!video || video.paused || effectivePaused) {
+      setMotionOverride(true);
       setUserPaused(false);
       try {
         window.sessionStorage?.removeItem('relyvora_pause_ambient_video');
       } catch {
         // ignore
       }
-      video.defaultMuted = true;
-      video.muted = true;
-      const p = video.play();
-      if (p && typeof p.then === 'function') {
-        p.then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      if (video) {
+        video.defaultMuted = true;
+        video.muted = true;
+        const p = video.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+        }
       }
     } else {
       setUserPaused(true);
@@ -157,9 +168,10 @@ export function DecorativeVideoPlayer({
       video.pause();
       setIsPlaying(false);
     }
-  }, [shouldLoadVideo, userPaused]);
+  }, [shouldLoadVideo, effectivePaused]);
 
   const staticFallback = fallbackImageSrc || posterSrc;
+  const hideVideoForReducedMotion = prefersReducedMotion && !motionOverride && !isPlaying;
 
   return (
     <figure
@@ -168,11 +180,12 @@ export function DecorativeVideoPlayer({
       data-poster-src={posterSrc}
       data-in-viewport={inViewport ? 'true' : 'false'}
       data-playing={isPlaying ? 'true' : 'false'}
-      className={`w-full ${captionText ? 'space-y-2.5' : ''} ${containerClassName}`}
+      className={`w-full space-y-2 ${containerClassName}`}
     >
+      {/* Pure editorial frame — zero floating controls or hover icons */}
       <div
         ref={wrapperRef}
-        className={`group relative w-full ${aspectClassName} rounded-2xl overflow-hidden bg-surface`}
+        className={`relative w-full ${aspectClassName} rounded-2xl overflow-hidden bg-surface`}
       >
         {/* Static fallback/poster underneath to reserve dimensions and prevent CLS */}
         {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -185,7 +198,7 @@ export function DecorativeVideoPlayer({
           className={`absolute inset-0 w-full h-full ${videoClassName} block`}
         />
 
-        {/* Ambient inline muted HTML5 video */}
+        {/* Ambient inline muted HTML5 video (paused and hidden under prefers-reduced-motion until explicitly played) */}
         {!videoError && (
           <video
             ref={videoRef}
@@ -202,36 +215,27 @@ export function DecorativeVideoPlayer({
             onPlay={() => setIsPlaying(true)}
             onPause={() => setIsPlaying(false)}
             onError={() => setVideoError(true)}
-            className={`relative z-10 w-full h-full ${videoClassName} block transition-opacity duration-300 ${
-              userPaused && !isPlaying ? 'opacity-95' : 'opacity-100'
+            className={`relative z-10 w-full h-full ${videoClassName} block transition-opacity duration-300 pointer-events-none ${
+              hideVideoForReducedMotion ? 'opacity-0' : 'opacity-100'
             }`}
           />
         )}
+      </div>
 
-        {/* Unobtrusive accessible pause/resume control (subtle 28px icon button, visible on focus or hover — not a media player pill) */}
+      {/* Caption & discreet accessible motion toggle strictly OUTSIDE the video frame */}
+      <figcaption className="px-1 flex items-center justify-between gap-4 text-xs text-muted leading-relaxed">
+        <span>{captionText || ''}</span>
         {!videoError && (
           <button
             type="button"
             onClick={handleTogglePlay}
-            aria-label={isPlaying ? 'Pause ambient motion' : 'Resume ambient motion'}
-            aria-pressed={!isPlaying}
             data-testid={`${testId}-toggle`}
-            className="absolute bottom-3 right-3 z-20 w-7 h-7 rounded-full bg-[#0A1B3D]/45 hover:bg-[#0A1B3D]/80 text-white/85 hover:text-white backdrop-blur-sm inline-flex items-center justify-center opacity-0 group-hover:opacity-90 focus-visible:opacity-100 transition-opacity focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#5BE3AB]"
+            className="shrink-0 text-[11px] font-medium text-muted/75 hover:text-main transition-colors underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent rounded-sm cursor-pointer"
           >
-            {isPlaying ? (
-              <Pause className="w-3 h-3" aria-hidden="true" />
-            ) : (
-              <Play className="w-3 h-3 ml-0.5" aria-hidden="true" />
-            )}
+            {isPlaying ? 'Pause motion' : 'Play motion'}
           </button>
         )}
-      </div>
-
-      {captionText && (
-        <figcaption className="px-1 text-xs text-muted leading-relaxed">
-          {captionText}
-        </figcaption>
-      )}
+      </figcaption>
     </figure>
   );
 }

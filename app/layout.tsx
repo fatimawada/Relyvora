@@ -67,7 +67,7 @@ export default function RootLayout({
                     return;
                   }
                   var stored = localStorage.getItem('relyvora-theme');
-                  if (stored === 'dark' || (!stored && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
+                  if (stored === 'dark') {
                     document.documentElement.classList.add('dark');
                     document.documentElement.style.colorScheme = 'dark';
                   } else {

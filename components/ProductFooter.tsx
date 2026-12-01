@@ -2,19 +2,27 @@ import React from 'react';
 import Link from 'next/link';
 import { ArrowRight } from 'lucide-react';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { Logo } from '@/components/brand/Logo';
 
 export function ProductFooter() {
   return (
-    <footer className="w-full border-t border-border bg-surface py-6 mt-12 text-center text-xs text-muted">
-      <div className="max-w-5xl mx-auto px-4 space-y-3">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-main">Relyvora Nigeria</span>
-            <span>•</span>
-            <span className="text-muted">Safe payments for online and social commerce</span>
+    <footer className="w-full border-t border-border bg-surface py-10 mt-16 text-xs text-muted">
+      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-6">
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+          <div className="space-y-2 text-left">
+            <div className="flex items-center gap-2">
+              <Logo variant="full" height={24} withLink={false} />
+              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent/10 text-accent border border-accent/20">
+                Nigeria
+              </span>
+            </div>
+            <p className="text-xs text-muted max-w-md leading-relaxed">
+              Safe payment protection for online and social commerce across Nigeria.
+            </p>
           </div>
-          <div className="flex flex-wrap items-center justify-center gap-4 text-[11px] text-muted">
-            <Link href="/about" className="hover:text-main transition-colors font-medium text-main">
+
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs text-muted">
+            <Link href="/about" className="hover:text-main transition-colors font-semibold text-main">
               About Relyvora
             </Link>
             <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">
@@ -34,15 +42,19 @@ export function ProductFooter() {
             </a>
           </div>
         </div>
-        <div className="pt-2 border-t border-border/60 flex flex-col sm:flex-row items-center justify-between gap-2 text-[11px] text-muted">
+
+        <div className="pt-5 border-t border-border/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-[11px] text-muted">
           <span>Relyvora Technologies Limited (RC 9982218). Abuja, Nigeria.</span>
-          <span className="inline-flex items-center gap-2 font-medium text-main/80">
+          <div className="flex flex-wrap items-center gap-3 font-medium text-main/80">
             <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
-            <Link href="/vendor/onboarding" className="inline-flex items-center gap-1 text-accent hover:underline">
+            <Link
+              href="/vendor/onboarding"
+              className="inline-flex items-center gap-1 text-accent font-semibold hover:underline"
+            >
               <span>Create your seller account</span>
-              <ArrowRight className="w-3 h-3" />
+              <ArrowRight className="w-3 h-3" aria-hidden="true" />
             </Link>
-          </span>
+          </div>
         </div>
       </div>
     </footer>

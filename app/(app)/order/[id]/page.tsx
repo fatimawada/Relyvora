@@ -267,7 +267,7 @@ function EscrowTrackerContent() {
           json.whatsappSent === true
             ? `Enter the 6-digit WhatsApp sign-in code sent to ${json.maskedPhone || 'your WhatsApp'}.`
             : !liveMode && json.sandbox_otp
-              ? 'Test sign-in code displayed (WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS).'
+              ? 'Test sign-in code displayed below for test-mode walkthroughs.'
               : `Enter the 6-digit sign-in code for ${json.maskedPhone || 'your order'}.`
         );
       } else {
@@ -446,7 +446,7 @@ function EscrowTrackerContent() {
           json.whatsappSent === true
             ? `6-digit verification code sent via WhatsApp to ${json.buyer_phone_masked || transaction.buyer_phone_masked || 'your WhatsApp'}.`
             : !liveMode && json.sandbox_otp
-              ? `Test verification code: ${json.sandbox_otp} (sandbox WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS).`
+              ? `Test verification code: ${json.sandbox_otp} (displayed on screen in test mode).`
               : `Enter the 6-digit verification code for ${json.buyer_phone_masked || transaction.buyer_phone_masked || 'this order'}.`
         );
       } else {
@@ -688,7 +688,7 @@ function EscrowTrackerContent() {
           json.whatsappSent === true
             ? `Enter 6-Digit Verification Code sent to ${json.maskedPhone || 'your WhatsApp'}:`
             : !liveMode && json.sandbox_otp
-              ? `Test dispute verification code: ${json.sandbox_otp} (WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS).`
+              ? `Test dispute verification code: ${json.sandbox_otp} (displayed on screen in test mode).`
               : `Enter 6-Digit Verification Code for ${json.maskedPhone || 'this order'}:`
         );
       } else {
@@ -913,7 +913,7 @@ function EscrowTrackerContent() {
           json.whatsappSent === true
             ? `OTP sent on WhatsApp to ${json.buyer_phone_masked || transaction.buyer_phone_masked || 'your WhatsApp'}.`
             : !liveMode && json.sandbox_otp
-              ? `Test refund OTP: ${json.sandbox_otp} (sandbox WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS).`
+              ? `Test refund verification code: ${json.sandbox_otp} (displayed on screen in test mode).`
               : 'Enter your 6-digit refund verification code.'
         );
         if (!liveMode && json.sandbox_otp) {
@@ -1216,11 +1216,11 @@ function EscrowTrackerContent() {
           className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-main transition-colors"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>Vendor Dashboard</span>
+          <span>Seller Dashboard</span>
         </Link>
 
-        <div className="flex items-center gap-2 self-start sm:self-auto">
-          <div className="px-3.5 py-2 rounded-2xl text-xs font-bold flex items-center gap-1.5 bg-surface text-main border border-border shadow-xs">
+        <div className="flex items-center gap-2 self-start sm:self-auto flex-wrap">
+          <div className="px-3.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-1.5 bg-surface text-main border border-border shadow-xs">
             {perspective === 'vendor' ? (
               <Store className="w-3.5 h-3.5 text-accent" />
             ) : (
@@ -1228,12 +1228,21 @@ function EscrowTrackerContent() {
             )}
             <span>
               {authenticatedRole === 'ADMIN'
-                ? 'Trust & Safety Admin Session'
+                ? 'Operations Review Session'
                 : perspective === 'vendor'
-                  ? 'Authenticated Owning Vendor'
+                  ? 'Seller Session'
                   : 'Verified Buyer Session'}
             </span>
           </div>
+          <button
+            type="button"
+            onClick={loadTransaction}
+            className="px-3 py-2 rounded-xl text-xs font-semibold text-main hover:bg-site bg-surface border border-border flex items-center gap-1.5 cursor-pointer"
+            title="Refresh order status"
+          >
+            <RefreshCw className="w-3.5 h-3.5 text-accent" />
+            <span>Refresh</span>
+          </button>
           <button
             type="button"
             onClick={handleSwitchOrderSession}
@@ -1244,23 +1253,7 @@ function EscrowTrackerContent() {
         </div>
       </div>
 
-      <div className="bg-accent/10 border border-accent/20 rounded-2xl p-3 flex items-center justify-between text-xs text-main">
-        <div className="flex items-center gap-2">
-          <Eye className="w-4 h-4 text-accent" />
-          <span>
-            Authenticated role: <strong>{authenticatedRole || (perspective === 'vendor' ? 'VENDOR' : 'BUYER')}</strong>
-          </span>
-        </div>
-        <button
-          onClick={loadTransaction}
-          className="p-1 hover:bg-accent/15 rounded-lg transition-colors cursor-pointer"
-          title="Refresh transaction state"
-        >
-          <RefreshCw className="w-3.5 h-3.5 text-accent" />
-        </button>
-      </div>
-
-      <EscrowStepper status={transaction.status} />
+      <EscrowStepper status={transaction.status} transaction={transaction} />
 
       {/* Failed Delivery / Expired Code Recovery Banner */}
       {showResendPromptBanner && (
@@ -1999,17 +1992,17 @@ function EscrowTrackerContent() {
                     <span>Payout Unlocked ({formatNaira(Number(transaction.item_price))})</span>
                     <Sparkles className="w-4 h-4 text-accent" />
                   </div>
-                  <div className="bg-surface border border-border rounded-lg p-3 text-xs space-y-1">
+                  <div className="bg-surface border border-border rounded-lg p-3 text-xs space-y-1.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted">Payout Transfer ({!liveMode ? 'Test' : 'Anchor'}):</span>
+                      <span className="text-muted">Seller Settlement Transfer:</span>
                       <span className="font-semibold text-main">
-                        {formatNaira(Number(transaction.item_price))} • {transaction.anchor_vendor_transfer_id || transaction.payout_transfer_id || 'Recorded'}
+                        {formatNaira(Number(transaction.item_price))} &middot; {transaction.anchor_vendor_transfer_id || transaction.payout_transfer_id || 'Recorded'}
                       </span>
                     </div>
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-muted">Fee Transfer ({!liveMode ? 'Test' : 'Anchor'}):</span>
+                      <span className="text-muted">Protection Fee Transfer:</span>
                       <span className="font-semibold text-main">
-                        {formatNaira(Number(transaction.protection_fee))} • {transaction.anchor_fee_transfer_id || 'Recorded'}
+                        {formatNaira(Number(transaction.protection_fee))} &middot; {transaction.anchor_fee_transfer_id || 'Recorded'}
                       </span>
                     </div>
                   </div>
@@ -2129,7 +2122,7 @@ function EscrowTrackerContent() {
                     {resendOtpNotice ||
                       (liveMode
                         ? `Requesting a new release code sends a 6-digit verification code to ${resendMaskedPhone || transaction.buyer_phone_masked || 'your WhatsApp number'}. Any previous code stops working immediately.`
-                        : 'Test mode: WhatsApp OTP sends only to numbers on WHATSAPP_ALLOWED_RECIPIENTS; otherwise test codes display on screen. Any previous release code stops working immediately.')}
+                        : 'Test mode: your verification code displays on screen so you can walk through the reissue flow. Any previous release code stops working immediately.')}
                   </p>
                   {resendError && (
                     <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">

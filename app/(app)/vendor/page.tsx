@@ -6,8 +6,8 @@ import { getVendorGateSnapshotServer } from '@/lib/launchGates';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: 'Vendor Dashboard — Relyvora Nigeria',
-  description: 'Sign in with a six-digit email code to check your Relyvora vendor account status and orders.',
+  title: 'Seller Dashboard — Relyvora Nigeria',
+  description: 'Sign in with a six-digit email code to manage your Relyvora Nigeria seller account, payment links, and orders.',
 };
 
 export default async function VendorDashboardPage() {

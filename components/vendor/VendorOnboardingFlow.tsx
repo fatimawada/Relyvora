@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback } from 'react';
 import Link from 'next/link';
+import Image from 'next/image';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -604,881 +605,1051 @@ export function VendorOnboardingFlow({
 
   if (isHydrating) {
     return (
-      <div className="w-full max-w-xl mx-auto px-4 py-12 text-center space-y-3">
+      <div className="w-full max-w-5xl mx-auto px-4 py-16 text-center space-y-3">
         <Loader2 className="w-7 h-7 animate-spin text-accent mx-auto" />
-        <p className="text-xs sm:text-sm text-muted">Checking your vendor account...</p>
+        <p className="text-xs sm:text-sm text-muted">Checking your seller account...</p>
       </div>
     );
   }
 
   return (
-    <div className="w-full max-w-xl mx-auto px-4 py-8 sm:py-12">
-      {/* Header */}
-      <div className="text-center space-y-3 mb-8">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-sans font-semibold text-accent shadow-2xs">
-          <ShieldCheck className="w-3.5 h-3.5 text-accent" />
-          <span>{kycEnabled ? 'Vendor Verification' : 'Open Vendor Sign-Up'}</span>
-        </div>
-        <h1 className="text-2xl sm:text-3xl font-heading font-bold text-main tracking-tight">
-          Create your Relyvora seller account
-        </h1>
-        <p className="text-xs sm:text-sm text-muted max-w-md mx-auto">
-          {kycEnabled
-            ? 'Verify your store email, WhatsApp number, and bank payout details.'
-            : 'Register your store with your email and WhatsApp number. Verification and payment links open when payments go live.'}
-        </p>
-      </div>
-
-      {/* Two-Step Stepper */}
-      {!isSuccess && (
-        <div className="mb-8">
-          <div className="flex items-center justify-between relative">
-            <div className="absolute top-1/2 left-0 right-0 h-0.5 bg-border -z-10" />
-
-            <div className="flex flex-col items-center gap-1.5 bg-site px-3">
-              <div
-                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
-                  currentStep >= 1
-                    ? 'bg-accent text-white ring-4 ring-accent/20'
-                    : 'bg-surface text-muted border border-border'
-                }`}
-              >
-                {currentStep > 1 ? <CheckCircle2 className="w-5 h-5" /> : '1'}
-              </div>
-              <span className={`text-[11px] font-semibold ${currentStep === 1 ? 'text-main' : 'text-muted'}`}>
-                Store Sign-Up
-              </span>
+    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        {/* Desktop Brand & Setup Context Panel */}
+        <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between rounded-3xl bg-[#0A2540] text-white p-8 shadow-card overflow-hidden relative">
+          <div className="space-y-6 relative z-10">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-emerald-300">
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span>{kycEnabled ? 'Seller Verification' : 'Seller Registration'}</span>
             </div>
 
-            <div className="flex flex-col items-center gap-1.5 bg-site px-3">
-              <div
-                className={`w-9 h-9 rounded-full flex items-center justify-center font-bold text-xs transition-colors ${
-                  currentStep === 2
-                    ? kycEnabled
-                      ? 'bg-accent text-white ring-4 ring-accent/20'
-                      : 'bg-amber-600 text-white ring-4 ring-amber-100'
-                    : 'bg-surface text-muted border border-border'
-                }`}
-              >
-                {currentStep === 2 && !kycEnabled ? <Lock className="w-4 h-4" /> : '2'}
-              </div>
-              <span className={`text-[11px] font-semibold ${currentStep === 2 ? 'text-main' : 'text-muted'}`}>
-                KYC &amp; Payouts
-              </span>
+            <div className="space-y-2.5">
+              <h1 className="text-2xl xl:text-3xl font-heading font-bold tracking-tight leading-tight text-white">
+                Create your Relyvora seller account
+              </h1>
+              <p className="text-sm text-slate-300 leading-relaxed">
+                {kycEnabled
+                  ? 'Set up your store details and verify your payout account so buyers can pay with confidence before you dispatch.'
+                  : 'Register your store with your email and WhatsApp number so you are ready as seller verification opens.'}
+              </p>
             </div>
-          </div>
-        </div>
-      )}
 
-      {/* SUCCESS STATE (KYC VERIFIED) */}
-      {isSuccess ? (
-        <div className="p-7 sm:p-9 rounded-3xl bg-surface border border-border shadow-card space-y-6 text-center">
-          <div className="w-16 h-16 rounded-2xl bg-accent/10 text-accent border border-accent/20 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-8 h-8" />
+            {/* Vertical Step Progress */}
+            <ol className="space-y-4 pt-2">
+              <li className="flex items-start gap-3.5">
+                <div
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                    currentStep > 1 || isSuccess
+                      ? 'bg-emerald-500 text-white'
+                      : 'bg-white text-[#0A2540]'
+                  }`}
+                >
+                  {currentStep > 1 || isSuccess ? <CheckCircle2 className="w-4 h-4" /> : '1'}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">Store details &amp; email confirmation</p>
+                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                    Confirm your email with a six-digit code — no password required.
+                  </p>
+                </div>
+              </li>
+
+              <li className="flex items-start gap-3.5">
+                <div
+                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                    isSuccess
+                      ? 'bg-emerald-500 text-white'
+                      : currentStep === 2
+                        ? kycEnabled
+                          ? 'bg-white text-[#0A2540]'
+                          : 'bg-amber-400 text-[#0A2540]'
+                        : 'bg-white/10 text-slate-300 border border-white/20'
+                  }`}
+                >
+                  {isSuccess ? (
+                    <CheckCircle2 className="w-4 h-4" />
+                  ) : currentStep === 2 && !kycEnabled ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    '2'
+                  )}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">Identity &amp; payout account</p>
+                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
+                    Verify your BVN or NIN and settlement bank account directly with our regulated banking partner.
+                  </p>
+                </div>
+              </li>
+            </ol>
           </div>
 
-          <div className="space-y-2">
-            <h2 className="text-2xl font-heading font-bold text-main tracking-tight">
-              {isAlreadyVerified ? 'Seller Account Verified' : 'Verification Complete'}
-            </h2>
-            <p className="text-xs sm:text-sm text-muted leading-relaxed max-w-sm mx-auto">
-              {isLivePaymentsMode
-                ? <>Your store <strong>{step1Data?.storeName}</strong> is verified and ready for settlement.</>
-                : <>Your store <strong>{step1Data?.storeName}</strong> is verified in Anchor Sandbox. Create a payment link next to test the escrow flow.</>}
+          <div className="mt-8 space-y-4 relative z-10">
+            <div className="relative h-44 rounded-2xl overflow-hidden border border-white/15">
+              <Image
+                src="/media/images/merchant-packing.webp"
+                alt="Seller preparing a protected customer order for dispatch"
+                fill
+                sizes="(min-width: 1024px) 360px, 100vw"
+                className="object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-t from-[#0A2540]/80 via-[#0A2540]/20 to-transparent" />
+              <p className="absolute bottom-3 left-3.5 right-3.5 text-xs font-medium text-white leading-snug">
+                Confirm payment before dispatch. Receive settlement after delivery verification.
+              </p>
+            </div>
+            <p className="text-[11px] text-slate-300 leading-relaxed">
+              Protected under NDPA 2023 and CBN AML standards. Relyvora does not store BVN, NIN, or date of birth details on its servers.
             </p>
           </div>
+        </aside>
 
-          <div className="p-4 rounded-2xl bg-site border border-border text-left space-y-2 text-xs font-sans">
-            <div className="flex items-center justify-between text-main">
-              <span className="text-muted">Settlement Partner:</span>
-              <span className="font-semibold text-accent">
-                <AnchorBrandText>Anchor Technologies</AnchorBrandText>
-              </span>
-            </div>
-            <div className="flex items-center justify-between text-main">
-              <span className="text-muted">Settlement Account:</span>
-              <span className="font-semibold text-main">Verified via Anchor (not stored in Relyvora DB)</span>
-            </div>
-            <div className="flex items-center justify-between text-main">
-              <span className="text-muted">Delivery Release:</span>
-              <span className="font-semibold text-accent">6-digit buyer code</span>
-            </div>
-          </div>
-
-          {sandboxKycResponse && (
-            <div
-              data-testid="anchor-sandbox-kyc-response"
-              className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-left space-y-2 text-xs"
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-bold text-amber-900">Test — Anchor Sandbox Response</span>
-                <span className="px-2 py-0.5 rounded-full bg-white border border-amber-300 text-[10px] font-bold text-amber-800 uppercase">
-                  Test
-                </span>
+        {/* Right Form Column (Full-width on mobile) */}
+        <div className="lg:col-span-7 space-y-6">
+          {/* Mobile-only Header & Compact Stepper */}
+          <div className="lg:hidden space-y-4">
+            <div className="text-center space-y-2">
+              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-semibold text-accent">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{kycEnabled ? 'Seller Verification' : 'Seller Registration'}</span>
               </div>
-              <pre className="bg-white border border-amber-200 rounded-xl p-3 text-[11px] text-main overflow-x-auto leading-relaxed">
-                {JSON.stringify(sandboxKycResponse, null, 2)}
-              </pre>
+              <h1 className="text-2xl font-heading font-bold text-main tracking-tight">
+                Create your Relyvora seller account
+              </h1>
+              <p className="text-xs text-muted max-w-md mx-auto">
+                {kycEnabled
+                  ? 'Confirm your store email, WhatsApp number, and settlement bank details.'
+                  : 'Register your store with your email and WhatsApp number.'}
+              </p>
             </div>
-          )}
 
-          <div className="pt-2">
-            <Link
-              href="/vendor"
-              className="w-full py-4 rounded-xl bg-accent hover:opacity-90 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all"
-            >
-              <span>Go to Seller Dashboard</span>
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          </div>
-        </div>
-      ) : (
-        <div className="p-6 sm:p-8 rounded-3xl bg-surface border border-border shadow-card space-y-6">
-          {serverError && (
-            <div role="status" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <span>{serverError}</span>
-            </div>
-          )}
-
-          {emailConfirmationNotice && (
-            <div role="status" className="p-4 rounded-xl bg-accent/10 border border-accent/25 text-main text-xs flex items-start gap-2.5">
-              <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
-              <span>{emailConfirmationNotice}</span>
-            </div>
-          )}
-
-          {/* STEP 1A: BASIC STORE SIGN-UP (3 FIELDS ONLY: STORE NAME, EMAIL, WHATSAPP) */}
-          {currentStep === 1 && step1Phase === 'form' && (
-            <form onSubmit={handleSubmitStep1(onStep1Submit)} noValidate className="space-y-4">
-              <div className="border-b border-border pb-3 mb-2">
-                <h2 className="text-base font-heading font-bold text-main flex items-center gap-2">
-                  <Store className="w-4 h-4 text-accent" />
-                  <span>Step 1: Store Details</span>
-                </h2>
-                <p className="text-xs text-muted mt-0.5">
-                  We will email you a six-digit code to confirm your account. No password needed.
-                </p>
-              </div>
-
-              {/* Store Name */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                  <span>Store name</span>
-                  <span className="text-rose-600">*</span>
-                </label>
-                <div className="relative">
-                  <Store className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    {...registerStep1('storeName')}
-                    placeholder="Your store or business name"
-                    className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                </div>
-                {errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1) && (
-                  <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errorsStep1.storeName.message}</span>
-                  </p>
-                )}
-              </div>
-
-              {/* Email Address */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                  <span>Email address</span>
-                  <span className="text-rose-600">*</span>
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="email"
-                    autoComplete="email"
-                    {...registerStep1('email')}
-                    placeholder="you@yourstore.com"
-                    className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep1.email && (touchedStep1.email || isSubmittedStep1)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                </div>
-                {errorsStep1.email && (touchedStep1.email || isSubmittedStep1) && (
-                  <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errorsStep1.email.message}</span>
-                  </p>
-                )}
-              </div>
-
-              {/* WhatsApp Number */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                  <span>WhatsApp number</span>
-                  <span className="text-rose-600">*</span>
-                </label>
-                <div className="relative">
-                  <Phone className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="tel"
-                    autoComplete="tel"
-                    {...registerStep1('phoneNumber')}
-                    placeholder="0800 000 0000 or +2348000000000"
-                    className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                </div>
-                <p className="text-[11px] text-muted">
-                  {isLivePaymentsMode
-                    ? 'Used for verified seller and order notifications.'
-                    : 'Used for seller registration. In sandbox, WhatsApp sends only to WHATSAPP_ALLOWED_RECIPIENTS.'}
-                </p>
-                {errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1) && (
-                  <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errorsStep1.phoneNumber.message}</span>
-                  </p>
-                )}
-              </div>
-
-              <div className="p-3.5 rounded-xl bg-site border border-border">
-                <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-snug">
-                  <input
-                    type="checkbox"
-                    checked={step1AcceptedTerms}
-                    onChange={(e) => {
-                      setStep1AcceptedTerms(e.target.checked);
-                      if (e.target.checked) setServerError(null);
-                    }}
-                    className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
-                  />
-                  <span>
-                    I confirm I am at least 18 years old and agree to Relyvora&apos;s{' '}
-                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Terms of Service
-                    </Link>
-                    ,{' '}
-                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Privacy Policy
-                    </Link>
-                    , and{' '}
-                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Prohibited Items Policy
-                    </Link>
-                    .
-                  </span>
-                </label>
-              </div>
-
-              {/* Invisible / interaction-only Turnstile */}
-              <TurnstileWidget
-                siteKey={turnstileSiteKey}
-                resetKey={captchaResetKey}
-                theme="light"
-                appearance="interaction-only"
-                onVerify={(token) => {
-                  setCaptchaToken(token);
-                  setServerError(null);
-                }}
-                onExpire={() => setCaptchaToken('')}
-              />
-
-              <div className="pt-2">
-                <button
-                  type="submit"
-                  disabled={isSubmitting}
-                  className="w-full py-4 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
+            {!isSuccess && (
+              <div className="grid grid-cols-2 gap-2.5">
+                <div
+                  className={`p-3 rounded-2xl border text-left transition-colors ${
+                    currentStep === 1
+                      ? 'bg-surface border-accent shadow-xs'
+                      : 'bg-accent/5 border-accent/25'
+                  }`}
                 >
-                  {isSubmitting ? (
+                  <div className="flex items-center gap-2">
+                    <span className="w-6 h-6 rounded-full bg-accent text-white text-[11px] font-bold flex items-center justify-center shrink-0">
+                      {currentStep > 1 ? <CheckCircle2 className="w-3.5 h-3.5" /> : '1'}
+                    </span>
+                    <span className="text-xs font-semibold text-main">Store Sign-Up</span>
+                  </div>
+                </div>
+                <div
+                  className={`p-3 rounded-2xl border text-left transition-colors ${
+                    currentStep === 2
+                      ? kycEnabled
+                        ? 'bg-surface border-accent shadow-xs'
+                        : 'bg-amber-50 border-amber-200'
+                      : 'bg-surface border-border opacity-75'
+                  }`}
+                >
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`w-6 h-6 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 ${
+                        currentStep === 2
+                          ? kycEnabled
+                            ? 'bg-accent text-white'
+                            : 'bg-amber-600 text-white'
+                          : 'bg-site text-muted border border-border'
+                      }`}
+                    >
+                      {currentStep === 2 && !kycEnabled ? <Lock className="w-3 h-3" /> : '2'}
+                    </span>
+                    <span className="text-xs font-semibold text-main">Identity &amp; Payout</span>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* SUCCESS STATE (KYC VERIFIED) */}
+          {isSuccess ? (
+            <div className="p-6 sm:p-9 rounded-3xl bg-surface border border-border shadow-card space-y-6 text-center">
+              <div className="w-16 h-16 rounded-2xl bg-accent/10 text-accent border border-accent/20 flex items-center justify-center mx-auto">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+
+              <div className="space-y-2">
+                <h2 className="text-2xl font-heading font-bold text-main tracking-tight">
+                  {isAlreadyVerified ? 'Seller Account Verified' : 'Verification Complete'}
+                </h2>
+                <p className="text-xs sm:text-sm text-muted leading-relaxed max-w-md mx-auto">
+                  {isLivePaymentsMode ? (
                     <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Sending verification code...</span>
+                      Your store <strong className="text-main">{step1Data?.storeName}</strong> is verified and ready to receive protected settlements.
                     </>
                   ) : (
                     <>
-                      <span>Create your seller account</span>
-                      <ArrowRight className="w-4 h-4" />
+                      Your store <strong className="text-main">{step1Data?.storeName}</strong> is verified in test mode. Create a payment link next to walk through the protected order flow.
                     </>
                   )}
-                </button>
-              </div>
-
-              <div className="text-center pt-2">
-                <p className="text-xs text-muted">
-                  Already have a seller account?{' '}
-                  <Link href="/vendor" className="text-accent font-semibold hover:underline">
-                    Sign in here
-                  </Link>
-                </p>
-              </div>
-            </form>
-          )}
-
-          {/* STEP 1B: 6-DIGIT EMAIL CODE VERIFICATION */}
-          {currentStep === 1 && step1Phase === 'otp' && (
-            <form onSubmit={handleVerifyStep1Otp} noValidate className="space-y-4">
-              <div className="border-b border-border pb-3">
-                <h2 className="text-base font-heading font-bold text-main flex items-center gap-2">
-                  <KeyRound className="w-4 h-4 text-accent" />
-                  <span>Confirm your email with a 6-digit code</span>
-                </h2>
-                <p className="text-xs text-muted mt-1">
-                  Enter the 6-digit code we sent to <strong className="text-main">{pendingEmail}</strong>.
                 </p>
               </div>
 
-              {otpError && (
-                <div role="status" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
-                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-                  <span>{otpError}</span>
+              <div className="p-4 sm:p-5 rounded-2xl bg-site border border-border text-left space-y-2.5 text-xs font-sans">
+                <div className="flex items-center justify-between gap-4 text-main">
+                  <span className="text-muted">Settlement partner</span>
+                  <span className="font-semibold text-accent text-right">
+                    <AnchorBrandText>Anchor Technologies</AnchorBrandText>
+                  </span>
                 </div>
-              )}
-
-              {magicLinkSentNotice && (
-                <div role="status" className="p-3.5 rounded-xl bg-accent/10 border border-accent/25 text-main text-xs">
-                  {magicLinkSentNotice}
+                <div className="flex items-center justify-between gap-4 text-main">
+                  <span className="text-muted">Payout account</span>
+                  <span className="font-semibold text-main text-right">
+                    Verified with our banking partner
+                  </span>
                 </div>
-              )}
-
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-main block">6-digit code</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  maxLength={6}
-                  value={otpCode}
-                  onChange={(e) => {
-                    setOtpCode(e.target.value.replace(/\D/g, ''));
-                    setOtpError(null);
-                  }}
-                  placeholder="Enter 6-digit code"
-                  className="w-full px-4 py-3.5 rounded-xl border border-border bg-site text-center text-xl font-heading tabular-nums font-bold tracking-[0.25em] text-main placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:font-normal placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
-                />
-              </div>
-
-              <TurnstileWidget
-                siteKey={turnstileSiteKey}
-                resetKey={captchaResetKey}
-                theme="light"
-                appearance="interaction-only"
-                onVerify={(token) => setCaptchaToken(token)}
-                onExpire={() => setCaptchaToken('')}
-              />
-
-              <button
-                type="submit"
-                disabled={isSubmitting || otpCode.trim().length !== 6}
-                className="w-full py-4 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Verifying code...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Verify code &amp; continue</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
+                <div className="flex items-center justify-between gap-4 text-main">
+                  <span className="text-muted">Delivery authorisation</span>
+                  <span className="font-semibold text-accent text-right">Six-digit buyer release code</span>
+                </div>
+                {!isLivePaymentsMode && sandboxKycResponse && (
+                  <div className="flex items-center justify-between gap-4 pt-2 border-t border-border text-main">
+                    <span className="text-muted">Environment</span>
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-50 border border-amber-200 text-[11px] font-semibold text-amber-800">
+                      Test mode — no real money moves
+                    </span>
+                  </div>
                 )}
-              </button>
-
-              <div className="flex items-center justify-center pt-2 text-xs">
-                <button
-                  type="button"
-                  disabled={isSubmitting}
-                  onClick={() => handleResendStep1Otp(false)}
-                  className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
-                >
-                  Send a new code
-                </button>
               </div>
 
-              <div className="pt-2 border-t border-border text-center">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setStep1Phase('form');
-                    setOtpError(null);
-                    setMagicLinkSentNotice(null);
-                  }}
-                  className="text-xs text-muted hover:text-main cursor-pointer"
-                >
-                  Change email or store details
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* STEP 2A: LOCKED STATE ONLY IN PRE-LAUNCH LIVE MODE */}
-          {currentStep === 2 && !kycEnabled && (
-            <div className="space-y-6">
-              <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2.5">
-                <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-amber-200 text-[11px] font-semibold text-amber-800">
-                  <Lock className="w-3.5 h-3.5" />
-                  <span>Live KYC Not Active</span>
-                </div>
-                <h2 className="text-lg sm:text-xl font-heading font-bold text-main tracking-tight">
-                  Live identity verification is not active yet.
-                </h2>
-                <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                  We do not collect live BVN, NIN, date of birth, or payout bank details until live launch is enabled.
-                </p>
-              </div>
-
-              <div className="p-5 rounded-2xl bg-accent/5 border border-accent/20 space-y-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-wide">
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>Account Saved</span>
-                </div>
-                <p className="text-xs text-muted leading-relaxed">
-                  Your store account details are saved. No live payout details are stored on Relyvora servers.
-                </p>
-
-                <div className="bg-surface border border-border rounded-xl p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted">Store name</span>
-                    <span className="font-semibold text-main">{step1Data?.storeName || 'Saved on account'}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted">Email</span>
-                    <span className="font-semibold text-main">{step1Data?.email || 'Confirmed'}</span>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted">WhatsApp</span>
-                    <span className="font-semibold text-main">{step1Data?.phoneNumber || 'Saved on account'}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="flex flex-col sm:flex-row items-center gap-3 pt-1">
+              <div className="pt-2">
                 <Link
                   href="/vendor"
-                  className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all"
+                  className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all"
                 >
                   <span>Go to Seller Dashboard</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>
+            </div>
+          ) : (
+            <div className="p-6 sm:p-8 rounded-3xl bg-surface border border-border shadow-card space-y-6">
+              {serverError && (
+                <div role="alert" className="p-4 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2.5">
+                  <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{serverError}</span>
+                </div>
+              )}
 
-              <div className="flex items-center justify-end pt-3 border-t border-border text-xs text-muted">
-                <button
-                  type="button"
-                  onClick={handleSignOutOnboarding}
-                  className="hover:text-main hover:underline cursor-pointer"
-                >
-                  Sign out
-                </button>
-              </div>
+              {emailConfirmationNotice && (
+                <div role="status" className="p-4 rounded-xl bg-accent/10 border border-accent/25 text-main text-xs flex items-start gap-2.5">
+                  <CheckCircle2 className="w-4 h-4 text-accent shrink-0 mt-0.5" />
+                  <span>{emailConfirmationNotice}</span>
+                </div>
+              )}
+
+              {/* STEP 1A: BASIC STORE SIGN-UP (3 FIELDS ONLY: STORE NAME, EMAIL, WHATSAPP) */}
+              {currentStep === 1 && step1Phase === 'form' && (
+                <form onSubmit={handleSubmitStep1(onStep1Submit)} noValidate className="space-y-5">
+                  <div className="border-b border-border pb-4">
+                    <h2 className="text-lg font-heading font-bold text-main flex items-center gap-2">
+                      <Store className="w-4 h-4 text-accent" />
+                      <span>Step 1: Store Details</span>
+                    </h2>
+                    <p className="text-xs text-muted mt-1 leading-relaxed">
+                      Enter your store details below. We will email you a six-digit code to confirm your account — no password needed.
+                    </p>
+                  </div>
+
+                  {/* Store Name */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-store-name" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Store name</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <p id="onboard-store-name-hint" className="text-[11px] text-muted">
+                      Shown to buyers on payment links and order receipts (2–60 characters).
+                    </p>
+                    <div className="relative">
+                      <Store className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="onboard-store-name"
+                        type="text"
+                        autoComplete="organization"
+                        aria-invalid={Boolean(errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1))}
+                        aria-describedby={
+                          errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1)
+                            ? 'onboard-store-name-error onboard-store-name-hint'
+                            : 'onboard-store-name-hint'
+                        }
+                        {...registerStep1('storeName')}
+                        placeholder="Your store or business name"
+                        className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                    </div>
+                    {errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1) && (
+                      <p id="onboard-store-name-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errorsStep1.storeName.message}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Email Address */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-email" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Email address</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <p id="onboard-email-hint" className="text-[11px] text-muted">
+                      Used for six-digit sign-in codes and settlement confirmations.
+                    </p>
+                    <div className="relative">
+                      <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="onboard-email"
+                        type="email"
+                        autoComplete="email"
+                        aria-invalid={Boolean(errorsStep1.email && (touchedStep1.email || isSubmittedStep1))}
+                        aria-describedby={
+                          errorsStep1.email && (touchedStep1.email || isSubmittedStep1)
+                            ? 'onboard-email-error onboard-email-hint'
+                            : 'onboard-email-hint'
+                        }
+                        {...registerStep1('email')}
+                        placeholder="you@yourstore.com"
+                        className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep1.email && (touchedStep1.email || isSubmittedStep1)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                    </div>
+                    {errorsStep1.email && (touchedStep1.email || isSubmittedStep1) && (
+                      <p id="onboard-email-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errorsStep1.email.message}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* WhatsApp Number */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-whatsapp" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>WhatsApp number</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <p id="onboard-whatsapp-hint" className="text-[11px] text-muted">
+                      Nigerian mobile number (0800 000 0000 or +2348000000000) for seller and order notifications.
+                    </p>
+                    <div className="relative">
+                      <Phone className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="onboard-whatsapp"
+                        type="tel"
+                        autoComplete="tel"
+                        aria-invalid={Boolean(errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1))}
+                        aria-describedby={
+                          errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1)
+                            ? 'onboard-whatsapp-error onboard-whatsapp-hint'
+                            : 'onboard-whatsapp-hint'
+                        }
+                        {...registerStep1('phoneNumber')}
+                        placeholder="0800 000 0000 or +2348000000000"
+                        className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                    </div>
+                    {errorsStep1.phoneNumber && (touchedStep1.phoneNumber || isSubmittedStep1) && (
+                      <p id="onboard-whatsapp-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errorsStep1.phoneNumber.message}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="p-4 rounded-xl bg-site border border-border">
+                    <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-relaxed">
+                      <input
+                        type="checkbox"
+                        checked={step1AcceptedTerms}
+                        onChange={(e) => {
+                          setStep1AcceptedTerms(e.target.checked);
+                          if (e.target.checked) setServerError(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
+                      />
+                      <span>
+                        I confirm I am at least 18 years old and agree to Relyvora&apos;s{' '}
+                        <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Terms of Service
+                        </Link>
+                        ,{' '}
+                        <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Privacy Policy
+                        </Link>
+                        , and{' '}
+                        <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Prohibited Items Policy
+                        </Link>
+                        .
+                      </span>
+                    </label>
+                  </div>
+
+                  {/* Invisible / interaction-only Turnstile */}
+                  <TurnstileWidget
+                    siteKey={turnstileSiteKey}
+                    resetKey={captchaResetKey}
+                    theme="light"
+                    appearance="interaction-only"
+                    onVerify={(token) => {
+                      setCaptchaToken(token);
+                      setServerError(null);
+                    }}
+                    onExpire={() => setCaptchaToken('')}
+                  />
+
+                  <div className="pt-1">
+                    <button
+                      type="submit"
+                      disabled={isSubmitting}
+                      className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
+                    >
+                      {isSubmitting ? (
+                        <>
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                          <span>Sending verification code...</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>Create your seller account</span>
+                          <ArrowRight className="w-4 h-4" />
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="text-center pt-2 border-t border-border">
+                    <p className="text-xs text-muted">
+                      Already have a seller account?{' '}
+                      <Link href="/vendor" className="text-accent font-semibold hover:underline">
+                        Sign in here
+                      </Link>
+                    </p>
+                  </div>
+                </form>
+              )}
+
+              {/* STEP 1B: 6-DIGIT EMAIL CODE VERIFICATION */}
+              {currentStep === 1 && step1Phase === 'otp' && (
+                <form onSubmit={handleVerifyStep1Otp} noValidate className="space-y-5">
+                  <div className="border-b border-border pb-4">
+                    <h2 className="text-lg font-heading font-bold text-main flex items-center gap-2">
+                      <KeyRound className="w-4 h-4 text-accent" />
+                      <span>Confirm your email with a six-digit code</span>
+                    </h2>
+                    <p className="text-xs text-muted mt-1 leading-relaxed">
+                      Enter the six-digit code we sent to <strong className="text-main">{pendingEmail}</strong>.
+                    </p>
+                  </div>
+
+                  {otpError && (
+                    <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                      <span>{otpError}</span>
+                    </div>
+                  )}
+
+                  {magicLinkSentNotice && (
+                    <div role="status" className="p-3.5 rounded-xl bg-accent/10 border border-accent/25 text-main text-xs">
+                      {magicLinkSentNotice}
+                    </div>
+                  )}
+
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-otp" className="text-xs font-semibold text-main block">
+                      Six-digit email code
+                    </label>
+                    <p className="text-[11px] text-muted">Check your inbox or spam folder for the six digits.</p>
+                    <input
+                      id="onboard-otp"
+                      type="text"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      value={otpCode}
+                      onChange={(e) => {
+                        setOtpCode(e.target.value.replace(/\D/g, ''));
+                        setOtpError(null);
+                      }}
+                      placeholder="Enter 6-digit code"
+                      className="w-full px-4 py-3.5 rounded-xl border border-border bg-site text-center text-xl font-heading tabular-nums font-bold tracking-[0.25em] text-main placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:font-normal placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                    />
+                  </div>
+
+                  <TurnstileWidget
+                    siteKey={turnstileSiteKey}
+                    resetKey={captchaResetKey}
+                    theme="light"
+                    appearance="interaction-only"
+                    onVerify={(token) => setCaptchaToken(token)}
+                    onExpire={() => setCaptchaToken('')}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || otpCode.trim().length !== 6}
+                    className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Verifying code...</span>
+                      </>
+                    ) : (
+                      <>
+                        <span>Verify code &amp; continue</span>
+                        <ArrowRight className="w-4 h-4" />
+                      </>
+                    )}
+                  </button>
+
+                  <div className="flex items-center justify-between pt-3 border-t border-border text-xs">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStep1Phase('form');
+                        setOtpError(null);
+                        setMagicLinkSentNotice(null);
+                      }}
+                      className="text-muted hover:text-main cursor-pointer"
+                    >
+                      Change email or store details
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => handleResendStep1Otp(false)}
+                      className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
+                    >
+                      Send a new code
+                    </button>
+                  </div>
+                </form>
+              )}
+
+              {/* STEP 2A: LOCKED STATE ONLY IN PRE-LAUNCH LIVE MODE */}
+              {currentStep === 2 && !kycEnabled && (
+                <div className="space-y-6">
+                  <div className="p-5 rounded-2xl bg-amber-50 border border-amber-200 space-y-2">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-white border border-amber-200 text-[11px] font-semibold text-amber-800">
+                      <Lock className="w-3.5 h-3.5" />
+                      <span>Identity Verification Pending Launch</span>
+                    </div>
+                    <h2 className="text-lg sm:text-xl font-heading font-bold text-main tracking-tight">
+                      Live identity verification is not active yet.
+                    </h2>
+                    <p className="text-xs sm:text-sm text-muted leading-relaxed">
+                      We do not collect live BVN, NIN, date of birth, or payout bank details until live launch is enabled.
+                    </p>
+                  </div>
+
+                  <div className="p-5 rounded-2xl bg-accent/5 border border-accent/20 space-y-3">
+                    <div className="flex items-center gap-2 text-xs font-bold text-accent uppercase tracking-wide">
+                      <CheckCircle2 className="w-4 h-4" />
+                      <span>Account Saved</span>
+                    </div>
+                    <p className="text-xs text-muted leading-relaxed">
+                      Your store account details are saved. You can review your dashboard now and complete verification once live onboarding opens.
+                    </p>
+
+                    <div className="bg-surface border border-border rounded-xl p-4 space-y-2 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted">Store name</span>
+                        <span className="font-semibold text-main">{step1Data?.storeName || 'Saved on account'}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted">Email</span>
+                        <span className="font-semibold text-main">{step1Data?.email || 'Confirmed'}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-muted">WhatsApp</span>
+                        <span className="font-semibold text-main">{step1Data?.phoneNumber || 'Saved on account'}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <Link
+                    href="/vendor"
+                    className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all"
+                  >
+                    <span>Go to Seller Dashboard</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </Link>
+
+                  <div className="flex items-center justify-end pt-3 border-t border-border text-xs text-muted">
+                    <button
+                      type="button"
+                      onClick={handleSignOutOnboarding}
+                      className="hover:text-main hover:underline cursor-pointer"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* STEP 2B: ACTIVE ANCHOR KYC FORM ONLY WHEN KYC_ENABLED === TRUE */}
+              {currentStep === 2 && kycEnabled && (
+                <form onSubmit={handleSubmitStep2(onStep2Submit)} noValidate className="space-y-5">
+                  <div className="border-b border-border pb-4 flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-lg font-heading font-bold text-main flex items-center gap-2">
+                        <ShieldCheck className="w-4 h-4 text-accent" />
+                        <span>Step 2: Identity &amp; Payout Account</span>
+                      </h2>
+                      <p className="text-xs text-muted mt-1">
+                        Store: <strong className="text-main">{step1Data?.storeName}</strong> &middot; {step1Data?.email}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleSignOutOnboarding}
+                      className="text-xs font-semibold text-muted hover:text-main cursor-pointer shrink-0 pt-1"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+
+                  <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-3">
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <div className="space-y-0.5">
+                      <strong className="font-semibold block">Account name match required</strong>
+                      <p className="leading-relaxed">
+                        Your settlement bank account name must match the legal name registered on your BVN or NIN.
+                      </p>
+                    </div>
+                  </div>
+
+                  {/* Entity Type Selector */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-entity-type" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Seller account category</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                      id="onboard-entity-type"
+                      {...registerStep2('vendorEntityType')}
+                      className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                    >
+                      <option value="individual">Individual Seller (Personal BVN/NIN)</option>
+                      <option value="sole_proprietor">Sole Proprietor / Business Name (Personal BVN/NIN)</option>
+                      <option value="registered_business">Registered Limited Company (CAC / Corporate Verification)</option>
+                    </select>
+                    {selectedEntityType === 'registered_business' && (
+                      <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
+                        Corporate CAC verification is not yet active. Select Individual or Sole Proprietor to verify with your personal BVN or NIN, or check back once corporate verification opens.
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Legal Name */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-first-name" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Legal first name</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="onboard-first-name"
+                        type="text"
+                        autoComplete="given-name"
+                        aria-invalid={Boolean(errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2))}
+                        aria-describedby={errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2) ? 'onboard-first-name-error' : undefined}
+                        {...registerStep2('legalFirstName')}
+                        placeholder="First name on your ID"
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                      {errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2) && (
+                        <p id="onboard-first-name-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.legalFirstName.message}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-last-name" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Legal surname</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="onboard-last-name"
+                        type="text"
+                        autoComplete="family-name"
+                        aria-invalid={Boolean(errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2))}
+                        aria-describedby={errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2) ? 'onboard-last-name-error' : undefined}
+                        {...registerStep2('legalLastName')}
+                        placeholder="Surname on your ID"
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                      {errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2) && (
+                        <p id="onboard-last-name-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.legalLastName.message}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Date of Birth & Gender */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-dob" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Date of birth</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <div className="relative">
+                        <Calendar className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                        <input
+                          id="onboard-dob"
+                          type="date"
+                          aria-invalid={Boolean(errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2))}
+                          aria-describedby={errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2) ? 'onboard-dob-error' : undefined}
+                          {...registerStep2('dateOfBirth')}
+                          className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
+                            errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2)
+                              ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                              : 'border-border focus:border-accent focus:ring-accent/20'
+                          }`}
+                        />
+                      </div>
+                      {errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2) && (
+                        <p id="onboard-dob-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.dateOfBirth.message}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-gender" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Gender</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <select
+                        id="onboard-gender"
+                        {...registerStep2('gender')}
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      >
+                        <option value="FEMALE">Female</option>
+                        <option value="MALE">Male</option>
+                        <option value="OTHER">Other</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Address */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-address" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Residential or business address</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <textarea
+                      id="onboard-address"
+                      rows={2}
+                      aria-invalid={Boolean(errorsStep2.address && (touchedStep2.address || isSubmittedStep2))}
+                      aria-describedby={errorsStep2.address && (touchedStep2.address || isSubmittedStep2) ? 'onboard-address-error' : undefined}
+                      {...registerStep2('address')}
+                      placeholder="Street address, area, and landmark"
+                      className={`w-full p-3.5 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors resize-none ${
+                        errorsStep2.address && (touchedStep2.address || isSubmittedStep2)
+                          ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                          : 'border-border focus:border-accent focus:ring-accent/20'
+                      }`}
+                    />
+                    {errorsStep2.address && (touchedStep2.address || isSubmittedStep2) && (
+                      <p id="onboard-address-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errorsStep2.address.message}</span>
+                      </p>
+                    )}
+                  </div>
+
+                  {/* City & State */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-city" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>City</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="onboard-city"
+                        type="text"
+                        aria-invalid={Boolean(errorsStep2.city && (touchedStep2.city || isSubmittedStep2))}
+                        aria-describedby={errorsStep2.city && (touchedStep2.city || isSubmittedStep2) ? 'onboard-city-error' : undefined}
+                        {...registerStep2('city')}
+                        placeholder="e.g. Ikeja, Abuja, Port Harcourt"
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.city && (touchedStep2.city || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                      {errorsStep2.city && (touchedStep2.city || isSubmittedStep2) && (
+                        <p id="onboard-city-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.city.message}</span>
+                        </p>
+                      )}
+                    </div>
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-state" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>State</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="onboard-state"
+                        type="text"
+                        aria-invalid={Boolean(errorsStep2.state && (touchedStep2.state || isSubmittedStep2))}
+                        aria-describedby={errorsStep2.state && (touchedStep2.state || isSubmittedStep2) ? 'onboard-state-error' : undefined}
+                        {...registerStep2('state')}
+                        placeholder="e.g. Lagos, FCT, Rivers"
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.state && (touchedStep2.state || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                      {errorsStep2.state && (touchedStep2.state || isSubmittedStep2) && (
+                        <p id="onboard-state-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.state.message}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* ID Type & ID Number */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-id-type" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>ID type</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <select
+                        id="onboard-id-type"
+                        {...registerStep2('idType')}
+                        className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
+                      >
+                        <option value="BVN">BVN</option>
+                        <option value="NIN">NIN</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2 space-y-1.5">
+                      <label htmlFor="onboard-id-number" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>{selectedIdType} number</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <p id="onboard-id-number-hint" className="text-[11px] text-muted">
+                        Enter exactly 11 digits with no spaces.
+                      </p>
+                      <input
+                        id="onboard-id-number"
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={11}
+                        aria-invalid={Boolean(errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2))}
+                        aria-describedby={
+                          errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
+                            ? 'onboard-id-number-error onboard-id-number-hint'
+                            : 'onboard-id-number-hint'
+                        }
+                        {...registerStep2('idNumber')}
+                        placeholder="11-digit verification number"
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site font-heading tabular-nums text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      />
+                      {errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2) && (
+                        <p id="onboard-id-number-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.idNumber.message}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Settlement Bank */}
+                  <div className="space-y-4 pt-3 border-t border-border">
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-bank" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Settlement bank</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <select
+                        id="onboard-bank"
+                        aria-invalid={Boolean(errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2))}
+                        aria-describedby={errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2) ? 'onboard-bank-error' : undefined}
+                        {...registerStep2('bankCode')}
+                        className={`w-full px-3.5 py-3 rounded-xl border bg-site text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
+                          errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2)
+                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                            : 'border-border focus:border-accent focus:ring-accent/20'
+                        }`}
+                      >
+                        <option value="">Select your bank</option>
+                        {NIGERIAN_BANKS.map((bank) => (
+                          <option key={bank.code} value={bank.code}>
+                            {bank.name}
+                          </option>
+                        ))}
+                      </select>
+                      {errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2) && (
+                        <p id="onboard-bank-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.bankCode.message}</span>
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label htmlFor="onboard-account-number" className="text-xs font-semibold text-main flex items-center gap-1">
+                        <span>Account number</span>
+                        <span className="text-rose-600" aria-hidden="true">*</span>
+                      </label>
+                      <p id="onboard-account-number-hint" className="text-[11px] text-muted">
+                        10-digit NUBAN account number in your verified legal name.
+                      </p>
+                      <div className="relative">
+                        <CreditCard className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                        <input
+                          id="onboard-account-number"
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={10}
+                          aria-invalid={Boolean(errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2))}
+                          aria-describedby={
+                            errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2)
+                              ? 'onboard-account-number-error onboard-account-number-hint'
+                              : 'onboard-account-number-hint'
+                          }
+                          {...registerStep2('accountNumber')}
+                          placeholder="10-digit account number"
+                          className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site font-heading tabular-nums text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
+                            errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2)
+                              ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                              : 'border-border focus:border-accent focus:ring-accent/20'
+                          }`}
+                        />
+                      </div>
+                      {errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2) && (
+                        <p id="onboard-account-number-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                          <span>{errorsStep2.accountNumber.message}</span>
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Terms Checkbox */}
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-2.5">
+                    <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-relaxed">
+                      <input
+                        type="checkbox"
+                        checked={acceptedTermsAndProhibitedItems}
+                        onChange={(e) => {
+                          setAcceptedTermsAndProhibitedItems(e.target.checked);
+                          if (e.target.checked) setServerError(null);
+                        }}
+                        className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
+                      />
+                      <span>
+                        I confirm I am at least 18 years old and my store complies with the{' '}
+                        <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Terms of Service
+                        </Link>
+                        ,{' '}
+                        <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Dispute Policy
+                        </Link>
+                        , and{' '}
+                        <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                          Prohibited Items Policy
+                        </Link>
+                        .
+                      </span>
+                    </label>
+                    <p className="text-[11px] text-muted leading-relaxed pt-2 border-t border-border">
+                      <strong className="text-main">Privacy Notice:</strong> Identity verification details (BVN/NIN and date of birth) are transmitted directly to our regulated banking partner and never stored by Relyvora. See our{' '}
+                      <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
+                        Privacy Policy
+                      </Link>
+                      .
+                    </p>
+                  </div>
+
+                  <TurnstileWidget
+                    siteKey={turnstileSiteKey}
+                    resetKey={captchaResetKey}
+                    theme="light"
+                    appearance="interaction-only"
+                    onVerify={(token) => {
+                      setCaptchaToken(token);
+                      setServerError(null);
+                    }}
+                    onExpire={() => setCaptchaToken('')}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={isSubmitting || selectedEntityType === 'registered_business'}
+                    className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
+                  >
+                    {isSubmitting ? (
+                      <>
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        <span>Submitting verification...</span>
+                      </>
+                    ) : (
+                      <>
+                        <ShieldCheck className="w-4 h-4" />
+                        <span>Complete verification</span>
+                      </>
+                    )}
+                  </button>
+
+                  <div className="pt-3 text-center border-t border-border">
+                    <p className="text-[11px] text-muted font-sans">
+                      Processed in compliance with NDPA 2023 and CBN AML requirements.{' '}
+                      <AnchorBrandText>Verification powered by Anchor</AnchorBrandText>
+                    </p>
+                  </div>
+                </form>
+              )}
             </div>
           )}
-
-          {/* STEP 2B: ACTIVE ANCHOR KYC FORM ONLY WHEN KYC_ENABLED === TRUE */}
-          {currentStep === 2 && kycEnabled && (
-            <form onSubmit={handleSubmitStep2(onStep2Submit)} noValidate className="space-y-4">
-              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs sm:text-sm flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
-                <div className="space-y-1">
-                  <strong className="font-bold block">Name matching check</strong>
-                  <p className="text-xs text-amber-900 leading-relaxed">
-                    Your settlement bank account name must match the legal name on your BVN or NIN.
-                  </p>
-                </div>
-              </div>
-
-              <div className="border-b border-border pb-3 flex items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-base font-heading font-bold text-main flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-accent" />
-                    <span>Step 2: Identity &amp; Payout Account</span>
-                  </h2>
-                  <p className="text-xs text-muted mt-0.5">
-                    Store: <strong className="text-main">{step1Data?.storeName}</strong> • {step1Data?.email}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={handleSignOutOnboarding}
-                  className="text-xs font-semibold text-muted hover:text-main cursor-pointer shrink-0"
-                >
-                  Sign out
-                </button>
-              </div>
-
-              {/* Entity Type Selector */}
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                  <span>Seller account category</span>
-                  <span className="text-rose-600">*</span>
-                </label>
-                <select
-                  {...registerStep2('vendorEntityType')}
-                  className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-xs sm:text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                >
-                  <option value="individual">Individual Seller (Personal BVN/NIN)</option>
-                  <option value="sole_proprietor">Sole Proprietor / Business Name (Personal BVN/NIN)</option>
-                  <option value="registered_business">Registered Limited Company (CAC / Corporate KYB)</option>
-                </select>
-                {selectedEntityType === 'registered_business' && (
-                  <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
-                    Corporate CAC BusinessCustomer KYB is not yet activated. Select Individual or Sole Proprietor to verify with your personal BVN or NIN, or check back after corporate KYB activation.
-                  </p>
-                )}
-              </div>
-
-              {/* Legal Name */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Legal first name</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    {...registerStep2('legalFirstName')}
-                    placeholder="First name on your ID"
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                  {errorsStep2.legalFirstName && (touchedStep2.legalFirstName || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.legalFirstName.message}</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Legal surname</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    {...registerStep2('legalLastName')}
-                    placeholder="Surname on your ID"
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                  {errorsStep2.legalLastName && (touchedStep2.legalLastName || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.legalLastName.message}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Date of Birth & Gender */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Date of birth</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <div className="relative">
-                    <Calendar className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="date"
-                      {...registerStep2('dateOfBirth')}
-                      className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
-                        errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2)
-                          ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                          : 'border-border focus:border-accent focus:ring-accent/20'
-                      }`}
-                    />
-                  </div>
-                  {errorsStep2.dateOfBirth && (touchedStep2.dateOfBirth || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.dateOfBirth.message}</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Gender</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    {...registerStep2('gender')}
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.gender && (touchedStep2.gender || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  >
-                    <option value="FEMALE">Female</option>
-                    <option value="MALE">Male</option>
-                    <option value="OTHER">Other</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Address */}
-              <div className="space-y-1">
-                <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                  <span>Residential or business address</span>
-                  <span className="text-rose-600">*</span>
-                </label>
-                <textarea
-                  rows={2}
-                  {...registerStep2('address')}
-                  placeholder="Street address, city, and state"
-                  className={`w-full p-3.5 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors resize-none ${
-                    errorsStep2.address && (touchedStep2.address || isSubmittedStep2)
-                      ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                      : 'border-border focus:border-accent focus:ring-accent/20'
-                  }`}
-                />
-                {errorsStep2.address && (touchedStep2.address || isSubmittedStep2) && (
-                  <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                    <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                    <span>{errorsStep2.address.message}</span>
-                  </p>
-                )}
-              </div>
-
-              {/* City & State */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>City</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    {...registerStep2('city')}
-                    placeholder="e.g. Ikeja, Abuja, Port Harcourt"
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.city && (touchedStep2.city || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                  {errorsStep2.city && (touchedStep2.city || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.city.message}</span>
-                    </p>
-                  )}
-                </div>
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>State</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    {...registerStep2('state')}
-                    placeholder="e.g. Lagos, FCT, Rivers"
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.state && (touchedStep2.state || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                  {errorsStep2.state && (touchedStep2.state || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.state.message}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* ID Type & ID Number */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>ID type</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    {...registerStep2('idType')}
-                    className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-xs sm:text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                  >
-                    <option value="BVN">BVN</option>
-                    <option value="NIN">NIN</option>
-                  </select>
-                </div>
-
-                <div className="sm:col-span-2 space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>{selectedIdType} number (11 digits)</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={11}
-                    {...registerStep2('idNumber')}
-                    placeholder="11-digit verification number"
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site font-heading tabular-nums text-xs sm:text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  />
-                  {errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.idNumber.message}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Settlement Bank */}
-              <div className="space-y-3 pt-1 border-t border-border">
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Settlement bank</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <select
-                    {...registerStep2('bankCode')}
-                    className={`w-full px-3.5 py-3 rounded-xl border bg-site text-xs sm:text-sm text-main focus:outline-none focus:ring-2 transition-colors ${
-                      errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2)
-                        ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                        : 'border-border focus:border-accent focus:ring-accent/20'
-                    }`}
-                  >
-                    <option value="">Select your bank</option>
-                    {NIGERIAN_BANKS.map((bank) => (
-                      <option key={bank.code} value={bank.code}>
-                        {bank.name}
-                      </option>
-                    ))}
-                  </select>
-                  {errorsStep2.bankCode && (touchedStep2.bankCode || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.bankCode.message}</span>
-                    </p>
-                  )}
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs font-semibold text-main flex items-center gap-1.5">
-                    <span>Account number (10 digits)</span>
-                    <span className="text-rose-600">*</span>
-                  </label>
-                  <div className="relative">
-                    <CreditCard className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                    <input
-                      type="text"
-                      maxLength={10}
-                      {...registerStep2('accountNumber')}
-                      placeholder="10-digit account number"
-                      className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site font-heading tabular-nums text-xs sm:text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
-                        errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2)
-                          ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                          : 'border-border focus:border-accent focus:ring-accent/20'
-                      }`}
-                    />
-                  </div>
-                  {errorsStep2.accountNumber && (touchedStep2.accountNumber || isSubmittedStep2) && (
-                    <p className="text-[11px] text-rose-700 flex items-center gap-1 pt-0.5">
-                      <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{errorsStep2.accountNumber.message}</span>
-                    </p>
-                  )}
-                </div>
-              </div>
-
-              {/* Terms Checkbox */}
-              <div className="p-3.5 rounded-xl bg-site border border-border space-y-2">
-                <label className="flex items-start gap-2.5 text-xs text-main cursor-pointer leading-snug">
-                  <input
-                    type="checkbox"
-                    checked={acceptedTermsAndProhibitedItems}
-                    onChange={(e) => {
-                      setAcceptedTermsAndProhibitedItems(e.target.checked);
-                      if (e.target.checked) setServerError(null);
-                    }}
-                    className="mt-0.5 h-4 w-4 rounded border-border text-accent focus:ring-accent shrink-0"
-                  />
-                  <span>
-                    I confirm I am at least 18 years old and my store complies with the{' '}
-                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Terms of Service
-                    </Link>
-                    ,{' '}
-                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Dispute Policy
-                    </Link>
-                    , and{' '}
-                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                      Prohibited Items Policy
-                    </Link>
-                    .
-                  </span>
-                </label>
-                <p className="text-[11px] text-muted leading-snug pt-1.5 border-t border-border">
-                  <strong>Privacy Notice:</strong> Identity verification details (BVN/NIN and date of birth) are transmitted directly to our regulated banking partner and never stored by Relyvora. See our{' '}
-                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent font-semibold underline">
-                    Privacy Policy
-                  </Link>
-                  .
-                </p>
-              </div>
-
-              <TurnstileWidget
-                siteKey={turnstileSiteKey}
-                resetKey={captchaResetKey}
-                theme="light"
-                appearance="interaction-only"
-                onVerify={(token) => {
-                  setCaptchaToken(token);
-                  setServerError(null);
-                }}
-                onExpire={() => setCaptchaToken('')}
-              />
-
-              <button
-                type="submit"
-                disabled={isSubmitting || selectedEntityType === 'registered_business'}
-                className="w-full py-4 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-bold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Submitting verification...</span>
-                  </>
-                ) : (
-                  <>
-                    <ShieldCheck className="w-4 h-4" />
-                    <span>Complete verification</span>
-                  </>
-                )}
-              </button>
-
-              <div className="pt-3 text-center border-t border-border">
-                <p className="text-[11px] text-muted font-sans">
-                  Processed in compliance with NDPA 2023 and CBN AML requirements.{' '}
-                  <AnchorBrandText>Verification powered by Anchor</AnchorBrandText>
-                </p>
-              </div>
-            </form>
-          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
