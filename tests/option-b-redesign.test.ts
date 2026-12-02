@@ -127,6 +127,7 @@ async function main() {
       'components/EscrowStepper.tsx',
       'components/StatusBadge.tsx',
       'components/auth/SellerAuthScreen.tsx',
+      'components/vendor/SellerWelcomeTour.tsx',
       'components/vendor/VendorOnboardingFlow.tsx',
       'components/vendor/VendorPortalClient.tsx',
     ];

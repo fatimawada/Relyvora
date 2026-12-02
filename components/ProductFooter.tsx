@@ -7,14 +7,14 @@ import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 
 export function ProductFooter() {
   const pathname = usePathname() || '';
-  const isSellerDashboard = pathname === '/vendor';
+  // Full-screen auth (/ng) and standalone authenticated seller workspace (/vendor)
+  // manage legal and support access internally without a traditional website footer.
+  if (pathname === '/vendor' || pathname === '/ng') {
+    return null;
+  }
 
   return (
-    <footer
-      className={`w-full border-t border-border bg-surface text-[11px] text-muted ${
-        isSellerDashboard ? 'py-5 pb-24 lg:pb-6' : 'py-5'
-      }`}
-    >
+    <footer className="w-full border-t border-border bg-surface text-[11px] text-muted py-5">
       <div className="max-w-6xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <span>Relyvora Technologies Limited (RC 9982218).</span>

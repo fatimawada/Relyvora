@@ -23,6 +23,7 @@ interface SignedInSellerSummary {
 export function Navbar() {
   const pathname = usePathname() || '';
   const live = !isExplicitSandboxUiMode();
+  const isStandaloneAppShell = pathname === '/vendor' || pathname === '/ng';
   const isAdminRoute = pathname.startsWith('/admin');
   const isBuyerCheckoutRoute = pathname.startsWith('/pay/');
   const isOrderRoute = pathname.startsWith('/order/');
@@ -109,6 +110,10 @@ export function Navbar() {
       window.location.assign(target);
     }
   };
+
+  if (isStandaloneAppShell) {
+    return null;
+  }
 
   const isAuthenticated = Boolean(sellerUser);
   const displayName = sellerUser?.storeName || sellerUser?.email || 'Seller';

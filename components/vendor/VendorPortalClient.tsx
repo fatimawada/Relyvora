@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   supabase,
@@ -8,13 +8,18 @@ import {
 } from '@/lib/supabase';
 import { Transaction } from '@/lib/types';
 import { calculatePricing, formatNaira, MINIMUM_PROTECTION_FEE } from '@/lib/pricing';
+import { isExplicitSandboxUiMode } from '@/lib/appUrls';
 import { StatusBadge } from '@/components/StatusBadge';
+import { Logo } from '@/components/brand/Logo';
 import { SellerAuthScreen } from '@/components/auth/SellerAuthScreen';
+import { SellerWelcomeTour } from '@/components/vendor/SellerWelcomeTour';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
+import type { WelcomeTourState } from '@/lib/welcomeTour';
 import {
   AlertCircle,
   ArrowRight,
   ArrowUpRight,
+  BookOpen,
   Check,
   CheckCircle2,
   Clock,
@@ -31,6 +36,8 @@ import {
   LogOut,
   MoreHorizontal,
   Package,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   RefreshCw,
   Scale,
@@ -65,6 +72,7 @@ interface VendorStatusApiPayload {
     isSuspended: boolean;
   } | null;
   waitlistRecorded?: boolean;
+  welcomeTour?: WelcomeTourState;
   gates?: VendorGateSnapshot;
 }
 
@@ -161,9 +169,16 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [activeSection, setActiveSection] = useState<DashboardSection>('overview');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [orderFilter, setOrderFilter] = useState<'all' | 'attention' | 'active' | 'completed' | 'closed'>('all');
   const [orderQuery, setOrderQuery] = useState('');
+
+  // First-time seller welcome tour state
+  const [welcomeTourOpen, setWelcomeTourOpen] = useState(false);
+  const [welcomeTourReplay, setWelcomeTourReplay] = useState(false);
+  const [welcomeTourSaving, setWelcomeTourSaving] = useState(false);
+  const tourAutoEvaluatedRef = useRef(false);
 
   // Authenticated seller session email
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
@@ -191,7 +206,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     return Number(digitsOnly).toLocaleString('en-NG');
   };
 
-  // Sync section with URL query (?section=...)
+  // Sync section with URL query (?section=...) and desktop sidebar collapse preference
   useEffect(() => {
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
@@ -199,7 +214,27 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     if (sec && VALID_SECTIONS.includes(sec)) {
       setActiveSection(sec);
     }
+    try {
+      const savedCollapsed = window.localStorage.getItem('relyvora_sidebar_collapsed');
+      if (savedCollapsed === '1') {
+        setSidebarCollapsed(true);
+      }
+    } catch {
+      // ignore storage errors
+    }
   }, []);
+
+  const toggleSidebarCollapsed = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('relyvora_sidebar_collapsed', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
 
   const navigateSection = (sec: DashboardSection) => {
     setActiveSection(sec);
@@ -348,9 +383,21 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
       if (email && accessToken) {
         setSessionEmail(email);
         setVendorStatus(statusJson);
+        if (
+          !tourAutoEvaluatedRef.current &&
+          statusJson?.welcomeTour?.shouldShowAutomatically
+        ) {
+          tourAutoEvaluatedRef.current = true;
+          setWelcomeTourReplay(false);
+          setWelcomeTourOpen(true);
+        } else if (statusJson?.welcomeTour) {
+          tourAutoEvaluatedRef.current = true;
+        }
         const { data } = await getTransactions();
         setTransactions(data || []);
       } else {
+        tourAutoEvaluatedRef.current = false;
+        setWelcomeTourOpen(false);
         setSessionEmail(null);
         setVendorStatus(null);
         setTransactions([]);
@@ -363,6 +410,65 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   useEffect(() => {
     refreshVendorPortal();
   }, [refreshVendorPortal]);
+
+  const persistWelcomeTourPreference = async (nextStatus: 'completed' | 'dismissed') => {
+    setWelcomeTourSaving(true);
+    try {
+      const authHeaders = await getVendorAuthHeaders();
+      await fetch('/api/vendor/preferences', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json', ...authHeaders },
+        body: JSON.stringify({ welcomeTourStatus: nextStatus }),
+      });
+      setVendorStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              welcomeTour: {
+                status: nextStatus,
+                updatedAt: new Date().toISOString(),
+                isEstablishedAccount: Boolean(prev.welcomeTour?.isEstablishedAccount),
+                shouldShowAutomatically: false,
+              },
+            }
+          : prev
+      );
+    } catch {
+      // Even on transient network errors, do not trap the seller inside the modal
+    } finally {
+      setWelcomeTourSaving(false);
+    }
+  };
+
+  const handleWelcomeTourSkip = async () => {
+    const isReplay = welcomeTourReplay;
+    setWelcomeTourOpen(false);
+    setWelcomeTourReplay(false);
+    if (!isReplay) {
+      await persistWelcomeTourPreference('dismissed');
+    }
+  };
+
+  const handleWelcomeTourComplete = async () => {
+    const isReplay = welcomeTourReplay;
+    setWelcomeTourOpen(false);
+    setWelcomeTourReplay(false);
+    if (!isReplay) {
+      await persistWelcomeTourPreference('completed');
+      if (gates.canCreateLinks) {
+        navigateSection('links');
+      } else {
+        navigateSection('overview');
+      }
+    }
+  };
+
+  const openWelcomeTourReplay = () => {
+    setMobileMoreOpen(false);
+    setWelcomeTourReplay(true);
+    setWelcomeTourOpen(true);
+  };
 
   const handleVendorSignOut = async () => {
     setMobileMoreOpen(false);
@@ -514,7 +620,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   );
   const accountVerified = kycVerified && payoutReady;
 
-  const sidebarItems: Array<{
+  const workspaceNavItems: Array<{
     id: DashboardSection;
     label: string;
     icon: React.ComponentType<{ className?: string }>;
@@ -525,9 +631,25 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     { id: 'links', label: 'Payment links', icon: Link2, badge: openPaymentLinks.length || undefined },
     { id: 'settlements', label: 'Settlements', icon: Landmark },
     { id: 'disputes', label: 'Disputes', icon: Scale, badge: disputeOrders.filter((d) => d.status === 'DISPUTED').length || undefined },
+  ];
+
+  const accountNavItems: Array<{
+    id: DashboardSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
     { id: 'settings', label: 'Settings', icon: Settings },
     { id: 'help', label: 'Help', icon: HelpCircle },
   ];
+
+  const sidebarItems = [...workspaceNavItems, ...accountNavItems];
+  const currentSectionLabel =
+    sidebarItems.find((s) => s.id === activeSection)?.label || 'Overview';
+  const sandboxMode = isExplicitSandboxUiMode();
+  const shellHeightClass = sandboxMode
+    ? 'min-h-[calc(100dvh-1.75rem)] lg:h-[calc(100dvh-1.75rem)]'
+    : 'min-h-dvh lg:h-dvh';
 
   const renderOrderRow = (tx: Transaction) => {
     const summary = getOrderPlainSummary(tx);
@@ -589,224 +711,396 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
     );
   };
 
+  const renderSidebarNavButton = (item: {
+    id: DashboardSection;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }) => {
+    const Icon = item.icon;
+    const isActive = activeSection === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => navigateSection(item.id)}
+        aria-current={isActive ? 'page' : undefined}
+        aria-label={item.label}
+        title={sidebarCollapsed ? item.label : undefined}
+        className={`relative w-full flex items-center ${
+          sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-3'
+        } gap-2.5 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
+          isActive
+            ? 'bg-accent/10 text-accent font-semibold'
+            : 'text-muted hover:text-main hover:bg-site'
+        }`}
+      >
+        <span className={`inline-flex items-center gap-2.5 min-w-0 ${sidebarCollapsed ? 'justify-center' : ''}`}>
+          <span className="relative inline-flex shrink-0">
+            <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {sidebarCollapsed && item.badge !== undefined && item.badge > 0 && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 w-2 h-2 rounded-full bg-accent ring-2 ring-surface"
+              />
+            )}
+          </span>
+          {!sidebarCollapsed && <span className="truncate">{item.label}</span>}
+        </span>
+        {!sidebarCollapsed && item.badge !== undefined && (
+          <span
+            className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-full ${
+              isActive ? 'bg-accent text-white' : 'bg-site text-muted border border-border'
+            }`}
+          >
+            {item.badge}
+          </span>
+        )}
+      </button>
+    );
+  };
+
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
-        {/* Desktop Left Navigation Sidebar */}
-        <aside aria-label="Seller navigation" className="hidden lg:flex lg:col-span-3 flex-col bg-surface border border-border rounded-2xl p-4 space-y-5 sticky top-24">
-          <div className="flex items-center gap-3 px-2 py-1">
-            <div className="w-10 h-10 rounded-xl bg-[#0A1B3D] text-white flex items-center justify-center font-heading font-bold text-sm shrink-0">
-              {avatarInitials}
-            </div>
-            <div className="min-w-0">
-              <p className="text-sm font-heading font-semibold text-main truncate">{storeName}</p>
-              <p className="text-[11px] text-muted truncate">{sessionEmail}</p>
-            </div>
-          </div>
+    <div
+      data-testid="seller-app-shell"
+      className={`flex w-full ${shellHeightClass} lg:overflow-hidden bg-site`}
+    >
+      {/* Extreme-Left Full-Height Collapsible Desktop Application Sidebar */}
+      <aside
+        aria-label="Seller navigation"
+        data-testid="desktop-sidebar"
+        data-collapsed={sidebarCollapsed ? 'true' : 'false'}
+        className={`hidden lg:flex flex-col shrink-0 bg-surface border-r border-border transition-[width] duration-200 ${
+          sidebarCollapsed ? 'w-[74px]' : 'w-[252px]'
+        }`}
+      >
+        {/* Top Brand + Collapse Control */}
+        <div
+          className={`h-16 border-b border-border flex items-center shrink-0 ${
+            sidebarCollapsed ? 'justify-center px-2' : 'justify-between px-4'
+          }`}
+        >
+          <button
+            type="button"
+            onClick={() => navigateSection('overview')}
+            aria-label="Relyvora Nigeria Overview"
+            className="inline-flex items-center gap-2 min-w-0 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-accent rounded-lg"
+          >
+            {sidebarCollapsed ? (
+              <Logo variant="symbol" height={26} withLink={false} />
+            ) : (
+              <>
+                <Logo variant="full" height={22} withLink={false} />
+                <span className="text-[10px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-site border border-border text-muted shrink-0">
+                  Nigeria
+                </span>
+              </>
+            )}
+          </button>
 
-          <nav className="space-y-1">
-            {sidebarItems.map((item) => {
-              const Icon = item.icon;
-              const isActive = activeSection === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigateSection(item.id)}
-                  aria-current={isActive ? 'page' : undefined}
-                  className={`w-full flex items-center justify-between gap-2 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors cursor-pointer ${
-                    isActive
-                      ? 'bg-accent/10 text-accent font-semibold'
-                      : 'text-muted hover:text-main hover:bg-site'
-                  }`}
-                >
-                  <span className="inline-flex items-center gap-2.5 min-w-0">
-                    <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{item.label}</span>
-                  </span>
-                  {item.badge !== undefined && (
-                    <span
-                      className={`text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-full ${
-                        isActive ? 'bg-accent text-white' : 'bg-site text-muted border border-border'
-                      }`}
-                    >
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          <div className="pt-4 border-t border-border">
+          {!sidebarCollapsed && (
             <button
               type="button"
-              onClick={handleVendorSignOut}
-              className="w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold text-muted hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer"
+              onClick={toggleSidebarCollapsed}
+              aria-label="Collapse sidebar"
+              title="Collapse sidebar"
+              className="p-1.5 rounded-lg text-muted hover:text-main hover:bg-site transition-colors cursor-pointer shrink-0"
             >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
-              <span>Sign out</span>
+              <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
             </button>
-          </div>
-        </aside>
+          )}
+        </div>
 
-        {/* Main Workspace Column */}
-        <div className="lg:col-span-9 min-w-0 space-y-6 pb-8 lg:pb-0">
-          {/* Workspace Header Bar */}
-          <div className="bg-surface border border-border rounded-2xl p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-            <div className="space-y-1 min-w-0">
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <h1 className="!text-xl sm:!text-2xl font-heading font-semibold text-main tracking-tight truncate">
-                  {activeSection === 'overview'
-                    ? storeName
-                    : sidebarItems.find((s) => s.id === activeSection)?.label || storeName}
-                </h1>
-                {activeSection === 'overview' && (
-                  <span
-                    className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold border ${
-                      accountVerified
-                        ? 'bg-accent/10 text-accent border-accent/20'
-                        : 'bg-site text-muted border-border'
-                    }`}
-                  >
-                    {accountVerified ? (
-                      <>
-                        <CheckCircle2 className="w-3.5 h-3.5 text-accent" aria-hidden="true" />
-                        <span>Bank account linked</span>
-                      </>
-                    ) : (
-                      <>
-                        <Clock className="w-3.5 h-3.5 text-muted" aria-hidden="true" />
-                        <span>{gates.kycEnabled ? 'Verification required' : 'Account registered'}</span>
-                      </>
-                    )}
-                  </span>
-                )}
-              </div>
-              {activeSection === 'overview' && !accountVerified && (
-                <p className="text-xs text-muted">
-                  Complete verification to start creating buyer payment links.
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2 shrink-0">
+        {/* Independently Scrollable Sidebar Navigation */}
+        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
+          {sidebarCollapsed && (
+            <div className="flex justify-center pb-1">
               <button
                 type="button"
-                onClick={refreshVendorPortal}
-                disabled={isLoading}
-                className="px-3 py-2 text-xs font-semibold text-main bg-site hover:bg-border/30 rounded-xl transition-colors inline-flex items-center gap-1.5 border border-border cursor-pointer"
+                onClick={toggleSidebarCollapsed}
+                aria-label="Expand sidebar"
+                title="Expand sidebar"
+                className="p-2 rounded-xl text-muted hover:text-main hover:bg-site transition-colors cursor-pointer"
               >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} aria-hidden="true" />
-                <span>Refresh</span>
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
               </button>
-              {activeSection !== 'links' && (
-                <button
-                  type="button"
-                  disabled={!gates.canCreateLinks}
-                  onClick={() => navigateSection('links')}
-                  className="flex-1 sm:flex-none px-4 py-2 rounded-xl bg-accent hover:opacity-95 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity cursor-pointer disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-4 h-4" aria-hidden="true" />
-                  <span>Create payment link</span>
-                </button>
-              )}
-            </div>
-          </div>
-
-          {actionFeedback && (
-            <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>{actionFeedback}</span>
             </div>
           )}
 
-          {/* ===================== OVERVIEW SECTION ===================== */}
-          {activeSection === 'overview' && (
-            <div className="space-y-6">
-              {/* Concise Unverified / Pre-Launch Setup Experience (replaces 3 repetitive technical cards) */}
-              {(!accountVerified || !gates.canCreateLinks) && (
-                <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-5">
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-                    <div className="space-y-1.5">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-accent">
-                        Account setup
-                      </p>
-                      <h2 className="!text-lg sm:!text-xl font-heading font-semibold text-main">
-                        {!accountVerified
-                          ? gates.kycEnabled
-                            ? 'Complete seller verification to start creating payment links'
-                            : 'Your seller account is registered for launch'
-                          : 'Your seller account is verified'}
-                      </h2>
-                      <p className="text-xs sm:text-sm text-muted max-w-xl leading-relaxed">
-                        {!accountVerified
-                          ? gates.kycEnabled
-                            ? 'Finish identity and payout bank account verification so Relyvora can generate payment links and confirm settlements for your orders.'
-                            : 'Identity verification and live payment links are not yet open during early access. We will notify you by email as soon as verification opens.'
-                          : 'Your identity and payout account are verified. Live payment links will become available once live payments launch.'}
-                      </p>
-                    </div>
+          <div className="space-y-1">
+            {!sidebarCollapsed && (
+              <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Workspace
+              </p>
+            )}
+            {workspaceNavItems.map(renderSidebarNavButton)}
+          </div>
 
-                    {!accountVerified && gates.kycEnabled && (
-                      <Link
-                        href="/vendor/onboarding"
-                        className="shrink-0 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity"
-                      >
-                        <span>Continue verification</span>
-                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                      </Link>
-                    )}
-                  </div>
+          <div className="space-y-1">
+            {!sidebarCollapsed && (
+              <p className="px-3 pb-1.5 text-[11px] font-semibold uppercase tracking-wider text-muted">
+                Account
+              </p>
+            )}
+            {accountNavItems.map(renderSidebarNavButton)}
+          </div>
+        </nav>
 
-                  {/* Linear Setup Checklist */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border">
-                    <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
-                      <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
-                      <div>
-                        <p className="text-xs font-semibold text-main">1. Seller account created</p>
-                        <p className="text-[11px] text-muted mt-0.5">Email and store profile saved.</p>
-                      </div>
-                    </div>
+        {/* Bottom-Anchored Seller Profile & Sign Out */}
+        <div className="p-3 border-t border-border shrink-0 space-y-2 bg-surface">
+          <div
+            className={`flex items-center ${
+              sidebarCollapsed ? 'justify-center' : 'gap-2.5 px-2 py-1'
+            }`}
+            title={sidebarCollapsed ? `${storeName} (${sessionEmail})` : undefined}
+          >
+            <div className="w-9 h-9 rounded-xl bg-[#0A1B3D] text-white flex items-center justify-center font-heading font-bold text-xs shrink-0">
+              {avatarInitials}
+            </div>
+            {!sidebarCollapsed && (
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-heading font-semibold text-main truncate">{storeName}</p>
+                <p className="text-[11px] text-muted truncate">{sessionEmail}</p>
+              </div>
+            )}
+          </div>
 
-                    <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
-                      {accountVerified ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : gates.kycEnabled ? (
-                        <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : (
-                        <Lock className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
-                      )}
-                      <div>
-                        <p className="text-xs font-semibold text-main">2. Identity &amp; payout bank</p>
-                        <p className="text-[11px] text-muted mt-0.5">
-                          {accountVerified
-                            ? 'Verified for settlements.'
-                            : gates.kycEnabled
-                              ? 'Ready for you to complete.'
-                              : 'Opens when launch begins.'}
-                        </p>
-                      </div>
-                    </div>
+          <button
+            type="button"
+            onClick={handleVendorSignOut}
+            aria-label="Sign out"
+            title={sidebarCollapsed ? 'Sign out' : undefined}
+            className={`w-full flex items-center ${
+              sidebarCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3'
+            } py-2 rounded-xl text-xs font-semibold text-muted hover:text-rose-700 hover:bg-rose-50 transition-colors cursor-pointer`}
+          >
+            <LogOut className="w-4 h-4 shrink-0" aria-hidden="true" />
+            {!sidebarCollapsed && <span>Sign out</span>}
+          </button>
+        </div>
+      </aside>
 
-                    <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
-                      {gates.canCreateLinks ? (
-                        <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
-                      ) : (
-                        <Lock className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
-                      )}
-                      <div>
-                        <p className="text-xs font-semibold text-main">3. Create payment links</p>
-                        <p className="text-[11px] text-muted mt-0.5">
-                          {gates.canCreateLinks
-                            ? 'Active on your account.'
-                            : 'Unlocks after verification and launch.'}
-                        </p>
-                      </div>
-                    </div>
+      {/* Main Application Workspace */}
+      <div className="flex-1 flex flex-col min-w-0 lg:h-full lg:overflow-hidden bg-site">
+        {/* Compact Application Toolbar */}
+        <header
+          data-testid="workspace-toolbar"
+          className={`h-14 sm:h-16 shrink-0 bg-surface border-b border-border px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-3 sticky ${
+            sandboxMode ? 'top-7' : 'top-0'
+          } lg:static z-30`}
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            {/* Mobile compact brand mark */}
+            <button
+              type="button"
+              onClick={() => navigateSection('overview')}
+              aria-label="Relyvora Overview"
+              className="lg:hidden shrink-0 inline-flex items-center cursor-pointer"
+            >
+              <Logo variant="symbol" height={24} withLink={false} />
+            </button>
+
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-sm sm:text-base font-heading font-semibold text-main truncate">
+                {currentSectionLabel}
+              </span>
+              <span
+                className={`hidden sm:inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border shrink-0 ${
+                  accountVerified
+                    ? 'bg-accent/10 text-accent border-accent/20'
+                    : 'bg-site text-muted border-border'
+                }`}
+              >
+                {accountVerified ? (
+                  <>
+                    <CheckCircle2 className="w-3 h-3 text-accent" aria-hidden="true" />
+                    <span>Bank account linked</span>
+                  </>
+                ) : (
+                  <>
+                    <Clock className="w-3 h-3 text-muted" aria-hidden="true" />
+                    <span>{gates.kycEnabled ? 'Verification required' : 'Account registered'}</span>
+                  </>
+                )}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={refreshVendorPortal}
+              disabled={isLoading}
+              aria-label="Refresh workspace"
+              className="px-2.5 sm:px-3 py-2 text-xs font-semibold text-main bg-site hover:bg-border/30 rounded-xl transition-colors inline-flex items-center gap-1.5 border border-border cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin text-accent' : ''}`} aria-hidden="true" />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            {activeSection !== 'links' && (
+              <button
+                type="button"
+                disabled={!gates.canCreateLinks}
+                onClick={() => navigateSection('links')}
+                className="px-3 sm:px-4 py-2 rounded-xl bg-accent hover:opacity-95 disabled:bg-slate-200 disabled:text-slate-500 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity cursor-pointer disabled:cursor-not-allowed"
+              >
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                <span className="hidden sm:inline">Create payment link</span>
+                <span className="sm:hidden">Create link</span>
+              </button>
+            )}
+          </div>
+        </header>
+
+        {/* Independently Scrollable Workspace Content */}
+        <div
+          data-testid="workspace-scroll-region"
+          className="flex-1 lg:overflow-y-auto px-4 sm:px-6 lg:px-8 py-5 sm:py-7 pb-24 lg:pb-10"
+        >
+          <div className="max-w-[1160px] mx-auto space-y-6">
+            {actionFeedback && (
+              <div role="alert" className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+                <span>{actionFeedback}</span>
+              </div>
+            )}
+
+            {/* ===================== OVERVIEW SECTION ===================== */}
+            {activeSection === 'overview' && (
+              <div className="space-y-6">
+                {/* Prominent Workspace Greeting & Context Header */}
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                  <div className="space-y-1 min-w-0">
+                    <h1 className="!text-2xl sm:!text-3xl font-heading font-semibold text-main tracking-tight truncate">
+                      {storeName}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-muted">
+                      {accountVerified
+                        ? metrics.attentionOrders > 0
+                          ? `You have ${metrics.attentionOrders} ${metrics.attentionOrders === 1 ? 'order' : 'orders'} waiting for seller action.`
+                          : 'Track protected orders, dispatch milestones, and confirmed bank settlements.'
+                        : gates.kycEnabled
+                          ? 'Complete seller identity and payout bank verification to start creating buyer payment links.'
+                          : 'Your seller account is registered. Verification and live payment links open at launch.'}
+                    </p>
                   </div>
                 </div>
-              )}
+
+                {/* State-Adaptive Priority Area #1: Unverified / Pre-Launch Setup */}
+                {(!accountVerified || !gates.canCreateLinks) && (
+                  <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-5 shadow-xs">
+                    <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-accent">
+                          <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                          <span>Account setup</span>
+                        </span>
+                        <h2 className="!text-lg sm:!text-xl font-heading font-semibold text-main">
+                          {!accountVerified
+                            ? gates.kycEnabled
+                              ? 'Complete seller verification to start creating payment links'
+                              : 'Your seller account is registered for launch'
+                            : 'Your seller account is verified'}
+                        </h2>
+                        <p className="text-xs sm:text-sm text-muted max-w-xl leading-relaxed">
+                          {!accountVerified
+                            ? gates.kycEnabled
+                              ? 'Finish identity and payout bank account verification so Relyvora can generate payment links and confirm settlements for your orders.'
+                              : 'Identity verification and live payment links are not yet open during early access. We will notify you by email as soon as verification opens.'
+                            : 'Your identity and payout account are verified. Live payment links will become available once live payments launch.'}
+                        </p>
+                      </div>
+
+                      {!accountVerified && gates.kycEnabled && (
+                        <Link
+                          href="/vendor/onboarding"
+                          className="shrink-0 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-xs sm:text-sm inline-flex items-center justify-center gap-1.5 shadow-xs transition-opacity"
+                        >
+                          <span>Continue verification</span>
+                          <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                        </Link>
+                      )}
+                    </div>
+
+                    {/* Linear Setup Checklist */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 border-t border-border">
+                      <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
+                        <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
+                        <div>
+                          <p className="text-xs font-semibold text-main">1. Seller account created</p>
+                          <p className="text-[11px] text-muted mt-0.5">Email and store profile saved.</p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
+                        {accountVerified ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : gates.kycEnabled ? (
+                          <Clock className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : (
+                          <Lock className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
+                        )}
+                        <div>
+                          <p className="text-xs font-semibold text-main">2. Identity &amp; payout bank</p>
+                          <p className="text-[11px] text-muted mt-0.5">
+                            {accountVerified
+                              ? 'Verified for settlements.'
+                              : gates.kycEnabled
+                                ? 'Ready for you to complete.'
+                                : 'Opens when launch begins.'}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-start gap-2.5 p-3 rounded-xl bg-site border border-border">
+                        {gates.canCreateLinks ? (
+                          <CheckCircle2 className="w-4 h-4 text-[#0FA36B] shrink-0 mt-0.5" aria-hidden="true" />
+                        ) : (
+                          <Lock className="w-4 h-4 text-muted shrink-0 mt-0.5" aria-hidden="true" />
+                        )}
+                        <div>
+                          <p className="text-xs font-semibold text-main">3. Create payment links</p>
+                          <p className="text-[11px] text-muted mt-0.5">
+                            {gates.canCreateLinks
+                              ? 'Active on your account.'
+                              : 'Unlocks after verification and launch.'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* State-Adaptive Priority Area #2: Verified Seller Attention Banner */}
+                {accountVerified && gates.canCreateLinks && metrics.attentionOrders > 0 && (
+                  <div className="bg-amber-50/90 border border-amber-200 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+                        <AlertCircle className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-sm font-heading font-semibold text-amber-950">
+                          {metrics.attentionOrders}{' '}
+                          {metrics.attentionOrders === 1 ? 'order needs' : 'orders need'} attention
+                        </p>
+                        <p className="text-xs text-amber-900 leading-snug">
+                          Review funded orders ready for dispatch, partial payments, or open disputes.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setOrderFilter('attention');
+                        navigateSection('orders');
+                      }}
+                      className="shrink-0 px-3.5 py-2 rounded-xl bg-[#0A1B3D] hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity"
+                    >
+                      <span>Review orders</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
 
               {/* Verified Transaction Metrics (Zero wallets, zero fictional numbers, strict confirmed-only settlements) */}
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
@@ -1247,7 +1541,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   </form>
 
                   {/* Right Column: Sticky Desktop Breakdown Preview + Authoritative Link Result */}
-                  <div className="xl:col-span-5 space-y-5 xl:sticky xl:top-24">
+                  <div className="xl:col-span-5 space-y-5 xl:sticky xl:top-6">
                     <div className="hidden xl:block bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-4">
                       <div className="flex items-center justify-between border-b border-border pb-3">
                         <h3 className="text-sm font-heading font-semibold text-main">
@@ -1526,66 +1820,115 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   </Link>
                 </div>
               )}
+
+              <div className="pt-4 border-t border-border space-y-2">
+                <p className="text-xs font-semibold text-main">Legal &amp; platform resources</p>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+                  <Link href="/about" className="hover:text-main transition-colors">About Relyvora</Link>
+                  <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Terms</Link>
+                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Privacy</Link>
+                  <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Dispute Policy</Link>
+                  <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Prohibited Items</Link>
+                  <a href="mailto:support@relyvora.com" className="text-accent hover:underline font-medium">support@relyvora.com</a>
+                </div>
+              </div>
             </div>
           )}
 
           {/* ===================== HELP SECTION ===================== */}
           {activeSection === 'help' && (
-            <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-5">
-              <div className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h2 className="!text-lg font-heading font-semibold text-main">Seller help &amp; support</h2>
-                  <p className="text-xs text-muted mt-0.5">
-                    Operational guidelines for dispatching orders and completing delivery confirmation.
-                  </p>
+            <div className="space-y-5">
+              {/* Replay First-Time Seller Welcome Tour */}
+              <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <div className="w-10 h-10 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
+                    <BookOpen className="w-5 h-5" aria-hidden="true" />
+                  </div>
+                  <div className="space-y-1 min-w-0">
+                    <h2 className="!text-base sm:!text-lg font-heading font-semibold text-main">
+                      Seller welcome tour
+                    </h2>
+                    <p className="text-xs text-muted leading-relaxed max-w-xl">
+                      Review how payment links, pre-dispatch payment confirmation, delivery release codes, and bank settlements work in Relyvora Nigeria.
+                    </p>
+                  </div>
                 </div>
-                <Link
-                  href="/about"
-                  className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1 shrink-0"
+                <button
+                  type="button"
+                  onClick={openWelcomeTourReplay}
+                  className="shrink-0 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-opacity"
                 >
-                  <span>About Relyvora</span>
-                  <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
-                </Link>
+                  <span>Replay welcome tour</span>
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </button>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
-                  <h3 className="font-heading font-semibold text-main text-sm">Dispatch deadlines</h3>
-                  <p className="text-muted leading-relaxed">
-                    Dispatch within 3 calendar days for same-city orders and 7 calendar days for interstate orders after payment is confirmed. Always upload courier details and dispatch proof.
-                  </p>
+              <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-5">
+                <div className="border-b border-border pb-4 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="!text-lg font-heading font-semibold text-main">Seller help &amp; support</h2>
+                    <p className="text-xs text-muted mt-0.5">
+                      Operational guidelines for dispatching orders and completing delivery confirmation.
+                    </p>
+                  </div>
+                  <Link
+                    href="/about"
+                    className="text-xs font-semibold text-accent hover:underline inline-flex items-center gap-1 shrink-0"
+                  >
+                    <span>About Relyvora</span>
+                    <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
+                  </Link>
                 </div>
-                <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
-                  <h3 className="font-heading font-semibold text-main text-sm">Six-digit release code</h3>
-                  <p className="text-muted leading-relaxed">
-                    Collect the buyer six-digit confirmation code only after they inspect the delivered item. Enter it on the order page to confirm delivery and initiate settlement.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
-                  <h3 className="font-heading font-semibold text-main text-sm">Dispute review timelines</h3>
-                  <p className="text-muted leading-relaxed">
-                    Counterparties have 2 business days (Mon–Fri WAT, excluding public holidays) to respond with evidence. Keep waybills, packaging photos, and delivery handover records.
-                  </p>
-                </div>
-                <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
-                  <h3 className="font-heading font-semibold text-main text-sm">Need assistance?</h3>
-                  <p className="text-muted leading-relaxed">
-                    Email{' '}
-                    <a href="mailto:support@relyvora.com" className="text-accent font-semibold underline">
-                      support@relyvora.com
-                    </a>{' '}
-                    with your order reference. Review{' '}
-                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent underline">Terms</Link>,{' '}
-                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent underline">Privacy</Link>,{' '}
-                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent underline">Dispute Policy</Link>, and{' '}
-                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent underline">Prohibited Items</Link>.
-                  </p>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
+                    <h3 className="font-heading font-semibold text-main text-sm">Dispatch deadlines</h3>
+                    <p className="text-muted leading-relaxed">
+                      Dispatch within 3 calendar days for same-city orders and 7 calendar days for interstate orders after payment is confirmed. Always upload courier details and dispatch proof.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
+                    <h3 className="font-heading font-semibold text-main text-sm">Six-digit release code</h3>
+                    <p className="text-muted leading-relaxed">
+                      Collect the buyer six-digit confirmation code only after they inspect the delivered item. Enter it on the order page to confirm delivery and initiate settlement.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
+                    <h3 className="font-heading font-semibold text-main text-sm">Dispute review timelines</h3>
+                    <p className="text-muted leading-relaxed">
+                      Counterparties have 2 business days (Mon–Fri WAT, excluding public holidays) to respond with evidence. Keep waybills, packaging photos, and delivery handover records.
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
+                    <h3 className="font-heading font-semibold text-main text-sm">Need assistance?</h3>
+                    <p className="text-muted leading-relaxed">
+                      Email{' '}
+                      <a href="mailto:support@relyvora.com" className="text-accent font-semibold underline">
+                        support@relyvora.com
+                      </a>{' '}
+                      with your order reference. Review{' '}
+                      <Link href="/terms" target="_blank" rel="noopener noreferrer" className="text-accent underline">Terms</Link>,{' '}
+                      <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="text-accent underline">Privacy</Link>,{' '}
+                      <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent underline">Dispute Policy</Link>, and{' '}
+                      <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent underline">Prohibited Items</Link>.
+                    </p>
+                  </div>
                 </div>
               </div>
             </div>
           )}
+          </div>
         </div>
       </div>
+
+      {/* First-Time Seller 3-Slide Welcome Tour */}
+      <SellerWelcomeTour
+        isOpen={welcomeTourOpen}
+        isReplay={welcomeTourReplay}
+        isSaving={welcomeTourSaving}
+        onComplete={handleWelcomeTourComplete}
+        onSkip={handleWelcomeTourSkip}
+      />
 
       {/* Mobile Bottom Sheet Drawer ("More" -> Disputes, Settings, Help, Account, Legal, Sign out) */}
       {mobileMoreOpen && (
@@ -1657,6 +2000,17 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                   </button>
                 );
               })}
+
+              <button
+                type="button"
+                onClick={openWelcomeTourReplay}
+                className="w-full min-h-[44px] flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium text-main hover:bg-site cursor-pointer transition-colors"
+              >
+                <span className="inline-flex items-center gap-3">
+                  <BookOpen className="w-4 h-4 shrink-0 text-accent" aria-hidden="true" />
+                  <span>Replay welcome tour</span>
+                </span>
+              </button>
             </div>
 
             <div className="pt-3 border-t border-border flex flex-wrap gap-x-4 gap-y-2 text-xs text-muted px-1">

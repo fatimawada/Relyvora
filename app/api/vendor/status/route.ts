@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { extractRequestBearerToken, createRequestSsrClient } from '@/lib/vendorAuth';
 import { getVendorGateSnapshotServer } from '@/lib/launchGates';
+import { resolveWelcomeTourState } from '@/lib/welcomeTour';
 
 function maskAccountNumber(accountNumber?: string | null): string | null {
   const digits = String(accountNumber || '').replace(/\D/g, '');
@@ -85,6 +86,25 @@ export async function GET(request: NextRequest) {
 
     const gates = await getVendorGateSnapshotServer(vendorRow || null);
 
+    let existingTransactionCount = 0;
+    if (vendorRow?.id) {
+      try {
+        const { count } = await adminDb
+          .from('transactions')
+          .select('id', { count: 'exact', head: true })
+          .eq('vendor_id', vendorRow.id);
+        existingTransactionCount = Number(count || 0);
+      } catch {
+        existingTransactionCount = 0;
+      }
+    }
+
+    const welcomeTour = resolveWelcomeTourState({
+      rawStatus: meta.welcome_tour_status,
+      updatedAt: meta.welcome_tour_updated_at,
+      existingTransactionCount,
+    });
+
     return NextResponse.json({
       success: true,
       authenticated: true,
@@ -117,6 +137,7 @@ export async function GET(request: NextRequest) {
         : null,
       waitlistRecorded: gates.paymentsMode === 'live' && Boolean(waitlistRow || (vendorRow && step1Complete)),
       firstIncompleteStep,
+      welcomeTour,
       gates,
     });
   } catch (err: any) {
