@@ -3,6 +3,7 @@ import { consumeStepUpGrant, verifySellerSecuritySession } from '@/lib/stepUpAut
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { isLiveMode } from '@/lib/paymentsMode';
+import { isLiveLaunchReady } from '@/lib/launchGates';
 import { normalizeWhatsappPhone } from '@/lib/whatsapp';
 import { hashPhoneSignal } from '@/lib/riskEngine';
 import {
@@ -86,7 +87,7 @@ export async function POST(request: NextRequest) {
         sessionId: session.user.sessionId,
         expectedAction: 'email_change',
         expectedTargetParams: { newEmail },
-        requireAal2: isLiveMode() || session.user.mfaEnrolled,
+        requireAal2: isLiveMode() || isLiveLaunchReady() || session.user.mfaEnrolled,
         supabaseClient: adminDb,
       });
 
@@ -163,7 +164,7 @@ export async function POST(request: NextRequest) {
       sessionId: session.user.sessionId,
       expectedAction: 'phone_change',
       expectedTargetParams: { newPhoneNumber: normalizedPhone },
-      requireAal2: isLiveMode() || session.user.mfaEnrolled,
+      requireAal2: isLiveMode() || isLiveLaunchReady() || session.user.mfaEnrolled,
       supabaseClient: adminDb,
     });
 

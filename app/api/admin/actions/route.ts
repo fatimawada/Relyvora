@@ -20,7 +20,7 @@ import {
   retryStuckSettlementLegs,
 } from '@/lib/orderLifecycle';
 import { clearSafetySettingsCache } from '@/lib/safetyLimits';
-import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { buildAdminActionStepUpTargetParams, consumeStepUpGrant } from '@/lib/stepUpAuth';
 import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 const EDITABLE_SYSTEM_SETTING_KEYS = new Set([
@@ -70,20 +70,16 @@ export async function POST(request: NextRequest) {
     const supabase = getServiceSupabase();
     const isLive = isLiveMode();
 
-    // Mandatory fresh AAL2 step-up bound to (action, targetId) for ALL privileged admin actions
+    // Mandatory fresh AAL2 step-up bound to ALL material parameters (action, targetId, amountNgn, destination phone, setting value, hold state)
     const adminStepUpToken =
       request.headers.get('x-relyvora-step-up') ||
       (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
-    const targetId = String(body?.transactionId || body?.vendorId || body?.key || 'batch');
     const adminStepUp = await consumeStepUpGrant({
       token: adminStepUpToken,
       userId: auth.user.id,
       sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
       expectedAction: 'admin_privileged_action',
-      expectedTargetParams: {
-        action: String(action || ''),
-        targetId,
-      },
+      expectedTargetParams: buildAdminActionStepUpTargetParams(body),
       requireAal2: true,
       supabaseClient: supabase,
     });

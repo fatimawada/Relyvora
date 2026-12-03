@@ -262,11 +262,31 @@ export default function AdminDisputesPage() {
   const callAdminAction = async (payload: Record<string, unknown>) => {
     setActionBusy(true);
     try {
-      const targetId = String(payload.transactionId || payload.vendorId || payload.key || 'batch');
+      const actionName = String(payload.action || '').trim();
+      const targetId = String(payload.transactionId || payload.vendorId || payload.key || 'batch').trim();
+      const targetParams: Record<string, string> = { action: actionName, targetId };
+      if (actionName === 'refund_excess_or_partial') {
+        targetParams.amountNgn =
+          payload.amountNgn !== undefined && payload.amountNgn !== null && String(payload.amountNgn).trim() !== ''
+            ? String(Number(payload.amountNgn))
+            : '';
+        targetParams.reasonTag = String(payload.reasonTag || 'EXCESS_DEPOSIT_REFUND').trim();
+      } else if (actionName === 'change_buyer_phone') {
+        targetParams.newBuyerPhone = String(payload.newBuyerPhone || '').replace(/\s+/g, '').trim();
+      } else if (actionName === 'update_system_setting') {
+        targetParams.key = String(payload.key || '').trim();
+        targetParams.valueJson = JSON.stringify(payload.value ?? null);
+      } else if (actionName === 'set_legal_hold') {
+        targetParams.legalHold = String(Boolean(payload.legalHold));
+      } else if (actionName === 'extend_dispute_deadline') {
+        targetParams.additionalBusinessHours = String(Number(payload.additionalBusinessHours ?? 12));
+        targetParams.newDeadlineIso = payload.newDeadlineIso ? String(payload.newDeadlineIso).trim() : '';
+      }
+
       const stepUpToken = await requestAdminStepUpToken(
         'admin_privileged_action',
-        { action: String(payload.action || ''), targetId },
-        `admin action (${String(payload.action || '')})`
+        targetParams,
+        `admin action (${actionName})`
       );
       if (!stepUpToken) return null;
 
@@ -523,7 +543,20 @@ export default function AdminDisputesPage() {
     try {
       const stepUpToken = await requestAdminStepUpToken(
         'admin_dispute_resolve',
-        { transactionId: selectedTx.id, scenarioId: String(selectedScenario.id) },
+        {
+          transactionId: String(selectedTx.id).trim(),
+          scenarioId: String(Number(selectedScenario.id)),
+          overrideConfirmed: String(Boolean(useOverride ? isConfirmed : false)),
+          overrideBuyerRefund:
+            useOverride && buyerRefundAmount !== undefined && buyerRefundAmount !== null
+              ? String(Number(buyerRefundAmount))
+              : '',
+          overrideVendorPayout:
+            useOverride && vendorPayoutAmount !== undefined && vendorPayoutAmount !== null
+              ? String(Number(vendorPayoutAmount))
+              : '',
+          refundClassification: refundClassification ? String(refundClassification).trim() : '',
+        },
         `dispute settlement (${selectedTx.id.slice(0, 8)}, Scenario ${selectedScenario.id})`
       );
       if (!stepUpToken) return;

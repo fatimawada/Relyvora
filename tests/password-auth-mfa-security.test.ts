@@ -180,6 +180,10 @@ async function main() {
     anon_sel: boolean;
     auth_sel: boolean;
     svc_sel: boolean;
+    svc_ins: boolean;
+    svc_upd: boolean;
+    svc_del: boolean;
+    svc_trunc: boolean;
   }>(`
     SELECT
       c.relname,
@@ -187,7 +191,11 @@ async function main() {
       c.relforcerowsecurity,
       has_table_privilege('anon', c.oid, 'SELECT') AS anon_sel,
       has_table_privilege('authenticated', c.oid, 'SELECT') AS auth_sel,
-      has_table_privilege('service_role', c.oid, 'SELECT') AS svc_sel
+      has_table_privilege('service_role', c.oid, 'SELECT') AS svc_sel,
+      has_table_privilege('service_role', c.oid, 'INSERT') AS svc_ins,
+      has_table_privilege('service_role', c.oid, 'UPDATE') AS svc_upd,
+      has_table_privilege('service_role', c.oid, 'DELETE') AS svc_del,
+      has_table_privilege('service_role', c.oid, 'TRUNCATE') AS svc_trunc
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
@@ -195,6 +203,7 @@ async function main() {
     ORDER BY c.relname;
   `);
 
+  const byName = Object.fromEntries(rlsCheck.rows.map((r) => [r.relname, r]));
   assert(
     rlsCheck.rows.length === 3 &&
       rlsCheck.rows.every(
@@ -203,9 +212,17 @@ async function main() {
           r.relforcerowsecurity === true &&
           r.anon_sel === false &&
           r.auth_sel === false &&
-          r.svc_sel === true
-      ),
-    'PGlite verifies FORCE RLS and service_role-only grants on security_step_up_grants, security_totp_replay_guard & security_audit_log (anon/authenticated denied)'
+          r.svc_upd === false &&
+          r.svc_del === false &&
+          r.svc_trunc === false
+      ) &&
+      byName.security_audit_log?.svc_sel === true &&
+      byName.security_audit_log?.svc_ins === true &&
+      byName.security_step_up_grants?.svc_sel === false &&
+      byName.security_step_up_grants?.svc_ins === true &&
+      byName.security_totp_replay_guard?.svc_sel === false &&
+      byName.security_totp_replay_guard?.svc_ins === false,
+    'PGlite verifies FORCE RLS and least-privilege grants (audit_log=SELECT/INSERT, step_up_grants=INSERT only, totp_replay_guard=RPC only; zero UPDATE/DELETE/TRUNCATE)'
   );
 
   await pglite.exec(`

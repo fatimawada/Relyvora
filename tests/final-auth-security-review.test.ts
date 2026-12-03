@@ -674,6 +674,17 @@ async function main() {
           { status: 200, headers: { 'content-type': 'application/json' } }
         );
       }
+      if (urlStr.includes('/rest/v1/rpc/rpc_check_rate_limit')) {
+        return new Response(
+          JSON.stringify({
+            allowed: true,
+            count: 1,
+            remaining: 9,
+            reset_at: new Date(Date.now() + 60_000).toISOString(),
+          }),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
       if (urlStr.includes('/rest/v1/rate_limit_buckets') || urlStr.includes('/rest/v1/security_audit_log')) {
         return new Response(JSON.stringify([]), {
           status: 200,

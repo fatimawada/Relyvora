@@ -8,6 +8,8 @@ import {
 import { extractRequestBearerToken } from '@/lib/vendorAuth';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
+import { isLiveMode } from '@/lib/paymentsMode';
+import { isLiveLaunchReady } from '@/lib/launchGates';
 import {
   recordSecurityAuditEvent,
   sendSecurityNotificationEmail,
@@ -106,7 +108,7 @@ export async function POST(request: NextRequest) {
         sessionId: session.user.sessionId,
         expectedAction: 'password_change',
         expectedTargetParams: { scope: 'self_password' },
-        requireAal2: session.user.mfaEnrolled,
+        requireAal2: isLiveMode() || isLiveLaunchReady() || session.user.mfaEnrolled,
         supabaseClient: adminDb,
       });
 

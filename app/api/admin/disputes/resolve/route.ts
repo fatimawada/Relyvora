@@ -16,7 +16,7 @@ import {
 } from '@/lib/anchor';
 import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
 import { sendDisputeOpenedOrUpdatedWhatsapp } from '@/lib/whatsapp';
-import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { buildAdminDisputeStepUpTargetParams, consumeStepUpGrant } from '@/lib/stepUpAuth';
 import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 export async function POST(request: NextRequest) {
@@ -70,7 +70,8 @@ export async function POST(request: NextRequest) {
 
     const supabase = getServiceSupabase();
 
-    // 1b. Mandatory fresh AAL2 step-up verification bound to (transactionId, scenarioId)
+    // 1b. Mandatory fresh AAL2 step-up verification bound to ALL material financial parameters
+    //     (transactionId, scenarioId, overrideConfirmed, overrideBuyerRefund, overrideVendorPayout, refundClassification)
     //     Typed confirmation + session age NEVER substitute for fresh single-use AAL2 step-up.
     const adminStepUpToken =
       request.headers.get('x-relyvora-step-up') ||
@@ -80,10 +81,14 @@ export async function POST(request: NextRequest) {
       userId: auth.user.id,
       sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
       expectedAction: 'admin_dispute_resolve',
-      expectedTargetParams: {
+      expectedTargetParams: buildAdminDisputeStepUpTargetParams({
         transactionId: String(transactionId),
-        scenarioId: String(scenarioNum),
-      },
+        scenarioId: scenarioNum,
+        overrideConfirmed: Boolean(overrideConfirmed),
+        overrideBuyerRefund,
+        overrideVendorPayout,
+        refundClassification,
+      }),
       requireAal2: true,
       supabaseClient: supabase,
     });

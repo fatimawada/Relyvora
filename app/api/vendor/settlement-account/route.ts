@@ -4,7 +4,7 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { sendSystemAlert } from '@/lib/alerts';
 import { isAnchorLiveCredentialsConfigured } from '@/lib/anchor';
-import { evaluateLiveKycGateServer } from '@/lib/launchGates';
+import { evaluateLiveKycGateServer, isLiveLaunchReady } from '@/lib/launchGates';
 import { isLiveMode } from '@/lib/paymentsMode';
 import {
   confirmSettlementAccountChange,
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
         sessionId: securitySession.user.sessionId,
         expectedAction: 'settlement_bank_change',
         expectedTargetParams: { bankCode, accountNumber },
-        requireAal2: isLiveMode() || securitySession.user.mfaEnrolled,
+        requireAal2: isLiveMode() || isLiveLaunchReady() || securitySession.user.mfaEnrolled,
       });
 
       if (!stepUpResult.valid) {
@@ -215,7 +215,7 @@ export async function PUT(request: NextRequest) {
     const supabase = getServiceSupabase();
     const { data: vendor } = await supabase
       .from('vendors')
-      .select('id, user_id, email')
+      .select('id, user_id, email, pending_settlement_requested_at')
       .eq('email', session.user.email.toLowerCase().trim())
       .maybeSingle();
 
@@ -264,8 +264,11 @@ export async function PUT(request: NextRequest) {
         userId: securitySession.user.id,
         sessionId: securitySession.user.sessionId,
         expectedAction: 'settlement_bank_confirm',
-        expectedTargetParams: { vendorId: vendor.id },
-        requireAal2: isLiveMode() || securitySession.user.mfaEnrolled,
+        expectedTargetParams: {
+          vendorId: vendor.id,
+          pendingRequestedAt: String(vendor.pending_settlement_requested_at || ''),
+        },
+        requireAal2: isLiveMode() || isLiveLaunchReady() || securitySession.user.mfaEnrolled,
         supabaseClient: supabase,
       });
 

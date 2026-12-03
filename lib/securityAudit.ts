@@ -52,7 +52,19 @@ export interface SecurityAuditInput {
 }
 
 const FORBIDDEN_KEY_PATTERN =
-  /password|otp|token|secret|qr|code|cookie|authorization|bearer|hash|salt|pepper|key/i;
+  /password|otp|token|secret|qr|code|cookie|authorization|bearer|hash|salt|pepper|key|bvn|nin|dob|date_?of_?birth|nuban|account_?number|phone|email|address|totp|jwt|pin|cvv|card/i;
+
+function scrubSensitiveStringValue(raw: string, maxLen: number): string {
+  const trimmed = raw.slice(0, maxLen);
+  // Redact JWTs, otpauth URIs, or standalone 11-digit BVN/NIN numbers even if placed under a benign key
+  if (/eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/.test(trimmed)) {
+    return '[redacted_jwt]';
+  }
+  if (/otpauth:\/\//i.test(trimmed)) {
+    return '[redacted_otpauth]';
+  }
+  return trimmed.replace(/\b\d{11}\b/g, '[redacted_11d]');
+}
 
 export function sanitizeSecurityMetadata(
   input?: Record<string, unknown>
@@ -66,12 +78,16 @@ export function sanitizeSecurityMetadata(
     if (v === null || v === undefined) {
       clean[k] = null;
     } else if (typeof v === 'string') {
-      clean[k] = v.slice(0, 180);
+      clean[k] = scrubSensitiveStringValue(v, 180);
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       clean[k] = v;
     } else if (Array.isArray(v)) {
       clean[k] = v.slice(0, 10).map((item) =>
-        typeof item === 'string' ? item.slice(0, 80) : typeof item === 'number' || typeof item === 'boolean' ? item : '[redacted]'
+        typeof item === 'string'
+          ? scrubSensitiveStringValue(item, 80)
+          : typeof item === 'number' || typeof item === 'boolean'
+            ? item
+            : '[redacted]'
       );
     }
   }

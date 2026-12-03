@@ -172,18 +172,91 @@ export function resetIsolatedTestSecurityMemory(): void {
 }
 
 function getStepUpSigningSecret(): string {
+  // Stable cross-instance HMAC secret sourced strictly from shared server environment variables
+  // (never generated ephemerally per serverless instance).
   const secret =
+    process.env.STEP_UP_SIGNING_SECRET ||
+    process.env.SECURITY_HMAC_SECRET ||
     process.env.BUYER_SESSION_SECRET ||
     process.env.RELEASE_CODE_PEPPER ||
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     '';
   if (!secret) {
     if (isHostedDeployment()) {
-      throw new Error('CRITICAL: Step-up signing secret is not configured.');
+      throw new Error('CRITICAL: Step-up / TOTP replay signing secret is not configured.');
     }
     return 'relyvora-local-sandbox-stepup-secret-only';
   }
   return secret;
+}
+
+/**
+ * Builds canonical target parameters for `admin_dispute_resolve` so refund amounts,
+ * vendor payout overrides, and refund classification cannot be altered after step-up.
+ */
+export function buildAdminDisputeStepUpTargetParams(input: {
+  transactionId: string;
+  scenarioId: number | string;
+  overrideConfirmed?: boolean;
+  overrideBuyerRefund?: number | string | null;
+  overrideVendorPayout?: number | string | null;
+  refundClassification?: string | null;
+}): Record<string, string> {
+  const buyerOverride =
+    input.overrideBuyerRefund !== undefined &&
+    input.overrideBuyerRefund !== null &&
+    String(input.overrideBuyerRefund).trim() !== ''
+      ? String(Number(input.overrideBuyerRefund))
+      : '';
+  const vendorOverride =
+    input.overrideVendorPayout !== undefined &&
+    input.overrideVendorPayout !== null &&
+    String(input.overrideVendorPayout).trim() !== ''
+      ? String(Number(input.overrideVendorPayout))
+      : '';
+  return {
+    transactionId: String(input.transactionId || '').trim(),
+    scenarioId: String(Number(input.scenarioId)),
+    overrideConfirmed: String(Boolean(input.overrideConfirmed)),
+    overrideBuyerRefund: buyerOverride,
+    overrideVendorPayout: vendorOverride,
+    refundClassification: input.refundClassification
+      ? String(input.refundClassification).trim()
+      : '',
+  };
+}
+
+/**
+ * Builds canonical target parameters for `admin_privileged_action` covering every
+ * material financial amount, destination phone, system setting value, or hold state.
+ */
+export function buildAdminActionStepUpTargetParams(
+  payload: Record<string, unknown> | null | undefined
+): Record<string, string> {
+  const body = payload || {};
+  const action = String(body.action || '').trim();
+  const targetId = String(body.transactionId || body.vendorId || body.key || 'batch').trim();
+  const base: Record<string, string> = { action, targetId };
+
+  if (action === 'refund_excess_or_partial') {
+    base.amountNgn =
+      body.amountNgn !== undefined && body.amountNgn !== null && String(body.amountNgn).trim() !== ''
+        ? String(Number(body.amountNgn))
+        : '';
+    base.reasonTag = String(body.reasonTag || 'EXCESS_DEPOSIT_REFUND').trim();
+  } else if (action === 'change_buyer_phone') {
+    base.newBuyerPhone = String(body.newBuyerPhone || '').replace(/\s+/g, '').trim();
+  } else if (action === 'update_system_setting') {
+    base.key = String(body.key || '').trim();
+    base.valueJson = JSON.stringify(body.value ?? null);
+  } else if (action === 'set_legal_hold') {
+    base.legalHold = String(Boolean(body.legalHold));
+  } else if (action === 'extend_dispute_deadline') {
+    base.additionalBusinessHours = String(Number(body.additionalBusinessHours ?? 12));
+    base.newDeadlineIso = body.newDeadlineIso ? String(body.newDeadlineIso).trim() : '';
+  }
+
+  return base;
 }
 
 export function decodeJwtPayload(token?: string | null): Record<string, any> | null {
@@ -568,7 +641,10 @@ export async function consumeStepUpGrant(params: {
     };
   }
 
-  if (params.requireAal2 && payload.aal !== 'aal2') {
+  // Fail closed: require AAL2 by default unless caller explicitly authorizes pre-MFA aal1_reauth
+  const requireAal2 = params.requireAal2 !== false;
+
+  if (requireAal2 && payload.aal !== 'aal2') {
     return {
       valid: false,
       statusCode: 403,
@@ -617,7 +693,7 @@ export async function consumeStepUpGrant(params: {
       p_session_id: params.sessionId,
       p_action: params.expectedAction,
       p_target_hash: expectedTargetHash,
-      p_require_aal2: Boolean(params.requireAal2),
+      p_require_aal2: requireAal2,
     });
 
     if (error) {

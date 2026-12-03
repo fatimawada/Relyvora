@@ -28,7 +28,7 @@ import { hashRateLimitKey } from '../lib/rateLimit';
 import { hashWhatsappPhone } from '../lib/whatsapp';
 import { encryptRefundAccount, decryptRefundAccount, resolveVerifiedRefundDestination } from '../lib/refundDestination';
 import { AUTHORITATIVE_POLICY_VERSIONS } from '../lib/policyVersions';
-import { issueStepUpGrant } from '../lib/stepUpAuth';
+import { buildAdminDisputeStepUpTargetParams, issueStepUpGrant } from '../lib/stepUpAuth';
 
 import { POST as createLinkPost } from '../app/api/escrow/create-link/route';
 import { POST as consentPost } from '../app/api/escrow/[id]/consent/route';
@@ -890,7 +890,10 @@ async function main() {
       userId: 'usr_admin_1',
       sessionId: 'admin-sess-1',
       action: 'admin_dispute_resolve',
-      targetParams: { transactionId: txDisputeId, scenarioId: '5' },
+      targetParams: buildAdminDisputeStepUpTargetParams({
+        transactionId: txDisputeId,
+        scenarioId: 5,
+      }),
       aal: 'aal2',
     });
 
@@ -985,7 +988,10 @@ async function main() {
       userId: 'usr_admin_1',
       sessionId: 'admin-sess-1',
       action: 'admin_dispute_resolve',
-      targetParams: { transactionId: txNoAcctId, scenarioId: '3' },
+      targetParams: buildAdminDisputeStepUpTargetParams({
+        transactionId: txNoAcctId,
+        scenarioId: 3,
+      }),
       aal: 'aal2',
     });
 
