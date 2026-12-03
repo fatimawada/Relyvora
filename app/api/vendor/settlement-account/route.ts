@@ -109,7 +109,7 @@ export async function POST(request: NextRequest) {
               stepUpResult.error ||
               'Fresh authenticator verification bound to this bank account change is required.',
           },
-          { status: 403 }
+          { status: stepUpResult.statusCode || 403 }
         );
       }
     }
@@ -231,6 +231,67 @@ export async function PUT(request: NextRequest) {
         { success: false, error: 'Forbidden: Vendor ownership mismatch.' },
         { status: 403 }
       );
+    }
+
+    // Action-bound fresh step-up verification on settlement bank confirmation as well
+    const body = await request.json().catch(() => ({}));
+    const stepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const securitySession = await verifySellerSecuritySession(request, {
+      requireAal2IfMfaEnrolled: true,
+    });
+    if (!securitySession.authorized || !securitySession.user) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: securitySession.code || 'UNAUTHORIZED',
+          error: securitySession.error,
+        },
+        { status: securitySession.statusCode }
+      );
+    }
+
+    const requireStepUp =
+      isLiveMode() ||
+      securitySession.user.mfaEnrolled ||
+      Boolean(stepUpToken) ||
+      request.headers.get('x-relyvora-require-step-up') === '1';
+
+    if (requireStepUp) {
+      const stepUpResult = await consumeStepUpGrant({
+        token: stepUpToken,
+        userId: securitySession.user.id,
+        sessionId: securitySession.user.sessionId,
+        expectedAction: 'settlement_bank_confirm',
+        expectedTargetParams: { vendorId: vendor.id },
+        requireAal2: isLiveMode() || securitySession.user.mfaEnrolled,
+        supabaseClient: supabase,
+      });
+
+      if (!stepUpResult.valid) {
+        await recordSecurityAuditEvent({
+          userId: securitySession.user.id,
+          vendorId: vendor.id,
+          actorRole: 'SELLER',
+          eventType: 'SETTLEMENT_CHANGE_BLOCKED_UNAUTH',
+          status: 'DENIED',
+          ipAddress: ip,
+          userAgent: request.headers.get('user-agent'),
+          metadata: { stage: 'confirm', reason: stepUpResult.code },
+          supabaseClient: supabase,
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            code: stepUpResult.code || 'STEP_UP_REQUIRED',
+            error:
+              stepUpResult.error ||
+              'Fresh security verification is required before confirming settlement account changes.',
+          },
+          { status: stepUpResult.statusCode || 403 }
+        );
+      }
     }
 
     const result = await confirmSettlementAccountChange({

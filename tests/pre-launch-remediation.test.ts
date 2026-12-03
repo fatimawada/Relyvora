@@ -28,6 +28,7 @@ import { hashRateLimitKey } from '../lib/rateLimit';
 import { hashWhatsappPhone } from '../lib/whatsapp';
 import { encryptRefundAccount, decryptRefundAccount, resolveVerifiedRefundDestination } from '../lib/refundDestination';
 import { AUTHORITATIVE_POLICY_VERSIONS } from '../lib/policyVersions';
+import { issueStepUpGrant } from '../lib/stepUpAuth';
 
 import { POST as createLinkPost } from '../app/api/escrow/create-link/route';
 import { POST as consentPost } from '../app/api/escrow/[id]/consent/route';
@@ -843,13 +844,65 @@ async function main() {
 
     process.env.ADMIN_USER_IDS = 'usr_admin_1';
     const nowSec = Math.floor(Date.now() / 1000);
-    const jwtPayloadB64 = Buffer.from(JSON.stringify({ sub: 'usr_admin_1', aal: 'aal2', iat: nowSec, auth_time: nowSec, exp: nowSec + 3600 })).toString('base64url');
+    const jwtPayloadB64 = Buffer.from(JSON.stringify({ sub: 'usr_admin_1', aal: 'aal2', session_id: 'admin-sess-1', iat: nowSec, auth_time: nowSec, exp: nowSec + 3600 })).toString('base64url');
     const adminJwt = `hdr.${jwtPayloadB64}.admin_sig`;
+
+    // Calling /api/admin/disputes/resolve WITHOUT fresh AAL2 step-up MUST be blocked (403 STEP_UP_REQUIRED),
+    // even with a valid AAL2 admin session and typed confirmation!
+    const missingAdminStepUpRes = await resolveDisputePost(
+      new NextRequest('http://localhost/api/admin/disputes/resolve', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+        body: JSON.stringify({
+          transactionId: txDisputeId,
+          scenarioId: 5,
+          scenarioNumber: 5,
+          confirmed: true,
+          typedConfirmation: `CONFIRM SPLIT ${txDisputeId.slice(0, 8).toUpperCase()} 102000`,
+        }),
+      })
+    );
+    const missingAdminStepUpJson = await missingAdminStepUpRes.json();
+    assert(
+      missingAdminStepUpRes.status === 403 && missingAdminStepUpJson.code === 'STEP_UP_REQUIRED',
+      'POST /api/admin/disputes/resolve rejects requests lacking fresh AAL2 step-up grant (403 STEP_UP_REQUIRED)'
+    );
+
+    const origAdminStepUpFetch = globalThis.fetch;
+    globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+      const urlStr = String(url);
+      if (urlStr.includes('/rest/v1/security_step_up_grants')) {
+        return new Response(JSON.stringify([{ id: 'grant-1' }]), {
+          status: 201,
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      if (urlStr.includes('/rest/v1/rpc/consume_security_step_up_grant')) {
+        return new Response(
+          JSON.stringify([{ consumed: true, aal: 'aal2', reason: 'CONSUMED' }]),
+          { status: 200, headers: { 'content-type': 'application/json' } }
+        );
+      }
+      return origAdminStepUpFetch(url, init);
+    }) as typeof fetch;
+
+    const sc5StepUp = await issueStepUpGrant({
+      userId: 'usr_admin_1',
+      sessionId: 'admin-sess-1',
+      action: 'admin_dispute_resolve',
+      targetParams: { transactionId: txDisputeId, scenarioId: '5' },
+      aal: 'aal2',
+    });
+
     // Scenario 5 without override must be blocked (no automatic 50/50 split)
     const sc5NoOverrideRes = await resolveDisputePost(
       new NextRequest('http://localhost/api/admin/disputes/resolve', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminJwt}`,
+          'x-relyvora-step-up': sc5StepUp.token,
+        },
         body: JSON.stringify({
           transactionId: txDisputeId,
           scenarioId: 5,
@@ -928,10 +981,22 @@ async function main() {
       return origRpcFetch(url, init);
     }) as typeof fetch;
 
+    const sc3StepUp = await issueStepUpGrant({
+      userId: 'usr_admin_1',
+      sessionId: 'admin-sess-1',
+      action: 'admin_dispute_resolve',
+      targetParams: { transactionId: txNoAcctId, scenarioId: '3' },
+      aal: 'aal2',
+    });
+
     const missingAcctRes = await resolveDisputePost(
       new NextRequest('http://localhost/api/admin/disputes/resolve', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${adminJwt}` },
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${adminJwt}`,
+          'x-relyvora-step-up': sc3StepUp.token,
+        },
         body: JSON.stringify({
           transactionId: txNoAcctId,
           scenarioId: 3,

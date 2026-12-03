@@ -3,6 +3,8 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp } from '@/lib/rateLimit';
 import { verifyAdminSession } from '@/lib/adminAuth';
 import { logAndAlertAdminAction } from '@/lib/adminSafety';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 export async function POST(request: NextRequest) {
   try {
@@ -35,6 +37,42 @@ export async function POST(request: NextRequest) {
     const verifiedAdminEmail = auth.user.email;
     const clientIp = getClientIp(request);
     const supabase = getServiceSupabase();
+
+    // Mandatory fresh AAL2 step-up bound to transactionId
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_escrow_unlock',
+      expectedTargetParams: { transactionId: String(transactionId) },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_escrow_unlock', reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before unlocking escrow.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
 
     // Call atomic RPC rpc_admin_unlock_transaction which unlocks and inserts into admin_audit_log
     const { data: rpcResult, error: rpcErr } = await supabase.rpc('rpc_admin_unlock_transaction', {

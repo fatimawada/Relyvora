@@ -7,7 +7,9 @@
  *    - AAL2 Admin Session (`verifyAdminSession`),
  *    - Confirmed Supabase Vendor Session matched to `vendors.user_id === user.id` and `tx.vendor_id === vendor.id`, OR
  *    - Signed HttpOnly Buyer Session Cookie (`verifyBuyerSessionForOrder`) bound to `tx.id` + `tx.buyer_phone`.
- * 3. Fails closed on missing tables, columns, or database lookup errors.
+ * 3. Enforces session revocation, recovery-session isolation, MFA anti-downgrade latch,
+ *    AAL2 when MFA is enrolled, and mandatory MFA (AAL2) on ALL live seller financial operations.
+ * 4. Fails closed on missing tables, columns, or database lookup errors.
  */
 
 import type { NextRequest } from 'next/server';
@@ -17,6 +19,7 @@ import { verifyAdminSession } from '@/lib/adminAuth';
 import { createRequestSsrClient, extractRequestBearerToken, verifyVendorOnboardingSession } from '@/lib/vendorAuth';
 import { verifyBuyerSessionForOrder } from '@/lib/buyerSession';
 import { getVendorAllowlistModeServer } from '@/lib/safetyLimits';
+import { isLiveLaunchReady } from '@/lib/launchGates';
 import { sendSystemAlert } from '@/lib/alerts';
 import { maskWhatsappNumber } from '@/lib/whatsapp';
 
@@ -44,7 +47,9 @@ export interface VendorWriteSessionResult {
     email: string;
     email_confirmed_at: string;
     mfaEnrolled?: boolean;
+    mfaRequiredByPolicy?: boolean;
     aal?: 'aal1' | 'aal2';
+    sessionId?: string;
   };
   vendor?: {
     id: string;
@@ -80,6 +85,7 @@ function getAllowlistedAdminIds(): string[] {
 
 /**
  * Resolves the authenticated Supabase Vendor profile owned by the signed-in user.
+ * Enforces mandatory AAL2 MFA on ALL live seller financial operations (`isLiveLaunchReady()`).
  */
 export async function resolveVendorSessionForWrite(
   request: NextRequest,
@@ -92,6 +98,17 @@ export async function resolveVendorSessionForWrite(
       statusCode: session.statusCode,
       code: session.code || 'UNAUTHORIZED',
       error: session.error || 'Vendor authentication required.',
+    };
+  }
+
+  // Enforce mandatory TOTP MFA (AAL2) for ALL live seller financial write operations
+  if (isLiveLaunchReady() && (!session.user.mfaEnrolled || session.user.aal !== 'aal2')) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'MFA_ENROLLMENT_REQUIRED',
+      error:
+        'Enroll and verify an authenticator app in Account Security before performing live financial actions.',
     };
   }
 
@@ -153,6 +170,8 @@ export async function resolveVendorSessionForWrite(
 /**
  * Strictly determines whether the incoming request acts as ADMIN, owning VENDOR, or BUYER for `tx`.
  * Never reads client-supplied role parameters.
+ * Enforces session revocation, recovery isolation, anti-downgrade MFA latch, and live AAL2 MFA
+ * for owning vendor actions (dispatch, cancel, dispute response, reissue-code, evidence).
  */
 export async function resolveOrderActor(
   request: NextRequest,
@@ -179,7 +198,6 @@ export async function resolveOrderActor(
     if (!userRes?.error && userRes?.data?.user) {
       supabaseUser = userRes.data.user;
     } else if (bearerToken) {
-      // Explicit Bearer header failed verification -> do not ignore invalid Bearer credentials
       return {
         authenticated: false,
         role: null,
@@ -253,6 +271,32 @@ export async function resolveOrderActor(
     }
 
     if (vendorRow && tx.vendor_id && vendorRow.id === tx.vendor_id) {
+      // Enforce full seller security posture (revocation, recovery isolation, MFA latch, AAL2)
+      const vendorSecurity = await verifyVendorOnboardingSession(request, ssrClient);
+      if (!vendorSecurity.authorized || !vendorSecurity.user) {
+        return {
+          authenticated: false,
+          role: null,
+          statusCode: vendorSecurity.statusCode || 403,
+          code: vendorSecurity.code || 'MFA_AAL2_REQUIRED',
+          error: vendorSecurity.error || 'Seller security verification required.',
+        };
+      }
+
+      if (
+        isLiveLaunchReady() &&
+        (!vendorSecurity.user.mfaEnrolled || vendorSecurity.user.aal !== 'aal2')
+      ) {
+        return {
+          authenticated: false,
+          role: null,
+          statusCode: 403,
+          code: 'MFA_ENROLLMENT_REQUIRED',
+          error:
+            'Enroll and verify an authenticator app in Account Security before performing live order actions.',
+        };
+      }
+
       return {
         authenticated: true,
         role: 'VENDOR',

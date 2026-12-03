@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyAdminSession } from '@/lib/adminAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { adminSetVendorTierOrCapOverride } from '@/lib/vendorTiers';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
+import { getServiceSupabase } from '@/lib/supabaseServer';
 
 export async function POST(request: NextRequest) {
   try {
@@ -46,6 +49,49 @@ export async function POST(request: NextRequest) {
     }
 
     const clientIp = getClientIp(request);
+    const supabase = getServiceSupabase();
+
+    // Mandatory fresh AAL2 step-up bound to vendorId + requested tier/cap override
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_vendor_tier',
+      expectedTargetParams: {
+        vendorId: String(vendorId),
+        tier: tier !== undefined ? String(tier) : '',
+        capOverrideUnlimited:
+          typeof capOverrideUnlimited === 'boolean' ? String(capOverrideUnlimited) : '',
+      },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_vendor_tier', reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before overriding vendor tier or transaction caps.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
+
     const result = await adminSetVendorTierOrCapOverride({
       vendorId,
       adminEmail: auth.user.email,

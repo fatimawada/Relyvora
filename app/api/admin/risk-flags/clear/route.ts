@@ -3,6 +3,9 @@ import { verifyAdminSession } from '@/lib/adminAuth';
 import { getClientIp } from '@/lib/rateLimit';
 import { clearTransactionRiskHold } from '@/lib/riskEngine';
 import { logAndAlertAdminAction } from '@/lib/adminSafety';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
+import { getServiceSupabase } from '@/lib/supabaseServer';
 
 export async function POST(request: NextRequest) {
   try {
@@ -40,6 +43,47 @@ export async function POST(request: NextRequest) {
     }
 
     const clientIp = getClientIp(request);
+    const supabase = getServiceSupabase();
+
+    // Mandatory fresh AAL2 step-up bound to (transactionId, unblock)
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_risk_flag_clear',
+      expectedTargetParams: {
+        transactionId: String(transactionId),
+        unblock: String(Boolean(unblock)),
+      },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_risk_flag_clear', reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before clearing fraud review holds.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
+
     const result = await clearTransactionRiskHold({
       transactionId,
       adminEmail: auth.user.email,

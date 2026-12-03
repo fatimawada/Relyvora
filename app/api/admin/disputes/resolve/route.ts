@@ -16,6 +16,8 @@ import {
 } from '@/lib/anchor';
 import { executeWithDurableTransferIntent } from '@/lib/transferIntents';
 import { sendDisputeOpenedOrUpdatedWhatsapp } from '@/lib/whatsapp';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 export async function POST(request: NextRequest) {
   try {
@@ -67,6 +69,46 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = getServiceSupabase();
+
+    // 1b. Mandatory fresh AAL2 step-up verification bound to (transactionId, scenarioId)
+    //     Typed confirmation + session age NEVER substitute for fresh single-use AAL2 step-up.
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_dispute_resolve',
+      expectedTargetParams: {
+        transactionId: String(transactionId),
+        scenarioId: String(scenarioNum),
+      },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_dispute_resolve', reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before executing dispute settlement.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
 
     // 2. PHASE 1: PREPARE DISPUTE RESOLUTION (Atomic Postgres RPC)
     const { data: prepResult, error: prepError } = await supabase.rpc('rpc_admin_prepare_dispute_resolution', {

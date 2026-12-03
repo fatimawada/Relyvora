@@ -1,18 +1,23 @@
 /**
- * Server-Side Seller Authentication, MFA Assurance (AAL2) & Action-Bound Step-Up Verification
+ * Server-Side Seller & Admin Authentication, MFA Assurance (AAL2) & Action-Bound Step-Up Verification
  *
  * Security guarantees:
  * 1. Validates authenticated Supabase sessions server-side via @supabase/ssr cookies or Bearer JWT.
- * 2. Enforces email confirmation, account suspension checks, and server-verified AAL2 when MFA is enrolled.
+ * 2. Enforces email confirmation, account suspension checks, `sessions_revoked_before` revocation,
+ *    recovery-session isolation, `app_metadata.mfa_required` anti-downgrade latch, and AAL2 MFA.
  * 3. Never trusts client-side flags for MFA or step-up authorization.
- * 4. Issues short-lived (5-minute), single-use, cryptographically signed step-up grants bound to:
+ * 4. Issues short-lived (5-minute), single-use, cryptographically signed AND durably persisted
+ *    step-up grants bound to:
  *    - authenticated user ID
  *    - active Supabase session ID
  *    - specific sensitive action
- *    - canonical hash of target parameters (e.g., destination bankCode+accountNumber, newEmail, factorId)
+ *    - canonical hash of target parameters (e.g., bankCode+accountNumber, newEmail, factorId, transactionId)
  *    - server-verified AAL level
- * 5. Any mutation to action parameters invalidates the grant (STEP_UP_TARGET_MISMATCH).
- * 6. Consumes grants atomically to prevent replay attacks (DB-backed + process fallback).
+ * 5. Any mutation to action parameters invalidates the grant (`STEP_UP_TARGET_MISMATCH`).
+ * 6. Consumes grants & TOTP replay keys atomically via Postgres `SECURITY DEFINER` RPCs
+ *    (`consume_security_step_up_grant`, `consume_totp_replay_key`).
+ * 7. FAILS CLOSED (`503 SECURITY_STORAGE_UNAVAILABLE`) whenever durable security storage is
+ *    unavailable in deployed environments. Never silently downgrades to per-instance memory.
  */
 
 import crypto from 'node:crypto';
@@ -23,37 +28,94 @@ import { getServiceSupabase } from './supabaseServer';
 
 export const STEP_UP_TTL_SECONDS = 300; // 5 minutes
 export const FRESH_AUTH_MAX_AGE_SECONDS = 600; // 10 minutes for migration/recovery setup
+export const TOTP_REPLAY_TTL_SECONDS = 90; // Covers -1, 0, +1 RFC 6238 30s clock-drift windows
 
 export type SensitiveActionType =
   | 'settlement_bank_change'
+  | 'settlement_bank_confirm'
   | 'email_change'
   | 'phone_change'
   | 'password_change'
   | 'mfa_remove'
   | 'mfa_replace'
-  | 'sensitive_export'
   | 'account_security_change'
+  | 'admin_dispute_resolve'
+  | 'admin_escrow_unlock'
+  | 'admin_vendor_tier'
+  | 'admin_incident_switch'
+  | 'admin_risk_flag_clear'
   | 'admin_privileged_action';
 
 export const ALLOWED_SENSITIVE_ACTIONS = new Set<SensitiveActionType>([
   'settlement_bank_change',
+  'settlement_bank_confirm',
   'email_change',
   'phone_change',
   'password_change',
   'mfa_remove',
   'mfa_replace',
-  'sensitive_export',
   'account_security_change',
+  'admin_dispute_resolve',
+  'admin_escrow_unlock',
+  'admin_vendor_tier',
+  'admin_incident_switch',
+  'admin_risk_flag_clear',
   'admin_privileged_action',
 ]);
+
+export const ADMIN_ONLY_SENSITIVE_ACTIONS = new Set<SensitiveActionType>([
+  'admin_dispute_resolve',
+  'admin_escrow_unlock',
+  'admin_vendor_tier',
+  'admin_incident_switch',
+  'admin_risk_flag_clear',
+  'admin_privileged_action',
+]);
+
+export class SecurityStorageUnavailableError extends Error {
+  readonly code = 'SECURITY_STORAGE_UNAVAILABLE';
+  readonly statusCode = 503;
+
+  constructor(message = 'Security verification storage is temporarily unavailable. Sensitive actions are paused until security storage is restored.') {
+    super(message);
+    this.name = 'SecurityStorageUnavailableError';
+  }
+}
+
+/**
+ * Returns true whenever the runtime is a deployed/hosted environment (Vercel preview/staging/prod,
+ * production NODE_ENV, or live payments mode). In-memory test mocks are STRICTLY forbidden here.
+ */
+export function isHostedDeployment(): boolean {
+  return Boolean(
+    process.env.VERCEL ||
+      process.env.VERCEL_ENV ||
+      process.env.VERCEL_URL ||
+      process.env.PAYMENTS_MODE === 'live' ||
+      process.env.NODE_ENV === 'production'
+  );
+}
+
+/**
+ * Strictly isolated local unit-test opt-in. Unreachable in any hosted/Vercel/production runtime.
+ */
+export function isIsolatedInMemoryTestMockAllowed(): boolean {
+  if (isHostedDeployment()) {
+    return false;
+  }
+  return process.env.RELYVORA_ALLOW_IN_MEMORY_STEPUP_TEST_MOCK === '1';
+}
 
 export interface SellerSecuritySession {
   authorized: boolean;
   statusCode: number;
   code?:
     | 'UNAUTHORIZED'
+    | 'SESSION_REVOKED'
     | 'EMAIL_NOT_CONFIRMED'
     | 'ACCOUNT_SUSPENDED'
+    | 'RECOVERY_SESSION_RESTRICTED'
+    | 'MFA_ENROLLMENT_REQUIRED'
     | 'MFA_AAL2_REQUIRED';
   error?: string;
   user?: {
@@ -65,6 +127,7 @@ export interface SellerSecuritySession {
     passwordConfigured: boolean;
     passwordUpdatedAt: string | null;
     mfaEnrolled: boolean;
+    mfaRequiredByPolicy: boolean;
     verifiedFactors: Array<{
       id: string;
       friendlyName: string | null;
@@ -77,6 +140,8 @@ export interface SellerSecuritySession {
     sessionIssuedAt: number | null;
     sessionExpiresAt: number | null;
     amrMethods: string[];
+    isRecoverySession: boolean;
+    recoverySessionValid: boolean;
   };
   vendor?: {
     id: string;
@@ -86,74 +151,24 @@ export interface SellerSecuritySession {
   } | null;
 }
 
-// In-memory replay guard fallback when security_step_up_grants migration is pending in dev/test
-const consumedGrantJtis = new Map<string, number>();
-const consumedTotpDigests = new Map<string, number>();
-
-function pruneConsumedGrantMemory() {
-  const now = Date.now();
-  for (const [jti, expMs] of consumedGrantJtis.entries()) {
-    if (expMs < now) {
-      consumedGrantJtis.delete(jti);
-    }
-  }
-  for (const [digest, expMs] of consumedTotpDigests.entries()) {
-    if (expMs < now) {
-      consumedTotpDigests.delete(digest);
-    }
-  }
+// STRICTLY ISOLATED LOCAL UNIT-TEST MOCK STORE (never consulted in hosted environments)
+interface TestMockGrantRow {
+  tokenHash: string;
+  userId: string;
+  sessionId: string;
+  action: SensitiveActionType;
+  targetHash: string;
+  aal: 'aal2' | 'aal1_reauth';
+  expiresAtMs: number;
+  consumedAtMs: number | null;
 }
 
-/**
- * Prevents TOTP code replay within the same RFC 6238 30-second window (plus skew)
- * across sensitive step-up verifications, using an HMAC-SHA256 digest (never plaintext TOTP).
- */
-export async function checkAndMarkTotpReplay(params: {
-  userId: string;
-  factorId: string;
-  totpCode: string;
-  supabaseClient?: SupabaseClient;
-}): Promise<{ replayed: boolean }> {
-  pruneConsumedGrantMemory();
-  const timeStep = Math.floor(Date.now() / 1000 / 30);
-  const digest = crypto
-    .createHmac('sha256', getStepUpSigningSecret())
-    .update(`totp_replay:${params.userId}:${params.factorId}:${timeStep}:${params.totpCode}`)
-    .digest('hex');
+const isolatedTestGrants = new Map<string, TestMockGrantRow>();
+const isolatedTestTotpKeys = new Map<string, number>();
 
-  if (consumedTotpDigests.has(digest)) {
-    return { replayed: true };
-  }
-
-  try {
-    const db = params.supabaseClient || getServiceSupabase();
-    const { data: existing } = await db
-      .from('security_step_up_grants')
-      .select('id')
-      .eq('token_hash', `totp:${digest}`)
-      .maybeSingle();
-
-    if (existing) {
-      consumedTotpDigests.set(digest, Date.now() + 90_000);
-      return { replayed: true };
-    }
-
-    await db.from('security_step_up_grants').insert({
-      token_hash: `totp:${digest}`,
-      user_id: params.userId,
-      session_id: 'totp_replay_guard',
-      action: 'account_security_change',
-      target_hash: digest,
-      aal: 'aal2',
-      expires_at: new Date(Date.now() + 90_000).toISOString(),
-      consumed_at: new Date().toISOString(),
-    });
-  } catch {
-    // Table pending migration; in-memory replay map below still blocks replay
-  }
-
-  consumedTotpDigests.set(digest, Date.now() + 90_000);
-  return { replayed: false };
+export function resetIsolatedTestSecurityMemory(): void {
+  isolatedTestGrants.clear();
+  isolatedTestTotpKeys.clear();
 }
 
 function getStepUpSigningSecret(): string {
@@ -163,7 +178,7 @@ function getStepUpSigningSecret(): string {
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     '';
   if (!secret) {
-    if (process.env.VERCEL_ENV === 'production' || process.env.PAYMENTS_MODE === 'live') {
+    if (isHostedDeployment()) {
       throw new Error('CRITICAL: Step-up signing secret is not configured.');
     }
     return 'relyvora-local-sandbox-stepup-secret-only';
@@ -183,6 +198,17 @@ export function decodeJwtPayload(token?: string | null): Record<string, any> | n
   } catch {
     return null;
   }
+}
+
+export function extractSessionIdFromJwt(
+  token: string | null | undefined,
+  fallbackUserId: string
+): string {
+  const payload = decodeJwtPayload(token);
+  if (typeof payload?.session_id === 'string' && payload.session_id.trim()) {
+    return payload.session_id.trim();
+  }
+  return `uid:${fallbackUserId}`;
 }
 
 export function canonicalizeTargetParams(params?: Record<string, unknown> | null): string {
@@ -208,11 +234,117 @@ export function computeTargetHash(
     .digest('hex');
 }
 
-function computeTokenHash(token: string): string {
+export function computeStepUpTokenHash(token: string): string {
   return crypto
     .createHmac('sha256', getStepUpSigningSecret())
     .update(`stepup_tok:${token}`)
     .digest('hex');
+}
+
+/**
+ * Computes a clock-drift-safe HMAC-SHA256 replay key for a TOTP code.
+ * Keyed strictly on (userId, factorId, totpCode) — NOT 30s timeStep — and stored with
+ * a 90-second TTL so the same 6-digit code cannot be replayed across -1/0/+1 RFC 6238
+ * clock-drift boundaries or concurrent instances. Plaintext TOTP is never stored.
+ */
+export function computeTotpReplayKey(params: {
+  userId: string;
+  factorId: string;
+  totpCode: string;
+}): string {
+  const cleanCode = String(params.totpCode || '').replace(/\D/g, '').trim();
+  return crypto
+    .createHmac('sha256', getStepUpSigningSecret())
+    .update(`totp_replay_v2:${params.userId}:${params.factorId}:${cleanCode}`)
+    .digest('hex');
+}
+
+export interface TotpReplayCheckResult {
+  replayed: boolean;
+  storageUnavailable?: boolean;
+  code?: 'TOTP_REPLAYED' | 'SECURITY_STORAGE_UNAVAILABLE';
+  error?: string;
+}
+
+/**
+ * Atomically claims a TOTP code across all application instances via Postgres RPC
+ * `consume_totp_replay_key` (90-second drift-safe window).
+ * FAILS CLOSED with `storageUnavailable: true` (`503 SECURITY_STORAGE_UNAVAILABLE`)
+ * if durable storage is unavailable in any deployed environment.
+ */
+export async function checkAndMarkTotpReplay(params: {
+  userId: string;
+  factorId: string;
+  totpCode: string;
+  ttlSeconds?: number;
+  supabaseClient?: SupabaseClient;
+}): Promise<TotpReplayCheckResult> {
+  const ttlSeconds = Math.min(Math.max(params.ttlSeconds ?? TOTP_REPLAY_TTL_SECONDS, 30), 300);
+  const replayKey = computeTotpReplayKey({
+    userId: params.userId,
+    factorId: params.factorId,
+    totpCode: params.totpCode,
+  });
+
+  if (isIsolatedInMemoryTestMockAllowed() && !params.supabaseClient) {
+    const now = Date.now();
+    const existingExp = isolatedTestTotpKeys.get(replayKey);
+    if (existingExp && existingExp > now) {
+      return {
+        replayed: true,
+        code: 'TOTP_REPLAYED',
+        error: 'That authenticator code was already used. Wait for the next 6-digit code in your authenticator app.',
+      };
+    }
+    isolatedTestTotpKeys.set(replayKey, now + ttlSeconds * 1000);
+    return { replayed: false };
+  }
+
+  try {
+    const db = params.supabaseClient || getServiceSupabase();
+    const { data, error } = await db.rpc('consume_totp_replay_key', {
+      p_replay_key: replayKey,
+      p_user_id: params.userId,
+      p_factor_id: params.factorId,
+      p_ttl_seconds: ttlSeconds,
+    });
+
+    if (error) {
+      return {
+        replayed: false,
+        storageUnavailable: true,
+        code: 'SECURITY_STORAGE_UNAVAILABLE',
+        error: 'Security verification storage is temporarily unavailable. Please try again shortly.',
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.accepted !== 'boolean') {
+      return {
+        replayed: false,
+        storageUnavailable: true,
+        code: 'SECURITY_STORAGE_UNAVAILABLE',
+        error: 'Security verification storage returned an unexpected response.',
+      };
+    }
+
+    if (!row.accepted) {
+      return {
+        replayed: true,
+        code: 'TOTP_REPLAYED',
+        error: 'That authenticator code was already used. Wait for the next 6-digit code in your authenticator app.',
+      };
+    }
+
+    return { replayed: false };
+  } catch {
+    return {
+      replayed: false,
+      storageUnavailable: true,
+      code: 'SECURITY_STORAGE_UNAVAILABLE',
+      error: 'Security verification storage is temporarily unavailable. Please try again shortly.',
+    };
+  }
 }
 
 interface StepUpJwtPayload {
@@ -226,6 +358,10 @@ interface StepUpJwtPayload {
   exp: number;
 }
 
+/**
+ * Issues a cryptographically signed AND durably persisted single-use step-up grant.
+ * FAILS CLOSED by throwing `SecurityStorageUnavailableError` if durable persistence fails.
+ */
 export async function issueStepUpGrant(params: {
   userId: string;
   sessionId: string;
@@ -258,12 +394,27 @@ export async function issueStepUpGrant(params: {
     .update(payloadB64)
     .digest('base64url');
   const token = `rvsu1.${payloadB64}.${sig}`;
+  const tokenHash = computeStepUpTokenHash(token);
   const expiresAtIso = new Date(expSec * 1000).toISOString();
+
+  if (isIsolatedInMemoryTestMockAllowed() && !params.supabaseClient) {
+    isolatedTestGrants.set(tokenHash, {
+      tokenHash,
+      userId: params.userId,
+      sessionId: params.sessionId,
+      action: params.action,
+      targetHash,
+      aal: params.aal,
+      expiresAtMs: expSec * 1000,
+      consumedAtMs: null,
+    });
+    return { token, expiresAt: expiresAtIso, ttlSeconds };
+  }
 
   try {
     const db = params.supabaseClient || getServiceSupabase();
-    await db.from('security_step_up_grants').insert({
-      token_hash: computeTokenHash(token),
+    const { error } = await db.from('security_step_up_grants').insert({
+      token_hash: tokenHash,
       user_id: params.userId,
       session_id: params.sessionId,
       action: params.action,
@@ -271,8 +422,15 @@ export async function issueStepUpGrant(params: {
       aal: params.aal,
       expires_at: expiresAtIso,
     });
-  } catch {
-    // Table may be pending founder-approved migration; HMAC + memory replay protection remain active
+
+    if (error) {
+      throw new SecurityStorageUnavailableError();
+    }
+  } catch (err) {
+    if (err instanceof SecurityStorageUnavailableError) {
+      throw err;
+    }
+    throw new SecurityStorageUnavailableError();
   }
 
   return { token, expiresAt: expiresAtIso, ttlSeconds };
@@ -280,6 +438,7 @@ export async function issueStepUpGrant(params: {
 
 export interface ConsumeStepUpResult {
   valid: boolean;
+  statusCode?: number;
   code?:
     | 'STEP_UP_REQUIRED'
     | 'STEP_UP_INVALID'
@@ -289,11 +448,17 @@ export interface ConsumeStepUpResult {
     | 'STEP_UP_ACTION_MISMATCH'
     | 'STEP_UP_TARGET_MISMATCH'
     | 'STEP_UP_AAL2_REQUIRED'
-    | 'STEP_UP_REPLAYED';
+    | 'STEP_UP_REPLAYED'
+    | 'SECURITY_STORAGE_UNAVAILABLE';
   error?: string;
   aal?: 'aal2' | 'aal1_reauth';
 }
 
+/**
+ * Verifies signature + claims AND atomically consumes the step-up grant in Postgres
+ * via `consume_security_step_up_grant`.
+ * FAILS CLOSED (`503 SECURITY_STORAGE_UNAVAILABLE`) if durable security storage is unreachable.
+ */
 export async function consumeStepUpGrant(params: {
   token?: string | null;
   userId: string;
@@ -307,6 +472,7 @@ export async function consumeStepUpGrant(params: {
   if (!rawToken) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_REQUIRED',
       error: 'Fresh security verification is required for this sensitive action.',
     };
@@ -316,6 +482,7 @@ export async function consumeStepUpGrant(params: {
   if (parts.length !== 3 || parts[0] !== 'rvsu1') {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_INVALID',
       error: 'Invalid security verification token.',
     };
@@ -332,6 +499,7 @@ export async function consumeStepUpGrant(params: {
   if (sigA.length !== sigB.length || !crypto.timingSafeEqual(sigA, sigB)) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_INVALID',
       error: 'Security verification signature is invalid.',
     };
@@ -343,6 +511,7 @@ export async function consumeStepUpGrant(params: {
   } catch {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_INVALID',
       error: 'Malformed security verification payload.',
     };
@@ -352,6 +521,7 @@ export async function consumeStepUpGrant(params: {
   if (!payload.exp || payload.exp < nowSec) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_EXPIRED',
       error: 'Your fresh security verification has expired. Please verify again.',
     };
@@ -360,6 +530,7 @@ export async function consumeStepUpGrant(params: {
   if (payload.uid !== params.userId) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_USER_MISMATCH',
       error: 'Security verification does not belong to the authenticated account.',
     };
@@ -368,6 +539,7 @@ export async function consumeStepUpGrant(params: {
   if (payload.sid !== params.sessionId) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_SESSION_MISMATCH',
       error: 'Security verification is bound to a different session. Please verify again.',
     };
@@ -376,6 +548,7 @@ export async function consumeStepUpGrant(params: {
   if (payload.act !== params.expectedAction) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_ACTION_MISMATCH',
       error: 'Security verification was approved for a different action.',
     };
@@ -388,6 +561,7 @@ export async function consumeStepUpGrant(params: {
   if (payload.tgt !== expectedTargetHash) {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_TARGET_MISMATCH',
       error:
         'Action details changed after verification. Please complete fresh verification for the updated details.',
@@ -397,75 +571,148 @@ export async function consumeStepUpGrant(params: {
   if (params.requireAal2 && payload.aal !== 'aal2') {
     return {
       valid: false,
+      statusCode: 403,
       code: 'STEP_UP_AAL2_REQUIRED',
       error: 'Authenticator-app MFA verification (AAL2) is required for this sensitive action.',
     };
   }
 
-  // Atomic single-use replay prevention (DB first, process memory fallback)
-  pruneConsumedGrantMemory();
-  if (consumedGrantJtis.has(payload.jti)) {
-    return {
-      valid: false,
-      code: 'STEP_UP_REPLAYED',
-      error: 'This security verification has already been used. Please verify again.',
-    };
+  const tokenHash = computeStepUpTokenHash(rawToken);
+
+  if (isIsolatedInMemoryTestMockAllowed() && !params.supabaseClient) {
+    const row = isolatedTestGrants.get(tokenHash);
+    if (!row) {
+      return {
+        valid: false,
+        statusCode: 403,
+        code: 'STEP_UP_INVALID',
+        error: 'Security verification grant was not found. Please verify again.',
+      };
+    }
+    if (row.consumedAtMs !== null) {
+      return {
+        valid: false,
+        statusCode: 403,
+        code: 'STEP_UP_REPLAYED',
+        error: 'This security verification has already been used. Please verify again.',
+      };
+    }
+    if (row.expiresAtMs <= Date.now()) {
+      return {
+        valid: false,
+        statusCode: 403,
+        code: 'STEP_UP_EXPIRED',
+        error: 'Your fresh security verification has expired. Please verify again.',
+      };
+    }
+    row.consumedAtMs = Date.now();
+    return { valid: true, statusCode: 200, aal: row.aal };
   }
 
   try {
     const db = params.supabaseClient || getServiceSupabase();
-    const tokenHash = computeTokenHash(rawToken);
-    const { data: grantRow, error: lookupErr } = await db
-      .from('security_step_up_grants')
-      .select('id, consumed_at, expires_at')
-      .eq('token_hash', tokenHash)
-      .maybeSingle();
+    const { data, error } = await db.rpc('consume_security_step_up_grant', {
+      p_token_hash: tokenHash,
+      p_user_id: params.userId,
+      p_session_id: params.sessionId,
+      p_action: params.expectedAction,
+      p_target_hash: expectedTargetHash,
+      p_require_aal2: Boolean(params.requireAal2),
+    });
 
-    if (!lookupErr && grantRow) {
-      if (grantRow.consumed_at) {
-        return {
-          valid: false,
-          code: 'STEP_UP_REPLAYED',
-          error: 'This security verification has already been used. Please verify again.',
-        };
-      }
-      const { data: updated, error: updateErr } = await db
-        .from('security_step_up_grants')
-        .update({ consumed_at: new Date().toISOString() })
-        .eq('id', grantRow.id)
-        .is('consumed_at', null)
-        .select('id')
-        .maybeSingle();
-
-      if (updateErr || !updated) {
-        return {
-          valid: false,
-          code: 'STEP_UP_REPLAYED',
-          error: 'This security verification has already been used. Please verify again.',
-        };
-      }
+    if (error) {
+      return {
+        valid: false,
+        statusCode: 503,
+        code: 'SECURITY_STORAGE_UNAVAILABLE',
+        error:
+          'Security verification storage is temporarily unavailable. Sensitive actions are paused until security storage is restored.',
+      };
     }
+
+    const row = Array.isArray(data) ? data[0] : data;
+    if (!row || typeof row.consumed !== 'boolean') {
+      return {
+        valid: false,
+        statusCode: 503,
+        code: 'SECURITY_STORAGE_UNAVAILABLE',
+        error: 'Security verification storage returned an unexpected response.',
+      };
+    }
+
+    if (!row.consumed) {
+      const reason = String(row.reason || 'INVALID');
+      if (reason === 'REPLAYED') {
+        return {
+          valid: false,
+          statusCode: 403,
+          code: 'STEP_UP_REPLAYED',
+          error: 'This security verification has already been used. Please verify again.',
+        };
+      }
+      if (reason === 'EXPIRED') {
+        return {
+          valid: false,
+          statusCode: 403,
+          code: 'STEP_UP_EXPIRED',
+          error: 'Your fresh security verification has expired. Please verify again.',
+        };
+      }
+      if (reason === 'AAL2_REQUIRED') {
+        return {
+          valid: false,
+          statusCode: 403,
+          code: 'STEP_UP_AAL2_REQUIRED',
+          error: 'Authenticator-app MFA verification (AAL2) is required for this sensitive action.',
+        };
+      }
+      if (reason === 'TARGET_MISMATCH') {
+        return {
+          valid: false,
+          statusCode: 403,
+          code: 'STEP_UP_TARGET_MISMATCH',
+          error: 'Action details changed after verification. Please verify again.',
+        };
+      }
+      return {
+        valid: false,
+        statusCode: 403,
+        code: 'STEP_UP_INVALID',
+        error: 'Security verification grant is invalid or not registered. Please verify again.',
+      };
+    }
+
+    return {
+      valid: true,
+      statusCode: 200,
+      aal: row.aal === 'aal2' ? 'aal2' : 'aal1_reauth',
+    };
   } catch {
-    // Table may not be migrated yet; in-memory replay map below still prevents replay in-process
+    return {
+      valid: false,
+      statusCode: 503,
+      code: 'SECURITY_STORAGE_UNAVAILABLE',
+      error:
+        'Security verification storage is temporarily unavailable. Sensitive actions are paused until security storage is restored.',
+    };
   }
-
-  consumedGrantJtis.set(payload.jti, payload.exp * 1000 + 60_000);
-
-  return {
-    valid: true,
-    aal: payload.aal,
-  };
 }
 
 /**
- * Verifies the active seller session server-side, returning authoritative MFA status,
- * password configuration state, session ID, and suspension enforcement.
+ * Verifies the active seller session server-side, enforcing:
+ * - Authoritative Supabase Auth session check (`getUser`)
+ * - `app_metadata.sessions_revoked_before` revocation timestamp check
+ * - Email confirmation & vendor suspension checks
+ * - Recovery session isolation (`recovery_session_id`)
+ * - Anti-downgrade MFA latch (`app_metadata.mfa_required`)
+ * - Server-verified AAL2 when MFA is enrolled
  */
 export async function verifySellerSecuritySession(
   request: NextRequest,
   options?: {
     requireAal2IfMfaEnrolled?: boolean;
     allowSuspended?: boolean;
+    allowRecoverySession?: boolean;
     supabaseOverride?: any;
   }
 ): Promise<SellerSecuritySession> {
@@ -513,6 +760,58 @@ export async function verifySellerSecuritySession(
   }
 
   const jwtPayload = decodeJwtPayload(jwtToken);
+  const appMetadata =
+    authUser.app_metadata && typeof authUser.app_metadata === 'object'
+      ? authUser.app_metadata
+      : {};
+  const userMetadata =
+    authUser.user_metadata && typeof authUser.user_metadata === 'object'
+      ? authUser.user_metadata
+      : {};
+
+  const sessionIssuedAt = typeof jwtPayload?.iat === 'number' ? jwtPayload.iat : null;
+  const sessionExpiresAt = typeof jwtPayload?.exp === 'number' ? jwtPayload.exp : null;
+  const sessionId =
+    typeof jwtPayload?.session_id === 'string' && jwtPayload.session_id.trim()
+      ? jwtPayload.session_id.trim()
+      : `uid:${String(authUser.id)}`;
+
+  // Server-enforced session revocation watermark (blocks previously issued JWTs immediately)
+  const sessionsRevokedBefore = Number(appMetadata.sessions_revoked_before || 0);
+  if (
+    sessionsRevokedBefore > 0 &&
+    sessionIssuedAt !== null &&
+    sessionIssuedAt < sessionsRevokedBefore
+  ) {
+    return {
+      authorized: false,
+      statusCode: 401,
+      code: 'SESSION_REVOKED',
+      error: 'Your session was signed out. Please sign in again.',
+    };
+  }
+
+  // Recovery-session isolation: sessions created by verify-recovery-otp are strictly scoped to password reset
+  const recoverySessionId =
+    typeof appMetadata.recovery_session_id === 'string' && appMetadata.recovery_session_id.trim()
+      ? appMetadata.recovery_session_id.trim()
+      : null;
+  const recoveryExpiresMs =
+    typeof appMetadata.recovery_session_expires_at === 'string'
+      ? Date.parse(appMetadata.recovery_session_expires_at)
+      : 0;
+  const isRecoverySession = Boolean(recoverySessionId && sessionId === recoverySessionId);
+  const recoverySessionValid = Boolean(isRecoverySession && recoveryExpiresMs > Date.now());
+
+  if (isRecoverySession && !options?.allowRecoverySession) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'RECOVERY_SESSION_RESTRICTED',
+      error: 'Complete your password reset before accessing seller account or financial operations.',
+    };
+  }
+
   let currentAal: 'aal1' | 'aal2' = jwtPayload?.aal === 'aal2' ? 'aal2' : 'aal1';
 
   const rawFactors = Array.isArray(authUser.factors) ? authUser.factors : [];
@@ -554,7 +853,8 @@ export async function verifySellerSecuritySession(
   }
 
   const mfaEnrolled = verifiedFactors.length > 0 || currentAal === 'aal2';
-  const nextAal: 'aal1' | 'aal2' = mfaEnrolled ? 'aal2' : 'aal1';
+  const mfaRequiredByPolicy = appMetadata.mfa_required === true;
+  const nextAal: 'aal1' | 'aal2' = mfaEnrolled || mfaRequiredByPolicy ? 'aal2' : 'aal1';
 
   const normalizedEmail = String(authUser.email).trim().toLowerCase();
   let vendorInfo: SellerSecuritySession['vendor'] = null;
@@ -588,6 +888,17 @@ export async function verifySellerSecuritySession(
     };
   }
 
+  // Anti-downgrade MFA latch: prevents native GoTrue DELETE /auth/v1/factors/:id from stripping MFA posture
+  if (options?.requireAal2IfMfaEnrolled && mfaRequiredByPolicy && !mfaEnrolled) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'MFA_ENROLLMENT_REQUIRED',
+      error:
+        'Two-factor authentication is required on this account. Re-enroll your authenticator app in Account Security before continuing.',
+    };
+  }
+
   if (options?.requireAal2IfMfaEnrolled && mfaEnrolled && currentAal !== 'aal2') {
     return {
       authorized: false,
@@ -597,24 +908,10 @@ export async function verifySellerSecuritySession(
     };
   }
 
-  const appMetadata =
-    authUser.app_metadata && typeof authUser.app_metadata === 'object'
-      ? authUser.app_metadata
-      : {};
-  const userMetadata =
-    authUser.user_metadata && typeof authUser.user_metadata === 'object'
-      ? authUser.user_metadata
-      : {};
-
   const amrRaw = Array.isArray(jwtPayload?.amr) ? jwtPayload.amr : [];
   const amrMethods = amrRaw
     .map((entry: any) => (typeof entry === 'string' ? entry : entry?.method))
     .filter((m: any): m is string => typeof m === 'string');
-
-  const sessionId =
-    typeof jwtPayload?.session_id === 'string' && jwtPayload.session_id.trim()
-      ? jwtPayload.session_id.trim()
-      : `uid:${String(authUser.id)}`;
 
   const passwordConfigured =
     appMetadata.password_configured === true || amrMethods.includes('password');
@@ -634,13 +931,16 @@ export async function verifySellerSecuritySession(
           ? appMetadata.password_updated_at
           : null,
       mfaEnrolled,
+      mfaRequiredByPolicy,
       verifiedFactors,
       currentAal,
       nextAal,
       sessionId,
-      sessionIssuedAt: typeof jwtPayload?.iat === 'number' ? jwtPayload.iat : null,
-      sessionExpiresAt: typeof jwtPayload?.exp === 'number' ? jwtPayload.exp : null,
+      sessionIssuedAt,
+      sessionExpiresAt,
       amrMethods,
+      isRecoverySession,
+      recoverySessionValid,
     },
     vendor: vendorInfo,
   };

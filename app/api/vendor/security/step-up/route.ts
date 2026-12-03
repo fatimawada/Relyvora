@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import {
+  ADMIN_ONLY_SENSITIVE_ACTIONS,
   ALLOWED_SENSITIVE_ACTIONS,
   type SensitiveActionType,
+  SecurityStorageUnavailableError,
   checkAndMarkTotpReplay,
   issueStepUpGrant,
   verifySellerSecuritySession,
@@ -45,7 +47,7 @@ export async function POST(request: NextRequest) {
     const targetParams =
       body?.targetParams && typeof body.targetParams === 'object' ? body.targetParams : {};
 
-    if (!ALLOWED_SENSITIVE_ACTIONS.has(action)) {
+    if (!ALLOWED_SENSITIVE_ACTIONS.has(action) || ADMIN_ONLY_SENSITIVE_ACTIONS.has(action)) {
       return NextResponse.json(
         { success: false, code: 'INVALID_ACTION', error: 'Unsupported sensitive action.' },
         { status: 400 }
@@ -187,6 +189,18 @@ export async function POST(request: NextRequest) {
         totpCode,
         supabaseClient: adminDb,
       });
+      if (replayCheck.storageUnavailable) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'SECURITY_STORAGE_UNAVAILABLE',
+            error:
+              replayCheck.error ||
+              'Security verification storage is temporarily unavailable. Sensitive actions are paused.',
+          },
+          { status: 503 }
+        );
+      }
       if (replayCheck.replayed) {
         await recordSecurityAuditEvent({
           userId: session.user.id,
@@ -300,7 +314,13 @@ export async function POST(request: NextRequest) {
       ttlSeconds: grant.ttlSeconds,
       aal: verifiedAal,
     });
-  } catch {
+  } catch (err: any) {
+    if (err instanceof SecurityStorageUnavailableError) {
+      return NextResponse.json(
+        { success: false, code: err.code, error: err.message },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(
       { success: false, error: 'Unable to complete fresh security verification right now.' },
       { status: 500 }

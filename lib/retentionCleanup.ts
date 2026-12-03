@@ -27,6 +27,8 @@ export interface RetentionCleanupReport {
   whatsappLogsPurged: number;
   buyerVerificationsPurged: number;
   rateLimitBucketsPruned: number;
+  securityGrantsPruned?: number;
+  totpReplayKeysPruned?: number;
 }
 
 export async function runRetentionCleanup(
@@ -42,6 +44,8 @@ export async function runRetentionCleanup(
   let whatsappLogsPurged = 0;
   let buyerVerificationsPurged = 0;
   let rateLimitBucketsPruned = 0;
+  let securityGrantsPruned = 0;
+  let totpReplayKeysPruned = 0;
 
   try {
     // 1. Scrub expired hashed IP/UA/device fingerprints ONLY on non-held, non-disputed, non-pending-settlement transactions
@@ -218,6 +222,16 @@ export async function runRetentionCleanup(
       .select('key');
     if (rlErr) throw new Error(`Rate limit bucket prune failed: ${rlErr.message}`);
     rateLimitBucketsPruned = Array.isArray(prunedBuckets) ? prunedBuckets.length : 0;
+
+    // 5. Prune expired ephemeral step-up grants & TOTP replay guard rows (preserves immutable security_audit_log)
+    if (typeof supabase.rpc === 'function') {
+      const { data: secCleanup } = await supabase.rpc('cleanup_expired_security_grants');
+      const secRow = Array.isArray(secCleanup) ? secCleanup[0] : secCleanup;
+      if (secRow) {
+        securityGrantsPruned = Number(secRow.step_up_grants_deleted || 0);
+        totpReplayKeysPruned = Number(secRow.totp_replay_keys_deleted || 0);
+      }
+    }
   } catch (err: any) {
     await sendSystemAlert({
       type: 'SYSTEM_FAILURE',
@@ -236,6 +250,8 @@ export async function runRetentionCleanup(
     whatsappLogsPurged,
     buyerVerificationsPurged,
     rateLimitBucketsPruned,
+    securityGrantsPruned,
+    totpReplayKeysPruned,
   });
 
   return {
@@ -247,5 +263,7 @@ export async function runRetentionCleanup(
     whatsappLogsPurged,
     buyerVerificationsPurged,
     rateLimitBucketsPruned,
+    securityGrantsPruned,
+    totpReplayKeysPruned,
   };
 }

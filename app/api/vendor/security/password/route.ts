@@ -21,25 +21,20 @@ type PasswordUpdateMode = 'change' | 'migration_setup' | 'recovery_reset';
  * Authoritative server-side password update for:
  * 1. `change`: Ordinary password change from Account Security (requires action-bound step-up grant).
  * 2. `migration_setup`: One-time password setup for existing OTP-only accounts (requires fresh
- *    authentication and preserves exact Supabase user ID, vendor record, KYC, and orders).
- * 3. `recovery_reset`: Password recovery completion after 6-digit recovery OTP (requires fresh
- *    authentication AND AAL2 if MFA is enrolled so password recovery can never bypass MFA).
+ *    authentication, rejects already-migrated accounts with 409, and preserves exact user/vendor IDs).
+ * 3. `recovery_reset`: Password recovery completion after 6-digit recovery OTP verified via
+ *    `/api/vendor/auth/verify-recovery-otp` (strictly requires server-stamped `recovery_session_id`
+ *    AND AAL2 if MFA is enrolled so password recovery can never bypass MFA and ordinary email OTP
+ *    sessions cannot masquerade as recovery sessions).
+ *
+ * Revokes previously issued sessions via `app_metadata.sessions_revoked_before` and clears the
+ * isolated recovery session marker upon completion.
  */
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
   const userAgent = request.headers.get('user-agent');
 
   try {
-    const session = await verifySellerSecuritySession(request, {
-      requireAal2IfMfaEnrolled: true,
-    });
-    if (!session.authorized || !session.user) {
-      return NextResponse.json(
-        { success: false, code: session.code || 'UNAUTHORIZED', error: session.error },
-        { status: session.statusCode }
-      );
-    }
-
     const body = await request.json().catch(() => null);
     const mode = String(body?.mode || 'change').trim() as PasswordUpdateMode;
     const newPassword = typeof body?.newPassword === 'string' ? body.newPassword : '';
@@ -52,6 +47,17 @@ export async function POST(request: NextRequest) {
       return NextResponse.json(
         { success: false, error: 'Unsupported password update mode.' },
         { status: 400 }
+      );
+    }
+
+    const session = await verifySellerSecuritySession(request, {
+      requireAal2IfMfaEnrolled: true,
+      allowRecoverySession: mode === 'recovery_reset',
+    });
+    if (!session.authorized || !session.user) {
+      return NextResponse.json(
+        { success: false, code: session.code || 'UNAUTHORIZED', error: session.error },
+        { status: session.statusCode }
       );
     }
 
@@ -118,7 +124,7 @@ export async function POST(request: NextRequest) {
         });
         return NextResponse.json(
           { success: false, code: stepUp.code || 'STEP_UP_REQUIRED', error: stepUp.error },
-          { status: 403 }
+          { status: stepUp.statusCode || 403 }
         );
       }
     } else if (mode === 'migration_setup') {
@@ -147,6 +153,27 @@ export async function POST(request: NextRequest) {
         );
       }
     } else if (mode === 'recovery_reset') {
+      // Strictly require a server-stamped, unexpired recovery session (blocks ordinary email OTP sessions!)
+      if (!session.user.isRecoverySession) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'RECOVERY_SESSION_REQUIRED',
+            error: 'Complete 6-digit password recovery verification before resetting your password.',
+          },
+          { status: 403 }
+        );
+      }
+      if (!session.user.recoverySessionValid) {
+        return NextResponse.json(
+          {
+            success: false,
+            code: 'RECOVERY_SESSION_EXPIRED',
+            error: 'Your password recovery verification has expired. Request a new 6-digit recovery code.',
+          },
+          { status: 403 }
+        );
+      }
       const nowSec = Math.floor(Date.now() / 1000);
       if (
         session.user.sessionIssuedAt !== null &&
@@ -164,13 +191,22 @@ export async function POST(request: NextRequest) {
     }
 
     const nowIso = new Date().toISOString();
+    const nowUnixSec = Math.floor(Date.now() / 1000);
+    // For password change/recovery, revoke all tokens issued prior to the current password rotation
+    const nextAppMetadata: Record<string, any> = {
+      ...session.user.appMetadata,
+      password_configured: true,
+      password_updated_at: nowIso,
+      recovery_session_id: null,
+      recovery_session_expires_at: null,
+      ...(mode === 'change' || mode === 'recovery_reset'
+        ? { sessions_revoked_before: nowUnixSec }
+        : {}),
+    };
+
     const { error: updateErr } = await adminDb.auth.admin.updateUserById(session.user.id, {
       password: newPassword,
-      app_metadata: {
-        ...session.user.appMetadata,
-        password_configured: true,
-        password_updated_at: nowIso,
-      },
+      app_metadata: nextAppMetadata,
     });
 
     if (updateErr) {
@@ -180,10 +216,11 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Revoke other active sessions on password change/recovery
+    // Revoke other active sessions on password change/recovery via GoTrue Admin API
     const bearerToken = extractRequestBearerToken(request);
     if (bearerToken && adminDb.auth?.admin?.signOut) {
-      await adminDb.auth.admin.signOut(bearerToken, 'others').catch(() => {});
+      const signOutScope = mode === 'recovery_reset' ? 'global' : 'others';
+      await adminDb.auth.admin.signOut(bearerToken, signOutScope).catch(() => {});
     }
 
     const auditEvent =
@@ -202,7 +239,11 @@ export async function POST(request: NextRequest) {
         status: 'SUCCESS',
         ipAddress: ip,
         userAgent,
-        metadata: { mode, otherSessionsRevoked: Boolean(bearerToken) },
+        metadata: {
+          mode,
+          otherSessionsRevoked: Boolean(bearerToken),
+          revocationWatermarkUpdated: mode === 'change' || mode === 'recovery_reset',
+        },
         supabaseClient: adminDb,
       }),
       sendSecurityNotificationEmail({
@@ -226,6 +267,7 @@ export async function POST(request: NextRequest) {
       success: true,
       passwordConfigured: true,
       passwordUpdatedAt: nowIso,
+      requireFreshSignIn: mode === 'recovery_reset',
     });
   } catch {
     return NextResponse.json(

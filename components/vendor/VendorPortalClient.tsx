@@ -634,25 +634,36 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
       }
       setVerifyingPortalMfa(true);
       try {
-        const factorsRes = await supabase.auth.mfa.listFactors();
-        const verifiedFactor = (factorsRes.data?.totp || []).find((f: any) => f.status === 'verified');
-        if (!verifiedFactor) {
-          setPortalMfaError('No active authenticator factor found. Sign out and sign in again.');
+        const { data: currentSess } = await supabase.auth.getSession();
+        const currentAccessToken = currentSess?.session?.access_token;
+        if (!currentAccessToken) {
+          setPortalMfaError('Your session expired. Sign out and sign in again.');
           return;
         }
-        const chal = await supabase.auth.mfa.challenge({ factorId: verifiedFactor.id });
-        if (chal.error || !chal.data?.id) {
-          setPortalMfaError('Unable to verify authenticator code. Try again.');
-          return;
-        }
-        const ver = await supabase.auth.mfa.verify({
-          factorId: verifiedFactor.id,
-          challengeId: chal.data.id,
-          code: clean,
+        const verRes = await fetch('/api/vendor/security/mfa-verify', {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${currentAccessToken}`,
+          },
+          body: JSON.stringify({
+            totpCode: clean,
+            context: 'portal_aal2_gate',
+          }),
         });
-        if (ver.error) {
-          setPortalMfaError('That authenticator code is invalid or expired. Try the next code.');
+        const verJson = await verRes.json().catch(() => ({}));
+        if (!verRes.ok || !verJson.success) {
+          setPortalMfaError(
+            verJson.error || 'That authenticator code is invalid or expired. Try the next code.'
+          );
           return;
+        }
+        if (verJson.session?.access_token && verJson.session?.refresh_token) {
+          await supabase.auth.setSession({
+            access_token: verJson.session.access_token,
+            refresh_token: verJson.session.refresh_token,
+          });
         }
         setPortalMfaCode('');
         await refreshVendorPortal();

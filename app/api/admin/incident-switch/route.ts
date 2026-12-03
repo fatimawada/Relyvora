@@ -5,6 +5,8 @@ import { getClientIp } from '@/lib/rateLimit';
 import { clearSafetySettingsCache } from '@/lib/safetyLimits';
 import { logAndAlertAdminAction } from '@/lib/adminSafety';
 import { sendSystemAlert } from '@/lib/alerts';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 const ALLOWED_INCIDENT_SWITCHES = new Set([
   'checkout_enabled',
@@ -52,6 +54,47 @@ export async function POST(request: NextRequest) {
     }
 
     const supabase = getServiceSupabase();
+    const clientIp = getClientIp(request);
+
+    // Mandatory fresh AAL2 step-up bound to (settingKey, enabled)
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_incident_switch',
+      expectedTargetParams: {
+        settingKey,
+        enabled: String(rawEnabled),
+      },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_incident_switch', settingKey, reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before toggling platform incident switches.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
     const { error: upsertErr } = await supabase
       .from('system_settings')
@@ -74,7 +117,6 @@ export async function POST(request: NextRequest) {
 
     clearSafetySettingsCache();
 
-    const clientIp = getClientIp(request);
     const alertTitle = `Incident Switch Changed: ${settingKey} = ${rawEnabled ? 'ENABLED' : 'DISABLED'}`;
 
     sendSystemAlert({

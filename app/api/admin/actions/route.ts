@@ -20,6 +20,8 @@ import {
   retryStuckSettlementLegs,
 } from '@/lib/orderLifecycle';
 import { clearSafetySettingsCache } from '@/lib/safetyLimits';
+import { consumeStepUpGrant } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 const EDITABLE_SYSTEM_SETTING_KEYS = new Set([
   'checkout_enabled',
@@ -67,6 +69,46 @@ export async function POST(request: NextRequest) {
     const { action } = body || {};
     const supabase = getServiceSupabase();
     const isLive = isLiveMode();
+
+    // Mandatory fresh AAL2 step-up bound to (action, targetId) for ALL privileged admin actions
+    const adminStepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+    const targetId = String(body?.transactionId || body?.vendorId || body?.key || 'batch');
+    const adminStepUp = await consumeStepUpGrant({
+      token: adminStepUpToken,
+      userId: auth.user.id,
+      sessionId: auth.user.sessionId || `uid:${auth.user.id}`,
+      expectedAction: 'admin_privileged_action',
+      expectedTargetParams: {
+        action: String(action || ''),
+        targetId,
+      },
+      requireAal2: true,
+      supabaseClient: supabase,
+    });
+    if (!adminStepUp.valid) {
+      await recordSecurityAuditEvent({
+        userId: auth.user.id,
+        actorRole: 'ADMIN',
+        eventType: 'STEP_UP_DENIED',
+        status: 'DENIED',
+        ipAddress: clientIp,
+        userAgent: request.headers.get('user-agent'),
+        metadata: { action: 'admin_privileged_action', subAction: String(action || ''), reason: adminStepUp.code },
+        supabaseClient: supabase,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: adminStepUp.code || 'STEP_UP_REQUIRED',
+          error:
+            adminStepUp.error ||
+            'Fresh authenticator-app (AAL2) step-up verification is required before executing privileged admin actions.',
+        },
+        { status: adminStepUp.statusCode || 403 }
+      );
+    }
 
     // 1. Admin Reissue Code (requires reason + identity context)
     if (action === 'reissue_code') {

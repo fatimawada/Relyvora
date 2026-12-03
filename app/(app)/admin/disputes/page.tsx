@@ -230,14 +230,51 @@ export default function AdminDisputesPage() {
     }
   }, [clearHoldTxId]);
 
+  const requestAdminStepUpToken = async (
+    action: string,
+    targetParams: Record<string, unknown>,
+    promptLabel: string
+  ): Promise<string | null> => {
+    const rawCode = window.prompt(
+      `Fresh AAL2 step-up required for ${promptLabel}.\nEnter a fresh 6-digit code from your admin authenticator app:`
+    );
+    if (!rawCode) return null;
+    const totpCode = rawCode.replace(/\D/g, '').trim();
+    if (totpCode.length !== 6) {
+      alert('Enter a valid 6-digit authenticator code.');
+      return null;
+    }
+    const headers = await getAdminHeaders(true);
+    const res = await fetch('/api/admin/security/step-up', {
+      method: 'POST',
+      credentials: 'include',
+      headers,
+      body: JSON.stringify({ action, targetParams, totpCode }),
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || !json.stepUpToken) {
+      alert(json.error || 'Fresh authenticator step-up verification failed.');
+      return null;
+    }
+    return String(json.stepUpToken);
+  };
+
   const callAdminAction = async (payload: Record<string, unknown>) => {
     setActionBusy(true);
     try {
+      const targetId = String(payload.transactionId || payload.vendorId || payload.key || 'batch');
+      const stepUpToken = await requestAdminStepUpToken(
+        'admin_privileged_action',
+        { action: String(payload.action || ''), targetId },
+        `admin action (${String(payload.action || '')})`
+      );
+      if (!stepUpToken) return null;
+
       const headers = await getAdminHeaders(true);
       const res = await fetch('/api/admin/actions', {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: { ...headers, 'x-relyvora-step-up': stepUpToken },
         body: JSON.stringify(payload),
       });
       const json = await res.json();
@@ -281,11 +318,18 @@ export default function AdminDisputesPage() {
   const handleToggleSwitch = async (key: keyof IncidentSwitchesState, nextValue: boolean) => {
     setIsTogglingSwitch(key);
     try {
+      const stepUpToken = await requestAdminStepUpToken(
+        'admin_incident_switch',
+        { settingKey: key, enabled: String(nextValue) },
+        `incident switch ${key} -> ${nextValue ? 'ENABLED' : 'DISABLED'}`
+      );
+      if (!stepUpToken) return;
+
       const headers = await getAdminHeaders(true);
       const res = await fetch('/api/admin/incident-switch', {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: { ...headers, 'x-relyvora-step-up': stepUpToken },
         body: JSON.stringify({
           settingKey: key,
           enabled: nextValue,
@@ -324,11 +368,18 @@ export default function AdminDisputesPage() {
     setIsClearingHold(true);
     setClearHoldError(null);
     try {
+      const stepUpToken = await requestAdminStepUpToken(
+        'admin_risk_flag_clear',
+        { transactionId: clearHoldTxId, unblock: String(Boolean(clearHoldBlocked)) },
+        `clearing fraud review hold (${clearHoldTxId.slice(0, 8)})`
+      );
+      if (!stepUpToken) return;
+
       const headers = await getAdminHeaders(true);
       const res = await fetch('/api/admin/risk-flags/clear', {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: { ...headers, 'x-relyvora-step-up': stepUpToken },
         body: JSON.stringify({
           transactionId: clearHoldTxId,
           reason: clearHoldReason.trim(),
@@ -470,11 +521,18 @@ export default function AdminDisputesPage() {
     setSuccessMessage(null);
     setTypedConfirmError(null);
     try {
+      const stepUpToken = await requestAdminStepUpToken(
+        'admin_dispute_resolve',
+        { transactionId: selectedTx.id, scenarioId: String(selectedScenario.id) },
+        `dispute settlement (${selectedTx.id.slice(0, 8)}, Scenario ${selectedScenario.id})`
+      );
+      if (!stepUpToken) return;
+
       const headers = await getAdminHeaders(true);
       const res = await fetch('/api/admin/disputes/resolve', {
         method: 'POST',
         credentials: 'include',
-        headers,
+        headers: { ...headers, 'x-relyvora-step-up': stepUpToken },
         body: JSON.stringify({
           transactionId: selectedTx.id,
           scenarioId: selectedScenario.id,

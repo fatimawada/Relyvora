@@ -289,37 +289,54 @@ export function SellerAuthScreen({
 
     setIsBusy(true);
     try {
-      let targetFactorId = mfaFactorId;
-      if (!targetFactorId) {
-        const factorsRes = await supabase.auth.mfa.listFactors();
-        const verified = (factorsRes.data?.totp || []).filter((f: any) => f.status === 'verified');
-        targetFactorId = verified[0]?.id || null;
-      }
-      if (!targetFactorId) {
-        setErrorMsg('No active authenticator factor found. Sign in again.');
+      const { data: currentSess } = await supabase.auth.getSession();
+      const currentAccessToken = currentSess?.session?.access_token;
+      if (!currentAccessToken) {
+        setErrorMsg('Your session expired. Sign in again.');
         return;
       }
 
-      const challengeRes = await supabase.auth.mfa.challenge({ factorId: targetFactorId });
-      if (challengeRes.error || !challengeRes.data?.id) {
-        setErrorMsg('Could not start authenticator verification. Please try again.');
-        return;
-      }
-
-      const verifyRes = await supabase.auth.mfa.verify({
-        factorId: targetFactorId,
-        challengeId: challengeRes.data.id,
-        code: cleanCode,
+      const verifyRes = await fetch('/api/vendor/security/mfa-verify', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${currentAccessToken}`,
+        },
+        body: JSON.stringify({
+          totpCode: cleanCode,
+          factorId: mfaFactorId || undefined,
+          context:
+            pendingPostMfaAction === 'set_recovery_password'
+              ? 'recovery_mfa_challenge'
+              : pendingPostMfaAction === 'set_migration_password'
+                ? 'migration_mfa_challenge'
+                : 'sign_in_mfa',
+        }),
       });
+      const verifyJson = await verifyRes.json().catch(() => ({}));
 
-      if (verifyRes.error) {
-        setErrorMsg('That authenticator code is invalid or expired. Enter the current 6-digit code.');
+      if (!verifyRes.ok || !verifyJson.success) {
+        setErrorMsg(
+          verifyJson.error ||
+            'That authenticator code is invalid or expired. Enter the current 6-digit code.'
+        );
         return;
+      }
+
+      let accessToken = currentAccessToken;
+      if (verifyJson.session?.access_token && verifyJson.session?.refresh_token) {
+        await supabase.auth.setSession({
+          access_token: verifyJson.session.access_token,
+          refresh_token: verifyJson.session.refresh_token,
+        });
+        accessToken = verifyJson.session.access_token;
+      } else {
+        const { data: refreshed } = await supabase.auth.getSession();
+        accessToken = refreshed?.session?.access_token || currentAccessToken;
       }
 
       setTotpCode('');
-      const { data: sessionData } = await supabase.auth.getSession();
-      const accessToken = sessionData?.session?.access_token;
 
       if (pendingPostMfaAction === 'set_recovery_password') {
         setMode('forgot_password');
@@ -407,19 +424,29 @@ export function SellerAuthScreen({
     setIsBusy(true);
     try {
       const targetEmail = email.trim().toLowerCase();
-      const res = await supabase.auth.verifyOtp({
-        email: targetEmail,
-        token: cleanCode,
-        type: 'recovery',
+      const res = await fetch('/api/vendor/auth/verify-recovery-otp', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          email: targetEmail,
+          token: cleanCode,
+        }),
       });
+      const json = await res.json().catch(() => ({}));
 
-      if (res.error || !res.data?.session?.access_token) {
-        setErrorMsg(formatOtpVerifyError());
+      if (!res.ok || !json.success || !json.session?.access_token || !json.session?.refresh_token) {
+        setErrorMsg(json.error || formatOtpVerifyError());
         return;
       }
 
+      await supabase.auth.setSession({
+        access_token: json.session.access_token,
+        refresh_token: json.session.refresh_token,
+      });
+
       setEmailOtpCode('');
-      await checkMfaRequirementOrProceed(res.data.session.access_token, 'set_recovery_password');
+      await checkMfaRequirementOrProceed(json.session.access_token, 'set_recovery_password');
     } catch {
       setErrorMsg(formatOtpVerifyError());
     } finally {
@@ -582,6 +609,14 @@ export function SellerAuthScreen({
 
       setNewPassword('');
       setConfirmNewPassword('');
+      if (json.requireFreshSignIn) {
+        await supabase.auth.signOut().catch(() => {});
+        setMode('password');
+        setSubPhase('email');
+        setPassword('');
+        setNoticeMsg('Your password has been updated and previous sessions were signed out. Sign in with your new password.');
+        return;
+      }
       await completeSignInRouting(accessToken);
     } catch {
       setErrorMsg('Network error while saving your password. Please try again.');

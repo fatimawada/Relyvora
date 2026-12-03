@@ -4,6 +4,8 @@ import { consumeStepUpGrant, verifySellerSecuritySession } from '@/lib/stepUpAut
 import { extractRequestBearerToken, createRequestSsrClient } from '@/lib/vendorAuth';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
+import { isLiveMode } from '@/lib/paymentsMode';
+import { isLiveLaunchReady } from '@/lib/launchGates';
 import {
   recordSecurityAuditEvent,
   sendSecurityNotificationEmail,
@@ -47,6 +49,18 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Stamp server-only anti-downgrade latch (`app_metadata.mfa_required = true`) so direct native
+      // Supabase `DELETE /auth/v1/factors/:id` calls can never downgrade this seller's MFA requirement.
+      await adminDb.auth.admin
+        .updateUserById(session.user.id, {
+          app_metadata: {
+            ...session.user.appMetadata,
+            mfa_required: true,
+            mfa_enrolled_at: new Date().toISOString(),
+          },
+        })
+        .catch(() => {});
+
       await Promise.all([
         recordSecurityAuditEvent({
           userId: session.user.id,
@@ -56,7 +70,7 @@ export async function POST(request: NextRequest) {
           status: 'SUCCESS',
           ipAddress: ip,
           userAgent,
-          metadata: { factorCount: session.user.verifiedFactors.length },
+          metadata: { factorCount: session.user.verifiedFactors.length, mfaRequiredLatched: true },
           supabaseClient: adminDb,
         }),
         sendSecurityNotificationEmail({
@@ -68,14 +82,15 @@ export async function POST(request: NextRequest) {
         }),
       ]);
 
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, mfaRequiredLatched: true });
     }
 
-    if (action === 'remove_factor') {
+    if (action === 'remove_factor' || action === 'replace_factor') {
       const factorId = String(body?.factorId || '').trim();
       const stepUpToken =
         request.headers.get('x-relyvora-step-up') ||
         (typeof body?.stepUpToken === 'string' ? body.stepUpToken : null);
+      const expectedStepUpAction = action === 'replace_factor' ? 'mfa_replace' : 'mfa_remove';
 
       if (!factorId) {
         return NextResponse.json(
@@ -88,7 +103,7 @@ export async function POST(request: NextRequest) {
         token: stepUpToken,
         userId: session.user.id,
         sessionId: session.user.sessionId,
-        expectedAction: 'mfa_remove',
+        expectedAction: expectedStepUpAction,
         expectedTargetParams: { factorId },
         requireAal2: true,
         supabaseClient: adminDb,
@@ -103,12 +118,12 @@ export async function POST(request: NextRequest) {
           status: 'DENIED',
           ipAddress: ip,
           userAgent,
-          metadata: { action: 'mfa_remove', reason: stepUp.code },
+          metadata: { action: expectedStepUpAction, reason: stepUp.code },
           supabaseClient: adminDb,
         });
         return NextResponse.json(
           { success: false, code: stepUp.code || 'STEP_UP_REQUIRED', error: stepUp.error },
-          { status: 403 }
+          { status: stepUp.statusCode || 403 }
         );
       }
 
@@ -130,6 +145,21 @@ export async function POST(request: NextRequest) {
         );
       }
 
+      // Preserve `mfa_required = true` latch in live mode or when replacing an authenticator
+      // so financial operations remain gated until a replacement authenticator is enrolled.
+      const keepMfaRequired =
+        action === 'replace_factor' || isLiveMode() || isLiveLaunchReady();
+      if (!keepMfaRequired && session.user.verifiedFactors.length <= 1) {
+        await adminDb.auth.admin
+          .updateUserById(session.user.id, {
+            app_metadata: {
+              ...session.user.appMetadata,
+              mfa_required: false,
+            },
+          })
+          .catch(() => {});
+      }
+
       await Promise.all([
         recordSecurityAuditEvent({
           userId: session.user.id,
@@ -139,7 +169,11 @@ export async function POST(request: NextRequest) {
           status: 'SUCCESS',
           ipAddress: ip,
           userAgent,
-          metadata: { factorIdPrefix: factorId.slice(0, 8) },
+          metadata: {
+            factorIdPrefix: factorId.slice(0, 8),
+            mode: action,
+            mfaRequiredRetained: keepMfaRequired,
+          },
           supabaseClient: adminDb,
         }),
         sendSecurityNotificationEmail({
@@ -151,7 +185,7 @@ export async function POST(request: NextRequest) {
         }),
       ]);
 
-      return NextResponse.json({ success: true });
+      return NextResponse.json({ success: true, mfaRequiredRetained: keepMfaRequired });
     }
 
     if (action === 'request_recovery') {

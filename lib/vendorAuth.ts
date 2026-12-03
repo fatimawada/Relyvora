@@ -2,7 +2,12 @@
  * Server-Side Supabase SSR Session & Vendor Onboarding Authentication Helpers
  *
  * Reads authenticated user sessions strictly via @supabase/ssr cookies or verified Bearer JWT,
- * requiring email confirmation before granting access.
+ * enforcing:
+ * - Email confirmation
+ * - `app_metadata.sessions_revoked_before` revocation watermark
+ * - Recovery-session isolation (`app_metadata.recovery_session_id` blocked from vendor/financial endpoints)
+ * - `app_metadata.mfa_required` anti-downgrade latch (blocks native GoTrue factor-deletion bypass)
+ * - Mandatory AAL2 whenever TOTP MFA is enrolled
  */
 
 import { NextRequest } from 'next/server';
@@ -14,9 +19,12 @@ const DEFAULT_SUPABASE_ANON_KEY =
 
 export type VendorAuthErrorCode =
   | 'UNAUTHORIZED'
+  | 'SESSION_REVOKED'
   | 'EMAIL_NOT_CONFIRMED'
   | 'EMAIL_MISMATCH'
   | 'VENDOR_NOT_ALLOWLISTED'
+  | 'RECOVERY_SESSION_RESTRICTED'
+  | 'MFA_ENROLLMENT_REQUIRED'
   | 'MFA_AAL2_REQUIRED';
 
 export interface VendorSessionResult {
@@ -29,7 +37,9 @@ export interface VendorSessionResult {
     email: string;
     email_confirmed_at: string;
     mfaEnrolled?: boolean;
+    mfaRequiredByPolicy?: boolean;
     aal?: 'aal1' | 'aal2';
+    sessionId?: string;
   };
 }
 
@@ -69,8 +79,21 @@ export function extractRequestBearerToken(request: NextRequest): string | null {
   return null;
 }
 
+function decodeJwtPayloadSafe(token?: string | null): Record<string, any> | null {
+  if (!token || typeof token !== 'string') return null;
+  const parts = token.split('.');
+  if (parts.length !== 3) return null;
+  try {
+    const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
- * Verifies an authenticated, email-confirmed Supabase user for vendor onboarding.
+ * Verifies an authenticated, email-confirmed Supabase user for vendor operations.
  */
 export async function verifyVendorOnboardingSession(
   request: NextRequest,
@@ -109,13 +132,6 @@ export async function verifyVendorOnboardingSession(
     };
   }
 
-  // Enforce AAL2 whenever verified TOTP MFA is enrolled (blocks password or legacy OTP AAL1 bypass!)
-  const verifiedTotpFactors = Array.isArray(user.factors)
-    ? user.factors.filter((f: any) => f.factor_type === 'totp' && f.status === 'verified')
-    : [];
-  let mfaEnrolled = verifiedTotpFactors.length > 0;
-  let currentAal: 'aal1' | 'aal2' = 'aal1';
-
   let jwtToken = bearerToken;
   if (!jwtToken && ssrClient.auth?.getSession) {
     try {
@@ -125,21 +141,57 @@ export async function verifyVendorOnboardingSession(
       jwtToken = null;
     }
   }
-  if (jwtToken && typeof jwtToken === 'string') {
-    const parts = jwtToken.split('.');
-    if (parts.length === 3) {
-      try {
-        const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
-        const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
-        if (payload?.aal === 'aal2') {
-          currentAal = 'aal2';
-          mfaEnrolled = true;
-        }
-      } catch {
-        // ignore malformed token payload
-      }
-    }
+
+  const payload = decodeJwtPayloadSafe(jwtToken);
+  const appMetadata =
+    user.app_metadata && typeof user.app_metadata === 'object' ? user.app_metadata : {};
+  const sessionId =
+    typeof payload?.session_id === 'string' && payload.session_id.trim()
+      ? payload.session_id.trim()
+      : `uid:${String(user.id)}`;
+  const sessionIssuedAt = typeof payload?.iat === 'number' ? payload.iat : null;
+
+  // 1. Server-enforced global session revocation check
+  const sessionsRevokedBefore = Number(appMetadata.sessions_revoked_before || 0);
+  if (
+    sessionsRevokedBefore > 0 &&
+    sessionIssuedAt !== null &&
+    sessionIssuedAt < sessionsRevokedBefore
+  ) {
+    return {
+      authorized: false,
+      statusCode: 401,
+      code: 'SESSION_REVOKED',
+      error: 'This session has been signed out. Please sign in again.',
+    };
   }
+
+  // 2. Recovery-session isolation: password recovery OTP sessions CANNOT access vendor/financial endpoints
+  const recoverySessionId =
+    typeof appMetadata.recovery_session_id === 'string' && appMetadata.recovery_session_id.trim()
+      ? appMetadata.recovery_session_id.trim()
+      : null;
+  if (recoverySessionId && sessionId === recoverySessionId) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'RECOVERY_SESSION_RESTRICTED',
+      error: 'Complete your password reset before accessing seller account or financial operations.',
+    };
+  }
+
+  // 3. Enforce AAL2 whenever verified TOTP MFA is enrolled OR anti-downgrade latch is set
+  const verifiedTotpFactors = Array.isArray(user.factors)
+    ? user.factors.filter((f: any) => f.factor_type === 'totp' && f.status === 'verified')
+    : [];
+  let mfaEnrolled = verifiedTotpFactors.length > 0;
+  let currentAal: 'aal1' | 'aal2' = 'aal1';
+
+  if (payload?.aal === 'aal2') {
+    currentAal = 'aal2';
+    mfaEnrolled = true;
+  }
+
   if (ssrClient.auth?.mfa?.getAuthenticatorAssuranceLevel) {
     try {
       const aalRes = await ssrClient.auth.mfa.getAuthenticatorAssuranceLevel();
@@ -152,6 +204,17 @@ export async function verifyVendorOnboardingSession(
     } catch {
       // ignore
     }
+  }
+
+  const mfaRequiredByPolicy = appMetadata.mfa_required === true;
+  if (mfaRequiredByPolicy && !mfaEnrolled) {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'MFA_ENROLLMENT_REQUIRED',
+      error:
+        'Two-factor authentication is required on this account. Re-enroll your authenticator app in Account Security before continuing.',
+    };
   }
 
   if (mfaEnrolled && currentAal !== 'aal2') {
@@ -171,7 +234,9 @@ export async function verifyVendorOnboardingSession(
       email: String(user.email).trim().toLowerCase(),
       email_confirmed_at: String(user.email_confirmed_at),
       mfaEnrolled,
+      mfaRequiredByPolicy,
       aal: currentAal,
+      sessionId,
     },
   };
 }

@@ -9,7 +9,9 @@ import { recordSecurityAuditEvent } from '@/lib/securityAudit';
  * POST /api/vendor/security/sessions
  *
  * Revokes other sessions (`scope: 'others'`) or all sessions (`scope: 'global'`)
- * for the authenticated seller via Supabase Auth admin signOut and records an audit event.
+ * for the authenticated seller via Supabase Auth admin signOut AND stamps
+ * `app_metadata.sessions_revoked_before` for global revocation so previously
+ * issued access tokens fail closed immediately across all endpoints.
  */
 export async function POST(request: NextRequest) {
   const ip = getClientIp(request);
@@ -32,6 +34,20 @@ export async function POST(request: NextRequest) {
     const bearerToken = extractRequestBearerToken(request);
     const adminDb = getServiceSupabase();
 
+    if (scope === 'global') {
+      const revokedAtSec = Math.floor(Date.now() / 1000) + 1;
+      await adminDb.auth.admin
+        .updateUserById(session.user.id, {
+          app_metadata: {
+            ...session.user.appMetadata,
+            sessions_revoked_before: revokedAtSec,
+            recovery_session_id: null,
+            recovery_session_expires_at: null,
+          },
+        })
+        .catch(() => {});
+    }
+
     if (bearerToken && adminDb.auth?.admin?.signOut) {
       await adminDb.auth.admin.signOut(bearerToken, scope).catch(() => {});
     }
@@ -44,7 +60,7 @@ export async function POST(request: NextRequest) {
       status: 'SUCCESS',
       ipAddress: ip,
       userAgent,
-      metadata: { scope },
+      metadata: { scope, watermarkStamped: scope === 'global' },
       supabaseClient: adminDb,
     });
 

@@ -191,12 +191,12 @@ async function main() {
     FROM pg_class c
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
-      AND c.relname IN ('security_step_up_grants', 'security_audit_log')
+      AND c.relname IN ('security_step_up_grants', 'security_totp_replay_guard', 'security_audit_log')
     ORDER BY c.relname;
   `);
 
   assert(
-    rlsCheck.rows.length === 2 &&
+    rlsCheck.rows.length === 3 &&
       rlsCheck.rows.every(
         (r) =>
           r.relrowsecurity === true &&
@@ -205,7 +205,7 @@ async function main() {
           r.auth_sel === false &&
           r.svc_sel === true
       ),
-    'PGlite verifies FORCE RLS and service_role-only grants on security_step_up_grants & security_audit_log (anon/authenticated denied)'
+    'PGlite verifies FORCE RLS and service_role-only grants on security_step_up_grants, security_totp_replay_guard & security_audit_log (anon/authenticated denied)'
   );
 
   await pglite.exec(`
@@ -242,57 +242,106 @@ async function main() {
   );
 
   // -------------------------------------------------------------------------
-  // 3. ACTION-BOUND STEP-UP TOKEN VERIFICATION, PARAMETER BINDING & REPLAY
+  // 3. ACTION-BOUND STEP-UP TOKEN VERIFICATION, PARAMETER BINDING & REPLAY (REAL PGLITE RPCs)
   // -------------------------------------------------------------------------
   console.log('\n--- 3. ACTION-BOUND STEP-UP GRANTS, TARGET BINDING & REPLAY PROTECTION ---');
+  const pgliteAdapter: any = {
+    from(table: string) {
+      return {
+        async insert(row: Record<string, any>) {
+          if (table === 'security_step_up_grants') {
+            await pglite.query(
+              `INSERT INTO public.security_step_up_grants (token_hash, user_id, session_id, action, target_hash, aal, expires_at)
+               VALUES ($1, $2::uuid, $3, $4, $5, $6, $7::timestamptz)`,
+              [row.token_hash, row.user_id, row.session_id, row.action, row.target_hash, row.aal, row.expires_at]
+            );
+          }
+          return { data: [row], error: null };
+        },
+      };
+    },
+    async rpc(fn: string, args: Record<string, any>) {
+      if (fn === 'consume_security_step_up_grant') {
+        const res = await pglite.query(
+          `SELECT * FROM public.consume_security_step_up_grant($1, $2::uuid, $3, $4, $5, $6)`,
+          [
+            args.p_token_hash,
+            args.p_user_id,
+            args.p_session_id,
+            args.p_action,
+            args.p_target_hash,
+            Boolean(args.p_require_aal2),
+          ]
+        );
+        return { data: res.rows, error: null };
+      }
+      if (fn === 'consume_totp_replay_key') {
+        const res = await pglite.query(
+          `SELECT * FROM public.consume_totp_replay_key($1, $2::uuid, $3, $4)`,
+          [args.p_replay_key, args.p_user_id, args.p_factor_id, args.p_ttl_seconds ?? 90]
+        );
+        return { data: res.rows, error: null };
+      }
+      return { data: null, error: { message: `Unknown RPC ${fn}` } };
+    },
+  };
+
+  const uidA = '11111111-1111-4111-8111-111111111111';
+  const uidB = '22222222-2222-4222-8222-222222222222';
   const grant = await issueStepUpGrant({
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     action: 'settlement_bank_change',
     targetParams: { bankCode: '058', accountNumber: '0123456780' },
     aal: 'aal2',
     ttlSeconds: 300,
+    supabaseClient: pgliteAdapter,
   });
 
   const wrongUserRes = await consumeStepUpGrant({
     token: grant.token,
-    userId: 'user-bbb',
+    userId: uidB,
     sessionId: 'sess-111',
     expectedAction: 'settlement_bank_change',
     expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
   const wrongSessionRes = await consumeStepUpGrant({
     token: grant.token,
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-222',
     expectedAction: 'settlement_bank_change',
     expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
   const wrongTargetRes = await consumeStepUpGrant({
     token: grant.token,
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     expectedAction: 'settlement_bank_change',
     expectedTargetParams: { bankCode: '058', accountNumber: '9999999999' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
   const validConsumeRes = await consumeStepUpGrant({
     token: grant.token,
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     expectedAction: 'settlement_bank_change',
     expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
   const replayConsumeRes = await consumeStepUpGrant({
     token: grant.token,
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     expectedAction: 'settlement_bank_change',
     expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
 
   assert(
@@ -301,24 +350,26 @@ async function main() {
       wrongTargetRes.code === 'STEP_UP_TARGET_MISMATCH' &&
       validConsumeRes.valid === true &&
       replayConsumeRes.code === 'STEP_UP_REPLAYED',
-    'Step-up grant enforces user, session, and destination parameter binding, succeeds once, and strictly rejects replay'
+    'Step-up grant enforces user, session, and destination parameter binding via atomic PGlite RPC, succeeds once, and strictly rejects replay'
   );
 
   const aal1Grant = await issueStepUpGrant({
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     action: 'mfa_remove',
     targetParams: { factorId: 'fac-1' },
     aal: 'aal1_reauth',
     ttlSeconds: 300,
+    supabaseClient: pgliteAdapter,
   });
   const aal2RequiredRes = await consumeStepUpGrant({
     token: aal1Grant.token,
-    userId: 'user-aaa',
+    userId: uidA,
     sessionId: 'sess-111',
     expectedAction: 'mfa_remove',
     expectedTargetParams: { factorId: 'fac-1' },
     requireAal2: true,
+    supabaseClient: pgliteAdapter,
   });
   assert(
     aal2RequiredRes.code === 'STEP_UP_AAL2_REQUIRED',
@@ -435,12 +486,50 @@ async function main() {
       token: genRec.email_otp,
       type: 'recovery',
     });
+    const recAccessToken = recVerify.data?.session?.access_token!;
+    const recJwtPayload = JSON.parse(
+      Buffer.from(recAccessToken.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+    );
+    // Unstamped session MUST be blocked from calling mode='recovery_reset' (blocks ordinary OTP misuse)
+    const unstampedRecBlocked = await passwordPost(
+      new NextRequest('http://localhost:3000/api/vendor/security/password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${recAccessToken}`,
+        },
+        body: JSON.stringify({
+          mode: 'recovery_reset',
+          newPassword: recoveredPassphrase,
+          confirmPassword: recoveredPassphrase,
+        }),
+      })
+    );
+    // Stamp server-side recovery_session_id (as /api/vendor/auth/verify-recovery-otp does)
+    await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${testUserId}`, {
+      method: 'PUT',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        app_metadata: {
+          password_configured: true,
+          recovery_session_id: recJwtPayload.session_id,
+          recovery_session_expires_at: new Date(Date.now() + 600_000).toISOString(),
+        },
+      }),
+    });
+    // Isolated recovery session MUST be blocked from seller financial endpoints!
+    const recFinancialBlocked = await verifyVendorOnboardingSession(
+      new NextRequest('http://localhost:3000/api/escrow/create-link', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${recAccessToken}` },
+      })
+    );
     const recResetRes = await passwordPost(
       new NextRequest('http://localhost:3000/api/vendor/security/password', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
-          Authorization: `Bearer ${recVerify.data?.session?.access_token}`,
+          Authorization: `Bearer ${recAccessToken}`,
         },
         body: JSON.stringify({
           mode: 'recovery_reset',
@@ -453,10 +542,13 @@ async function main() {
     assert(
       !recVerify.error &&
         Boolean(recReplay.error) &&
+        unstampedRecBlocked.status === 403 &&
+        recFinancialBlocked.statusCode === 403 &&
+        recFinancialBlocked.code === 'RECOVERY_SESSION_RESTRICTED' &&
         recResetRes.status === 200 &&
         recResetJson.success === true &&
         recVerify.data?.user?.id === testUserId,
-      'Password recovery verifies type=recovery OTP, blocks replay, and completes server-validated password reset preserving exact user.id'
+      'Password recovery isolates recovery session from financial writes (403 RECOVERY_SESSION_RESTRICTED), blocks unstamped OTP sessions, blocks OTP replay, and completes password reset preserving exact user.id'
     );
 
     // 4d. Live TOTP MFA Enrollment, Wrong TOTP Reject, Valid TOTP Upgrade to AAL2, and AAL1 Bypass Blocking!
@@ -512,10 +604,10 @@ async function main() {
         'Valid 6-digit TOTP verifies and upgrades session to AAL2'
       );
 
-      // Test server-side TOTP replay protection via POST /api/vendor/security/step-up
-      // (Closes Supabase GoTrue's native 30-second window reuse gap!)
+      // Verify fail-closed behavior on unmigrated Staging (503 SECURITY_STORAGE_UNAVAILABLE — NO in-memory fallback!)
+      // AND verify real atomic cross-instance TOTP replay protection via PGlite RPC `consume_totp_replay_key`!
       const aal2Jwt = (await mfaClient.auth.getSession()).data.session?.access_token!;
-      const stepUp1 = await stepUpPost(
+      const stepUpUnmigrated = await stepUpPost(
         new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
           method: 'POST',
           headers: {
@@ -531,28 +623,11 @@ async function main() {
           }),
         })
       );
-      const stepUpReplay = await stepUpPost(
-        new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            Authorization: `Bearer ${aal2Jwt}`,
-          },
-          body: JSON.stringify({
-            action: 'password_change',
-            targetParams: { scope: 'self_password' },
-            method: 'totp',
-            totpCode: validTotp,
-            factorId,
-          }),
-        })
-      );
-      const stepUpReplayJson = await stepUpReplay.json();
+      const stepUpUnmigratedJson = await stepUpUnmigrated.json();
       assert(
-        stepUp1.status === 200 &&
-          stepUpReplay.status === 403 &&
-          stepUpReplayJson.code === 'TOTP_REPLAYED',
-        'Server step-up verification accepts fresh TOTP code once (200) and strictly rejects same-window TOTP replay (403 TOTP_REPLAYED)'
+        stepUpUnmigrated.status === 503 &&
+          stepUpUnmigratedJson.code === 'SECURITY_STORAGE_UNAVAILABLE',
+        `Step-up endpoint fails closed (HTTP ${stepUpUnmigrated.status}, code=${stepUpUnmigratedJson.code}) when durable security tables are not yet migrated on Staging (zero silent in-memory fallback)`
       );
 
       // Now test AAL1 bypass blocking (fresh legacy OTP sign-in while MFA is enrolled yields AAL1!)

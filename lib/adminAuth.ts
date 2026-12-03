@@ -18,6 +18,7 @@ import { getAdminSafetyConfigServer } from './safetyLimits';
 
 export type AdminAuthErrorCode =
   | 'UNAUTHORIZED'
+  | 'SESSION_REVOKED'
   | 'EMAIL_NOT_CONFIRMED'
   | 'ADMIN_ROLE_REQUIRED'
   | 'ALLOWLIST_REQUIRED'
@@ -35,6 +36,7 @@ export interface AdminAuthResult {
     id: string;
     email: string;
     aal?: string;
+    sessionId?: string;
   };
   error?: string;
   statusCode: number;
@@ -246,7 +248,7 @@ export async function verifyAdminSession(
     };
   }
 
-  // 7. Short Admin Session Freshness Enforcement (configurable session_max_age_minutes)
+  // 7. Short Admin Session Freshness & Revocation Enforcement (configurable session_max_age_minutes)
   let sessionJwtPayload = decodeJwtPayload(jwtToken);
   if (!sessionJwtPayload && ssrClient.auth?.getSession) {
     try {
@@ -256,12 +258,39 @@ export async function verifyAdminSession(
       // ignore session lookup failure
     }
   }
+  const adminSessionId =
+    typeof sessionJwtPayload?.session_id === 'string' && sessionJwtPayload.session_id.trim()
+      ? sessionJwtPayload.session_id.trim()
+      : `uid:${userId}`;
   const issuedAtSec =
     typeof (user as any).session_issued_at === 'number'
       ? (user as any).session_issued_at
       : typeof sessionJwtPayload?.iat === 'number'
         ? sessionJwtPayload.iat
         : undefined;
+
+  const revokedBeforeSec = Number(user.app_metadata?.sessions_revoked_before || 0);
+  if (
+    revokedBeforeSec > 0 &&
+    typeof issuedAtSec === 'number' &&
+    Number.isFinite(issuedAtSec) &&
+    issuedAtSec < revokedBeforeSec
+  ) {
+    return {
+      authorized: false,
+      statusCode: 401,
+      code: 'SESSION_REVOKED',
+      aal: aalLevel,
+      mfaEnrolled,
+      user: {
+        id: userId,
+        email: userEmail,
+        aal: aalLevel,
+        sessionId: adminSessionId,
+      },
+      error: 'Admin session was revoked. Please sign in and verify MFA again.',
+    };
+  }
 
   if (typeof issuedAtSec === 'number' && Number.isFinite(issuedAtSec)) {
     const adminSafety = await getAdminSafetyConfigServer();
@@ -278,6 +307,7 @@ export async function verifyAdminSession(
           id: userId,
           email: userEmail,
           aal: aalLevel,
+          sessionId: adminSessionId,
         },
         error: `Admin session exceeded the ${adminSafety.session_max_age_minutes}-minute maximum age. Please re-authenticate and verify MFA.`,
       };
@@ -293,6 +323,7 @@ export async function verifyAdminSession(
       id: userId,
       email: userEmail,
       aal: aalLevel,
+      sessionId: adminSessionId,
     },
   };
 }

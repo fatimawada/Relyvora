@@ -44,18 +44,59 @@ export async function GET(request: NextRequest) {
       });
     }
 
+    const appMeta =
+      authUser.app_metadata && typeof authUser.app_metadata === 'object'
+        ? (authUser.app_metadata as Record<string, any>)
+        : {};
+    let activeJwt = bearerToken;
+    if (!activeJwt && ssrClient.auth?.getSession) {
+      try {
+        const sessRes = await ssrClient.auth.getSession();
+        activeJwt = sessRes?.data?.session?.access_token || null;
+      } catch {
+        activeJwt = null;
+      }
+    }
+    const jwtPayload = decodeJwtPayload(activeJwt);
+    const activeSessionId =
+      typeof jwtPayload?.session_id === 'string' && jwtPayload.session_id.trim()
+        ? jwtPayload.session_id.trim()
+        : `uid:${String(authUser.id)}`;
+    const sessionsRevokedBefore = Number(appMeta.sessions_revoked_before || 0);
+    if (
+      sessionsRevokedBefore > 0 &&
+      typeof jwtPayload?.iat === 'number' &&
+      jwtPayload.iat < sessionsRevokedBefore
+    ) {
+      const publicGates = await getVendorGateSnapshotServer(null);
+      return NextResponse.json({
+        success: true,
+        authenticated: false,
+        code: 'SESSION_REVOKED',
+        gates: publicGates,
+      });
+    }
+
+    const isRecoverySession = Boolean(
+      typeof appMeta.recovery_session_id === 'string' &&
+        appMeta.recovery_session_id.trim() &&
+        activeSessionId === appMeta.recovery_session_id.trim()
+    );
+
     const normalizedEmail = String(authUser.email).trim().toLowerCase();
     const meta = (authUser.user_metadata || {}) as Record<string, any>;
     const adminDb = getServiceSupabase();
 
-    const { data: vendorRow } = await adminDb
-      .from('vendors')
-      .select(
-        'id, user_id, store_name, email, phone_number, phone_verified, kyc_status, payout_account_verified, settlement_account_name_matched, anchor_customer_id, anchor_deposit_account_id, is_allowlisted, is_suspended'
-      )
-      .or(`user_id.eq.${authUser.id},email.eq.${normalizedEmail}`)
-      .limit(1)
-      .maybeSingle();
+    const { data: vendorRow } = isRecoverySession
+      ? { data: null }
+      : await adminDb
+          .from('vendors')
+          .select(
+            'id, user_id, store_name, email, phone_number, phone_verified, kyc_status, payout_account_verified, settlement_account_name_matched, anchor_customer_id, anchor_deposit_account_id, is_allowlisted, is_suspended'
+          )
+          .or(`user_id.eq.${authUser.id},email.eq.${normalizedEmail}`)
+          .limit(1)
+          .maybeSingle();
 
     let waitlistRow: { id: string; status: string; store_name: string } | null = null;
     if (process.env.PAYMENTS_MODE === 'live') {
@@ -106,20 +147,6 @@ export async function GET(request: NextRequest) {
       existingTransactionCount,
     });
 
-    const appMeta =
-      authUser.app_metadata && typeof authUser.app_metadata === 'object'
-        ? (authUser.app_metadata as Record<string, any>)
-        : {};
-    let activeJwt = bearerToken;
-    if (!activeJwt && ssrClient.auth?.getSession) {
-      try {
-        const sessRes = await ssrClient.auth.getSession();
-        activeJwt = sessRes?.data?.session?.access_token || null;
-      } catch {
-        activeJwt = null;
-      }
-    }
-    const jwtPayload = decodeJwtPayload(activeJwt);
     let currentAal: 'aal1' | 'aal2' = jwtPayload?.aal === 'aal2' ? 'aal2' : 'aal1';
     let mfaEnrolled = Array.isArray(authUser.factors)
       ? authUser.factors.some((f: any) => f.factor_type === 'totp' && f.status === 'verified')
@@ -143,16 +170,18 @@ export async function GET(request: NextRequest) {
       .filter((m: any): m is string => typeof m === 'string');
     const passwordConfigured =
       appMeta.password_configured === true || amrMethods.includes('password');
+    const mfaRequiredByPolicy = appMeta.mfa_required === true;
 
     return NextResponse.json({
       success: true,
       authenticated: true,
+      isRecoverySession,
       user: {
         id: String(authUser.id),
         email: normalizedEmail,
         emailConfirmed: Boolean(authUser.email_confirmed_at),
-        storeName: resolvedStoreName,
-        phoneNumber: resolvedPhone,
+        storeName: isRecoverySession ? null : resolvedStoreName,
+        phoneNumber: isRecoverySession ? null : resolvedPhone,
       },
       vendor: vendorRow
         ? {
@@ -184,8 +213,10 @@ export async function GET(request: NextRequest) {
             ? appMeta.password_updated_at
             : null,
         mfaEnrolled,
+        mfaRequiredByPolicy,
+        isRecoverySession,
         currentAal,
-        nextAal: mfaEnrolled ? 'aal2' : 'aal1',
+        nextAal: mfaEnrolled || mfaRequiredByPolicy ? 'aal2' : 'aal1',
         mfaChallengeRequired: mfaEnrolled && currentAal !== 'aal2',
         needsPasswordMigration: !passwordConfigured,
       },
