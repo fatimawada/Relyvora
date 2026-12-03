@@ -5,6 +5,15 @@ import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { isLiveMode } from '@/lib/paymentsMode';
 import { supabase } from '@/lib/supabase';
+import {
+  OTP_RESEND_COOLDOWN_SECONDS,
+  extractCooldownSecondsFromError,
+  formatOtpSendError,
+  formatOtpVerifyError,
+  getNeutralSignInOtpNotice,
+  isNonExistentAccountOtpError,
+  sanitizeOtpDigits,
+} from '@/lib/emailOtpAuth';
 import { Transaction } from '@/lib/types';
 import { formatNaira } from '@/lib/pricing';
 import { formatShortOrderRef, formatWatDate, formatWatDateTime } from '@/lib/dateFormat';
@@ -88,6 +97,15 @@ function EscrowTrackerContent() {
   const [vendorLoginCaptchaResetKey, setVendorLoginCaptchaResetKey] = useState(0);
   const [vendorLoginMsg, setVendorLoginMsg] = useState<string | null>(null);
   const [vendorLoginErr, setVendorLoginErr] = useState<string | null>(null);
+  const [vendorResendCooldown, setVendorResendCooldown] = useState<number>(0);
+
+  useEffect(() => {
+    if (vendorResendCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setVendorResendCooldown((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [vendorResendCooldown]);
   const [isVendorSigningIn, setIsVendorSigningIn] = useState(false);
   const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 
@@ -313,6 +331,7 @@ function EscrowTrackerContent() {
 
   const handleSendVendorOrderOtp = async (e?: React.FormEvent, asFallbackLink = false) => {
     if (e) e.preventDefault();
+    if (vendorResendCooldown > 0) return;
     setVendorLoginErr(null);
     setVendorLoginMsg(null);
     const targetEmail = vendorLoginEmail.trim().toLowerCase();
@@ -330,22 +349,34 @@ function EscrowTrackerContent() {
         email: targetEmail,
         options: {
           shouldCreateUser: false,
-          emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(`/order/${id}`)}`,
           ...(vendorLoginCaptchaToken.trim() ? { captchaToken: vendorLoginCaptchaToken.trim() } : {}),
         },
       });
       setVendorLoginCaptchaToken('');
       setVendorLoginCaptchaResetKey((k) => k + 1);
       if (error) {
-        setVendorLoginErr(error.message || 'Could not send sign-in code.');
+        if (isNonExistentAccountOtpError(error.message)) {
+          setVendorLoginEmail(targetEmail);
+          setVendorLoginOtp('');
+          setVendorLoginPhase('otp');
+          setVendorResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
+          setVendorLoginMsg(getNeutralSignInOtpNotice(targetEmail));
+        } else {
+          const serverWait = extractCooldownSecondsFromError(error.message);
+          if (serverWait) {
+            setVendorResendCooldown(serverWait);
+          }
+          setVendorLoginErr(formatOtpSendError(error.message));
+        }
       } else {
         setVendorLoginEmail(targetEmail);
         setVendorLoginOtp('');
         setVendorLoginPhase('otp');
-        setVendorLoginMsg(`Enter the 6-digit code sent to ${targetEmail}.`);
+        setVendorResendCooldown(OTP_RESEND_COOLDOWN_SECONDS);
+        setVendorLoginMsg(getNeutralSignInOtpNotice(targetEmail));
       }
-    } catch (err: any) {
-      setVendorLoginErr(err?.message || 'Unable to send code.');
+    } catch {
+      setVendorLoginErr('Unable to send a verification code right now. Please try again.');
       setVendorLoginCaptchaToken('');
       setVendorLoginCaptchaResetKey((k) => k + 1);
     } finally {
@@ -357,7 +388,7 @@ function EscrowTrackerContent() {
     e.preventDefault();
     setVendorLoginErr(null);
     setVendorLoginMsg(null);
-    const cleanOtp = vendorLoginOtp.replace(/\D/g, '').trim();
+    const cleanOtp = sanitizeOtpDigits(vendorLoginOtp);
     if (cleanOtp.length !== 6) {
       setVendorLoginErr('Enter the 6-digit code sent to your email.');
       return;
@@ -381,10 +412,11 @@ function EscrowTrackerContent() {
         }
       }
       if (res.error || !res.data?.session) {
-        setVendorLoginErr('That code is invalid or expired. Tap "Send a new code" to try again.');
+        setVendorLoginErr(formatOtpVerifyError());
       } else {
         setVendorLoginOtp('');
         setVendorLoginPhase('email');
+        setVendorResendCooldown(0);
         await loadTransaction();
       }
     } catch {
@@ -1165,11 +1197,13 @@ function EscrowTrackerContent() {
               <div className="flex items-center justify-center text-xs pt-1">
                 <button
                   type="button"
-                  disabled={isVendorSigningIn}
+                  disabled={isVendorSigningIn || vendorResendCooldown > 0}
                   onClick={() => handleSendVendorOrderOtp(undefined, false)}
-                  className="font-semibold text-accent hover:underline cursor-pointer"
+                  className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Send a new code
+                  {vendorResendCooldown > 0
+                    ? `Send a new code in ${vendorResendCooldown}s`
+                    : 'Send a new code'}
                 </button>
               </div>
             </form>

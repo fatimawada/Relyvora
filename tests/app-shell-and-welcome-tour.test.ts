@@ -354,11 +354,11 @@ async function main() {
     assert(
       authSrc.includes('data-testid="fullscreen-auth-shell"') &&
         authSrc.includes('opacity-55') &&
-        authSrc.includes('{loginNeedsSignup && (') &&
-        primaryCreateButtonCount === 2 &&
+        primaryCreateButtonCount === 1 &&
+        authSrc.includes('isNonExistentAccountOtpError') &&
         !navbarSrc.includes('Create an account') &&
         !authSrc.includes('max-w-5xl rounded-3xl'),
-      'SellerAuthScreen uses full-viewport edge-to-edge layout with lighter merchant treatment, single primary Create an account button (plus conditional no-account error link), and zero header duplication'
+      'SellerAuthScreen uses full-viewport edge-to-edge layout with lighter merchant treatment, single Create an account button, anti-enumeration OTP notice, and zero header duplication'
     );
 
     assert(

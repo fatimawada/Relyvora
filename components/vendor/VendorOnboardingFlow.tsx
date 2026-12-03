@@ -24,6 +24,13 @@ import {
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { supabase } from '@/lib/supabase';
+import {
+  OTP_RESEND_COOLDOWN_SECONDS,
+  extractCooldownSecondsFromError,
+  formatOtpSendError,
+  formatOtpVerifyError,
+  sanitizeOtpDigits,
+} from '@/lib/emailOtpAuth';
 import { NIGERIAN_BANKS } from '@/lib/nigerianBanks';
 import type { PaymentsMode } from '@/lib/paymentsMode';
 
@@ -175,8 +182,17 @@ export function VendorOnboardingFlow({
   const [pendingEmail, setPendingEmail] = useState<string>('');
   const [otpCode, setOtpCode] = useState<string>('');
   const [otpError, setOtpError] = useState<string | null>(null);
+  const [resendCooldownSeconds, setResendCooldownSeconds] = useState<number>(0);
   const [magicLinkSentNotice, setMagicLinkSentNotice] = useState<string | null>(null);
   const [waitlistRecorded, setWaitlistRecorded] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (resendCooldownSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldownSeconds]);
 
   const [captchaToken, setCaptchaToken] = useState<string>('');
   const [captchaResetKey, setCaptchaResetKey] = useState<number>(0);
@@ -463,7 +479,11 @@ export function VendorOnboardingFlow({
     setCaptchaResetKey((k) => k + 1);
 
     if (error) {
-      throw new Error(error.message || 'Could not send verification code. Please try again.');
+      const serverWait = extractCooldownSecondsFromError(error.message);
+      if (serverWait) {
+        setResendCooldownSeconds(serverWait);
+      }
+      throw new Error(formatOtpSendError(error.message));
     }
 
     setStep1Data({ storeName: cleanStore, email: targetEmail, phoneNumber: cleanPhone });
@@ -471,6 +491,7 @@ export function VendorOnboardingFlow({
     setOtpCode('');
     setOtpError(null);
     setMagicLinkSentNotice(null);
+    setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
     setStep1Phase('otp');
   };
 
@@ -517,7 +538,7 @@ export function VendorOnboardingFlow({
 
   const handleVerifyStep1Otp = async (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanOtp = otpCode.replace(/\D/g, '').trim();
+    const cleanOtp = sanitizeOtpDigits(otpCode);
     if (cleanOtp.length !== 6) {
       setOtpError('Enter the 6-digit code sent to your email.');
       return;
@@ -547,7 +568,7 @@ export function VendorOnboardingFlow({
       }
 
       if (verifyResult.error || !verifyResult.data?.session) {
-        setOtpError('That code is invalid or has expired. Tap "Send a new code" to get a fresh one.');
+        setOtpError(formatOtpVerifyError());
         return;
       }
 
@@ -577,8 +598,8 @@ export function VendorOnboardingFlow({
     }
   };
 
-  const handleResendStep1Otp = async (asFallbackLink = false) => {
-    if (!step1Data) return;
+  const handleResendStep1Otp = async (_asFallbackLink = false) => {
+    if (!step1Data || resendCooldownSeconds > 0) return;
     if (turnstileSiteKey && !captchaToken.trim()) {
       setOtpError('Please wait for the security check to complete before requesting a new code.');
       return;
@@ -1210,11 +1231,13 @@ export function VendorOnboardingFlow({
                     </button>
                     <button
                       type="button"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || resendCooldownSeconds > 0}
                       onClick={() => handleResendStep1Otp(false)}
-                      className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50"
+                      className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                     >
-                      Send a new code
+                      {resendCooldownSeconds > 0
+                        ? `Send a new code in ${resendCooldownSeconds}s`
+                        : 'Send a new code'}
                     </button>
                   </div>
                 </form>

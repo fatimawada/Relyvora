@@ -13,6 +13,15 @@ import {
 } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import { isExplicitSandboxUiMode } from '@/lib/appUrls';
+import {
+  OTP_RESEND_COOLDOWN_SECONDS,
+  extractCooldownSecondsFromError,
+  formatOtpSendError,
+  formatOtpVerifyError,
+  getNeutralSignInOtpNotice,
+  isNonExistentAccountOtpError,
+  sanitizeOtpDigits,
+} from '@/lib/emailOtpAuth';
 import { Logo } from '@/components/brand/Logo';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
@@ -63,12 +72,21 @@ export function SellerAuthScreen({
   const [loginCaptchaResetKey, setLoginCaptchaResetKey] = useState(0);
   const [loginError, setLoginError] = useState<string | null>(null);
   const [loginNotice, setLoginNotice] = useState<string | null>(null);
-  const [loginNeedsSignup, setLoginNeedsSignup] = useState(false);
+  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
   const [isSendingCode, setIsSendingCode] = useState(false);
   const [isVerifyingCode, setIsVerifyingCode] = useState(false);
   const [isCheckingClientSession, setIsCheckingClientSession] = useState(false);
 
   const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+
+  // Resend cooldown countdown aligned with Supabase 60-second email OTP interval
+  useEffect(() => {
+    if (resendCooldownSeconds <= 0) return;
+    const timer = window.setTimeout(() => {
+      setResendCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendCooldownSeconds]);
 
   // Client safeguard for edge cases where browser holds a valid session not yet reflected in SSR
   useEffect(() => {
@@ -109,9 +127,9 @@ export function SellerAuthScreen({
 
   const handleSendOtpCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
+    if (resendCooldownSeconds > 0) return;
     setLoginError(null);
     setLoginNotice(null);
-    setLoginNeedsSignup(false);
 
     const targetEmail = loginEmail.trim().toLowerCase();
     if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
@@ -130,7 +148,6 @@ export function SellerAuthScreen({
         email: targetEmail,
         options: {
           shouldCreateUser: false,
-          emailRedirectTo: `${window.location.origin}/auth/callback`,
           ...(loginCaptchaToken.trim() ? { captchaToken: loginCaptchaToken.trim() } : {}),
         },
       });
@@ -139,19 +156,28 @@ export function SellerAuthScreen({
       setLoginCaptchaResetKey((k) => k + 1);
 
       if (error) {
-        if (/signups not allowed|user not found/i.test(error.message || '')) {
-          setLoginNeedsSignup(true);
-          setLoginError('No seller account found for that email. Create an account to get started.');
-        } else {
-          setLoginError(error.message || 'Could not send sign-in code. Please try again.');
+        if (isNonExistentAccountOtpError(error.message)) {
+          // Anti-enumeration: never reveal whether an email is registered and never auto-create accounts
+          setLoginEmail(targetEmail);
+          setLoginOtpCode('');
+          setLoginPhase('otp');
+          setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
+          setLoginNotice(getNeutralSignInOtpNotice(targetEmail));
+          return;
         }
+        const serverWait = extractCooldownSecondsFromError(error.message);
+        if (serverWait) {
+          setResendCooldownSeconds(serverWait);
+        }
+        setLoginError(formatOtpSendError(error.message));
         return;
       }
 
       setLoginEmail(targetEmail);
       setLoginOtpCode('');
       setLoginPhase('otp');
-      setLoginNotice(`We sent a six-digit sign-in code to ${targetEmail}.`);
+      setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
+      setLoginNotice(getNeutralSignInOtpNotice(targetEmail));
     } catch {
       setLoginError('Network error while sending code. Please try again.');
       setLoginCaptchaToken('');
@@ -166,7 +192,7 @@ export function SellerAuthScreen({
     setLoginError(null);
     setLoginNotice(null);
 
-    const cleanCode = loginOtpCode.replace(/\D/g, '').trim();
+    const cleanCode = sanitizeOtpDigits(loginOtpCode);
     if (cleanCode.length !== 6) {
       setLoginError('Enter the six-digit code sent to your email.');
       return;
@@ -193,7 +219,7 @@ export function SellerAuthScreen({
       }
 
       if (res.error || !res.data?.session) {
-        setLoginError('That six-digit code is invalid or expired. Tap "Send a new code" to try again.');
+        setLoginError(formatOtpVerifyError());
         return;
       }
 
@@ -321,16 +347,6 @@ export function SellerAuthScreen({
                 <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
                 <span>{loginError}</span>
               </div>
-              {loginNeedsSignup && (
-                <div>
-                  <Link
-                    href="/vendor/onboarding"
-                    className="font-semibold text-accent hover:underline"
-                  >
-                    Create an account
-                  </Link>
-                </div>
-              )}
             </div>
           )}
 
@@ -460,11 +476,15 @@ export function SellerAuthScreen({
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-xs">
                 <button
                   type="button"
-                  disabled={isSendingCode}
+                  disabled={isSendingCode || resendCooldownSeconds > 0}
                   onClick={() => handleSendOtpCode(undefined)}
-                  className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50 py-1"
+                  className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed py-1"
                 >
-                  {isSendingCode ? 'Sending...' : 'Send a new code'}
+                  {isSendingCode
+                    ? 'Sending...'
+                    : resendCooldownSeconds > 0
+                      ? `Send a new code in ${resendCooldownSeconds}s`
+                      : 'Send a new code'}
                 </button>
                 <button
                   type="button"
@@ -473,6 +493,7 @@ export function SellerAuthScreen({
                     setLoginOtpCode('');
                     setLoginError(null);
                     setLoginNotice(null);
+                    setResendCooldownSeconds(0);
                   }}
                   className="text-muted hover:text-main cursor-pointer py-1"
                 >
