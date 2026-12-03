@@ -4,6 +4,7 @@ import { evaluatePasswordPolicy } from '@/lib/passwordPolicy';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 import { getServiceSupabase } from '@/lib/supabaseServer';
+import { validateIndividualSellerRegistrationPayload } from '@/lib/sellerEligibility';
 
 const DEFAULT_SUPABASE_URL = 'https://bepvqjqjybhhpsfbblqk.supabase.co';
 const DEFAULT_SUPABASE_ANON_KEY =
@@ -25,6 +26,18 @@ export async function POST(request: NextRequest) {
 
   try {
     const body = await request.json().catch(() => null);
+    const eligibilityCheck = validateIndividualSellerRegistrationPayload(body);
+    if (!eligibilityCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: eligibilityCheck.code || 'CORPORATE_ONBOARDING_UNAVAILABLE',
+          error: eligibilityCheck.error,
+        },
+        { status: eligibilityCheck.statusCode || 403 }
+      );
+    }
+
     const storeName = String(body?.storeName || '').trim();
     const email = String(body?.email || '').trim().toLowerCase();
     const phoneNumber = String(body?.phoneNumber || '').trim();

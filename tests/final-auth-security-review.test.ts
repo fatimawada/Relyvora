@@ -46,6 +46,13 @@ import { POST as contactChangePost } from '../app/api/vendor/security/account-co
 import { POST as mfaRoutePost } from '../app/api/vendor/security/mfa/route';
 import { POST as passwordRoutePost } from '../app/api/vendor/security/password/route';
 import { PUT as settlementPut } from '../app/api/vendor/settlement-account/route';
+import { POST as signupRoutePost } from '../app/api/vendor/auth/signup/route';
+import { POST as waitlistRoutePost } from '../app/api/vendor/waitlist/route';
+import { POST as onboardingRoutePost } from '../app/api/vendor/onboarding/route';
+import {
+  validateIndividualBvnInput,
+  validateIndividualSellerRegistrationPayload,
+} from '../lib/sellerEligibility';
 
 function loadEnvLocal() {
   const envPath = path.resolve(process.cwd(), '.env.local');
@@ -841,6 +848,185 @@ async function main() {
       }).catch(() => {});
     }
     console.log('[CLEANUP] Deleted temporary rollback compatibility test users on Staging.');
+  }
+
+  // -------------------------------------------------------------------------
+  // SECTION 5: INDIVIDUAL-SELLERS-ONLY LAUNCH ELIGIBILITY (UI + SERVER)
+  // -------------------------------------------------------------------------
+  console.log('\n--- 5. INDIVIDUAL-SELLERS-ONLY LAUNCH ELIGIBILITY (UI + SERVER ENFORCEMENT) ---');
+  const onboardingUiSource = fs.readFileSync('components/vendor/VendorOnboardingFlow.tsx', 'utf8');
+  assert(
+    !onboardingUiSource.includes('vendorEntityType') &&
+      !onboardingUiSource.includes('registered_business') &&
+      !onboardingUiSource.includes('sole_proprietor') &&
+      !onboardingUiSource.includes('Corporate CAC') &&
+      !onboardingUiSource.includes('onboard-entity-type') &&
+      !onboardingUiSource.includes('onboard-id-type') &&
+      onboardingUiSource.includes('Bank Verification Number (BVN)'),
+    'VendorOnboardingFlow removes business-type dropdown, registered company options, CAC/corporate text, and NIN dropdown while retaining BVN individual onboarding'
+  );
+
+  const corpPayloads = [
+    { vendorEntityType: 'registered_business' },
+    { businessType: 'registered_company' },
+    { accountType: 'corporate' },
+    { vendorEntityType: 'sole_proprietor' },
+    { regulatoryKyc: { cacRcNumber: 'RC1234567' } },
+    { regulatoryKyc: { directors: [{ name: 'Jane Doe' }] } },
+    { regulatoryKyc: { beneficialOwners: [{ name: 'John Doe', ownershipPct: 100 }] } },
+    { corporateDocuments: ['cac_cert.pdf'] },
+  ];
+  const allCorpRejectedByValidator = corpPayloads.every((p) => {
+    const res = validateIndividualSellerRegistrationPayload(p);
+    return !res.allowed && res.statusCode === 403 && res.code === 'CORPORATE_ONBOARDING_UNAVAILABLE';
+  });
+  const ninRejected = validateIndividualBvnInput('NIN', '12345678901');
+  const bvnAccepted = validateIndividualBvnInput('BVN', '22222222222');
+  const signupCorpRes = await signupRoutePost(
+    new NextRequest('http://localhost/api/vendor/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        storeName: 'Acme Limited',
+        email: 'corp-test@relyvora.com',
+        phoneNumber: '08031234567',
+        password: 'lagos ocean breeze harbor',
+        confirmPassword: 'lagos ocean breeze harbor',
+        acceptedTerms: true,
+        businessType: 'registered_company',
+        cacRcNumber: 'RC998877',
+      }),
+    })
+  );
+  const signupCorpJson = await signupCorpRes.json();
+
+  assert(
+    allCorpRejectedByValidator &&
+      !ninRejected.allowed &&
+      ninRejected.code === 'BVN_REQUIRED' &&
+      bvnAccepted.allowed &&
+      signupCorpRes.status === 403 &&
+      signupCorpJson.code === 'CORPORATE_ONBOARDING_UNAVAILABLE',
+    'Server-side eligibility validator & /api/vendor/auth/signup reject corporate types, CAC/RC numbers, directors, beneficial owners, corporate documents (403 CORPORATE_ONBOARDING_UNAVAILABLE) and non-BVN IDs (400 BVN_REQUIRED)'
+  );
+
+  // Verify /api/vendor/waitlist and /api/vendor/onboarding also reject corporate payloads server-side
+  const origFetchElig = globalThis.fetch;
+  globalThis.fetch = (async (url: RequestInfo | URL, init?: RequestInit) => {
+    const urlStr = String(url);
+    if (urlStr.includes('/auth/v1/user')) {
+      return new Response(
+        JSON.stringify({
+          id: '88888888-8888-4888-8888-888888888888',
+          email: 'ind-check@relyvora.com',
+          email_confirmed_at: new Date().toISOString(),
+          app_metadata: { password_configured: true },
+          factors: [],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } }
+      );
+    }
+    if (urlStr.includes('/rest/v1/rate_limit_buckets') || urlStr.includes('/rest/v1/rpc/rpc_check_rate_limit')) {
+      return new Response(
+        JSON.stringify({
+          allowed: true,
+          count: 1,
+          remaining: 9,
+          reset_at: new Date(Date.now() + 60_000).toISOString(),
+        }),
+        {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }
+      );
+    }
+    return origFetchElig(url, init);
+  }) as typeof fetch;
+
+  try {
+    const eligJwt = makeFakeJwt({
+      sub: '88888888-8888-4888-8888-888888888888',
+      session_id: 'elig-sess-1',
+      aal: 'aal1',
+      iat: nowSec,
+      exp: nowSec + 3600,
+    });
+    const wlCorpRes = await waitlistRoutePost(
+      new NextRequest('http://localhost/api/vendor/waitlist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${eligJwt}` },
+        body: JSON.stringify({
+          storeName: 'Corporate Ventures Ltd',
+          phoneNumber: '08031234567',
+          acceptedTerms: true,
+          businessType: 'registered_company',
+        }),
+      })
+    );
+    const wlCorpJson = await wlCorpRes.json();
+
+    const obCorpRes = await onboardingRoutePost(
+      new NextRequest('http://localhost/api/vendor/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${eligJwt}` },
+        body: JSON.stringify({
+          acceptedTermsAndProhibitedItems: true,
+          profile: { storeName: 'Corp Store', email: 'ind-check@relyvora.com', phoneNumber: '08031234567' },
+          regulatoryKyc: {
+            cacRcNumber: 'RC123456',
+            legalFirstName: 'Ada',
+            legalLastName: 'Okafor',
+            dateOfBirth: '1992-05-10',
+            gender: 'FEMALE',
+            address: '12 Adeola Odeku, VI',
+            city: 'Lagos',
+            state: 'Lagos',
+            idType: 'BVN',
+            idNumber: '22222222222',
+            bankCode: '058',
+            accountNumber: '0123456789',
+          },
+        }),
+      })
+    );
+    const obCorpJson = await obCorpRes.json();
+
+    const obNinRes = await onboardingRoutePost(
+      new NextRequest('http://localhost/api/vendor/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${eligJwt}` },
+        body: JSON.stringify({
+          acceptedTermsAndProhibitedItems: true,
+          profile: { storeName: 'Ada Store', email: 'ind-check@relyvora.com', phoneNumber: '08031234567' },
+          regulatoryKyc: {
+            legalFirstName: 'Ada',
+            legalLastName: 'Okafor',
+            dateOfBirth: '1992-05-10',
+            gender: 'FEMALE',
+            address: '12 Adeola Odeku, VI',
+            city: 'Lagos',
+            state: 'Lagos',
+            idType: 'NIN',
+            idNumber: '22222222222',
+            bankCode: '058',
+            accountNumber: '0123456789',
+          },
+        }),
+      })
+    );
+    const obNinJson = await obNinRes.json();
+
+    assert(
+      wlCorpRes.status === 403 &&
+        wlCorpJson.code === 'CORPORATE_ONBOARDING_UNAVAILABLE' &&
+        obCorpRes.status === 403 &&
+        obCorpJson.code === 'CORPORATE_ONBOARDING_UNAVAILABLE' &&
+        obNinRes.status === 400 &&
+        obNinJson.code === 'BVN_REQUIRED',
+      '/api/vendor/waitlist and /api/vendor/onboarding enforce individual-only BVN eligibility server-side (403 CORPORATE_ONBOARDING_UNAVAILABLE for corporate payloads, 400 BVN_REQUIRED for NIN)'
+    );
+  } finally {
+    globalThis.fetch = origFetchElig;
   }
 
   console.log('\n======================================================================');

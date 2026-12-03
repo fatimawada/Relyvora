@@ -24,6 +24,11 @@ import { extractRequestDeviceFingerprints, hashPhoneSignal } from '@/lib/riskEng
 import { sendVendorPhoneVerifyWhatsapp } from '@/lib/whatsapp';
 import { sendSystemAlert } from '@/lib/alerts';
 import { appendLegalConsentLog, AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
+import {
+  SUPPORTED_SELLER_ACCOUNT_TYPE,
+  validateIndividualBvnInput,
+  validateIndividualSellerRegistrationPayload,
+} from '@/lib/sellerEligibility';
 
 function calculateAgeYears(dobIso: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dobIso || '').trim());
@@ -178,8 +183,20 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 3. Validate input payload cleanly
+    // 3. Validate input payload cleanly & enforce individual-sellers-only launch eligibility server-side
     const body = await request.json();
+    const eligibilityCheck = validateIndividualSellerRegistrationPayload(body);
+    if (!eligibilityCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: eligibilityCheck.code || 'CORPORATE_ONBOARDING_UNAVAILABLE',
+          error: eligibilityCheck.error,
+        },
+        { status: eligibilityCheck.statusCode || 403 }
+      );
+    }
+
     const { profile, regulatoryKyc } = body || {};
 
     if (body?.acceptedTermsAndProhibitedItems !== true) {
@@ -203,8 +220,6 @@ export async function POST(request: NextRequest) {
 
     const { storeName, email, phoneNumber } = profile;
     const {
-      vendorEntityType: rawEntityType,
-      cacRcNumber,
       legalFirstName,
       legalLastName,
       dateOfBirth,
@@ -215,24 +230,22 @@ export async function POST(request: NextRequest) {
       postalCode: rawPostalCode,
       idType,
       idNumber,
+      bvn: rawBvnField,
       bankCode,
       accountNumber,
     } = regulatoryKyc;
 
-    const vendorEntityType =
-      rawEntityType === 'sole_proprietor' || rawEntityType === 'registered_business'
-        ? rawEntityType
-        : 'individual';
-
-    if (vendorEntityType === 'registered_business') {
+    const vendorEntityType = SUPPORTED_SELLER_ACCOUNT_TYPE;
+    const resolvedBvnNumber = String(idNumber ?? rawBvnField ?? '').trim();
+    const bvnCheck = validateIndividualBvnInput(idType, resolvedBvnNumber);
+    if (!bvnCheck.allowed) {
       return NextResponse.json(
         {
           success: false,
-          code: 'BUSINESS_KYB_PENDING_PROVIDER_CONFIG',
-          error:
-            'Corporate BusinessCustomer KYB for registered CAC companies is not yet activated. Individual and sole proprietor sellers may verify using personal BVN or NIN.',
+          code: bvnCheck.code || 'BVN_REQUIRED',
+          error: bvnCheck.error,
         },
-        { status: 403 }
+        { status: bvnCheck.statusCode || 400 }
       );
     }
 
@@ -245,8 +258,6 @@ export async function POST(request: NextRequest) {
       !dateOfBirth?.trim() ||
       !['MALE', 'FEMALE', 'OTHER'].includes(String(gender)) ||
       !address?.trim() ||
-      !['BVN', 'NIN'].includes(String(idType)) ||
-      !/^\d{11}$/.test(String(idNumber || '').trim()) ||
       !bankCode?.trim() ||
       !/^\d{10}$/.test(String(accountNumber || '').trim())
     ) {
@@ -254,7 +265,7 @@ export async function POST(request: NextRequest) {
         {
           success: false,
           error:
-            'Valid vendor profile, 11-digit BVN/NIN, date of birth, gender, address, and 10-digit settlement NUBAN are required.',
+            'Valid individual seller profile, 11-digit BVN, date of birth, gender, residential address, and 10-digit settlement NUBAN are required.',
         },
         { status: 400 }
       );
@@ -446,12 +457,10 @@ export async function POST(request: NextRequest) {
       }
 
       if (customerId) {
-        const cleanIdNumber = String(idNumber).trim();
         verifyRes = await verifyAnchorCustomer({
           customerId,
           level: 'TIER_2',
-          bvn: idType === 'BVN' ? cleanIdNumber : undefined,
-          nin: idType === 'NIN' ? cleanIdNumber : undefined,
+          bvn: resolvedBvnNumber,
           dateOfBirth: String(dateOfBirth).trim(),
           gender: String(gender).trim(),
         });
@@ -515,7 +524,8 @@ export async function POST(request: NextRequest) {
       legal_first_name: String(legalFirstName).trim(),
       legal_last_name: String(legalLastName).trim(),
       vendor_entity_type: vendorEntityType,
-      cac_rc_number: cacRcNumber ? String(cacRcNumber).trim() : allowlistCheck.existingVendor?.cac_rc_number || null,
+      // Preserve historical DB column compatibility without accepting new corporate CAC/RC values
+      cac_rc_number: allowlistCheck.existingVendor?.cac_rc_number || null,
       kyb_status: 'not_applicable',
       // Strict privacy rule: BVN, NIN, DOB, address, and bank details are never written to our DB.
       settlement_bank_code: null,

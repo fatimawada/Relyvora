@@ -106,9 +106,8 @@ export const step1Schema = z.object({
 
 export type Step1FormData = z.infer<typeof step1Schema>;
 
-// STEP 2 SCHEMA: Active ONLY when KYC_ENABLED is true
+// STEP 2 SCHEMA: Individual Sellers Only (Anchor BVN-based individual verification)
 export const step2Schema = z.object({
-  vendorEntityType: z.enum(['individual', 'sole_proprietor', 'registered_business']),
   legalFirstName: z
     .string()
     .trim()
@@ -137,7 +136,7 @@ export const step2Schema = z.object({
   address: z
     .string()
     .trim()
-    .min(5, { message: 'Residential or business address must be at least 5 characters.' }),
+    .min(5, { message: 'Residential address must be at least 5 characters.' }),
   city: z
     .string()
     .trim()
@@ -146,14 +145,11 @@ export const step2Schema = z.object({
     .string()
     .trim()
     .min(2, { message: 'State is required.' }),
-  idType: z.enum(['BVN', 'NIN'], {
-    message: 'Please select BVN or NIN.',
-  }),
   idNumber: z
     .string()
     .trim()
-    .min(1, { message: 'ID number is required.' })
-    .regex(/^\d{11}$/, { message: 'ID number must be exactly 11 digits.' }),
+    .min(1, { message: 'BVN is required.' })
+    .regex(/^\d{11}$/, { message: 'BVN must be exactly 11 digits.' }),
   bankCode: z
     .string()
     .min(1, { message: 'Please select your commercial bank.' }),
@@ -237,7 +233,6 @@ export function VendorOnboardingFlow({
   const {
     register: registerStep2,
     handleSubmit: handleSubmitStep2,
-    watch: watchStep2,
     formState: {
       errors: errorsStep2,
       touchedFields: touchedStep2,
@@ -248,16 +243,11 @@ export function VendorOnboardingFlow({
     mode: 'onBlur',
     reValidateMode: 'onChange',
     defaultValues: {
-      vendorEntityType: 'individual',
-      idType: 'BVN',
       gender: '' as unknown as Step2FormData['gender'],
       city: '',
       state: '',
     },
   });
-
-  const selectedIdType = watchStep2('idType');
-  const selectedEntityType = watchStep2('vendorEntityType');
 
   const syncWaitlistProfile = useCallback(
     async (profile: { storeName: string; phoneNumber: string }, accessToken?: string | null) => {
@@ -688,7 +678,10 @@ export function VendorOnboardingFlow({
 
       const fullPayload = {
         profile: step1Data,
-        regulatoryKyc: data,
+        regulatoryKyc: {
+          ...data,
+          idType: 'BVN',
+        },
         captchaToken: captchaToken.trim(),
         acceptedTermsAndProhibitedItems,
       };
@@ -818,7 +811,7 @@ export function VendorOnboardingFlow({
                 <div>
                   <p className="text-sm font-semibold text-white">Identity &amp; payout account</p>
                   <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    Verify your BVN or NIN and settlement bank account directly with our regulated banking partner.
+                    Verify your personal BVN and settlement bank account directly with our regulated banking partner.
                   </p>
                 </div>
               </li>
@@ -1020,7 +1013,7 @@ export function VendorOnboardingFlow({
                             : 'onboard-store-name-hint'
                         }
                         {...registerStep1('storeName')}
-                        placeholder="Your store or business name"
+                        placeholder="Your store or trading name"
                         className={`w-full pl-10 pr-4 py-3 rounded-xl border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 transition-colors ${
                           errorsStep1.storeName && (touchedStep1.storeName || isSubmittedStep1)
                             ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
@@ -1360,7 +1353,7 @@ export function VendorOnboardingFlow({
                       Live identity verification is not active yet.
                     </h2>
                     <p className="text-xs sm:text-sm text-muted leading-relaxed">
-                      We do not collect live BVN, NIN, date of birth, or payout bank details until live launch is enabled.
+                      We do not collect live BVN, date of birth, or payout bank details until live launch is enabled.
                     </p>
                   </div>
 
@@ -1436,31 +1429,9 @@ export function VendorOnboardingFlow({
                     <div className="space-y-0.5">
                       <strong className="font-semibold block">Account name match required</strong>
                       <p className="leading-relaxed">
-                        Your settlement bank account name must match the legal name registered on your BVN or NIN.
+                        Your settlement bank account name must match the legal name registered on your BVN.
                       </p>
                     </div>
-                  </div>
-
-                  {/* Entity Type Selector */}
-                  <div className="space-y-1.5">
-                    <label htmlFor="onboard-entity-type" className="text-xs font-semibold text-main flex items-center gap-1">
-                      <span>Seller account category</span>
-                      <span className="text-rose-600" aria-hidden="true">*</span>
-                    </label>
-                    <select
-                      id="onboard-entity-type"
-                      {...registerStep2('vendorEntityType')}
-                      className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                    >
-                      <option value="individual">Individual Seller (Personal BVN/NIN)</option>
-                      <option value="sole_proprietor">Sole Proprietor / Business Name (Personal BVN/NIN)</option>
-                      <option value="registered_business">Registered Limited Company (CAC / Corporate Verification)</option>
-                    </select>
-                    {selectedEntityType === 'registered_business' && (
-                      <p className="text-xs text-amber-900 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2 leading-relaxed">
-                        Corporate CAC verification is not yet active. Select Individual or Sole Proprietor to verify with your personal BVN or NIN, or check back once corporate verification opens.
-                      </p>
-                    )}
                   </div>
 
                   {/* Legal Name */}
@@ -1598,7 +1569,7 @@ export function VendorOnboardingFlow({
                   {/* Address */}
                   <div className="space-y-1.5">
                     <label htmlFor="onboard-address" className="text-xs font-semibold text-main flex items-center gap-1">
-                      <span>Residential or business address</span>
+                      <span>Residential address</span>
                       <span className="text-rose-600" aria-hidden="true">*</span>
                     </label>
                     <textarea
@@ -1681,57 +1652,40 @@ export function VendorOnboardingFlow({
                     </div>
                   </div>
 
-                  {/* ID Type & ID Number */}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                    <div className="space-y-1.5">
-                      <label htmlFor="onboard-id-type" className="text-xs font-semibold text-main flex items-center gap-1">
-                        <span>ID type</span>
-                        <span className="text-rose-600" aria-hidden="true">*</span>
-                      </label>
-                      <select
-                        id="onboard-id-type"
-                        {...registerStep2('idType')}
-                        className="w-full px-3.5 py-3 rounded-xl border border-border bg-site text-sm text-main focus:outline-none focus:border-accent focus:ring-2 focus:ring-accent/20"
-                      >
-                        <option value="BVN">BVN</option>
-                        <option value="NIN">NIN</option>
-                      </select>
-                    </div>
-
-                    <div className="sm:col-span-2 space-y-1.5">
-                      <label htmlFor="onboard-id-number" className="text-xs font-semibold text-main flex items-center gap-1">
-                        <span>{selectedIdType} number</span>
-                        <span className="text-rose-600" aria-hidden="true">*</span>
-                      </label>
-                      <p id="onboard-id-number-hint" className="text-[11px] text-muted">
-                        Enter exactly 11 digits with no spaces.
+                  {/* Individual BVN Verification */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-id-number" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Bank Verification Number (BVN)</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <p id="onboard-id-number-hint" className="text-[11px] text-muted">
+                      Enter your 11-digit personal BVN with no spaces. Used for individual identity verification through our banking partner.
+                    </p>
+                    <input
+                      id="onboard-id-number"
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={11}
+                      aria-invalid={Boolean(errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2))}
+                      aria-describedby={
+                        errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
+                          ? 'onboard-id-number-error onboard-id-number-hint'
+                          : 'onboard-id-number-hint'
+                      }
+                      {...registerStep2('idNumber')}
+                      placeholder="11-digit BVN"
+                      className={`w-full px-3.5 py-3 rounded-xl border bg-site font-heading tabular-nums text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
+                        errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
+                          ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
+                          : 'border-border focus:border-accent focus:ring-accent/20'
+                      }`}
+                    />
+                    {errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2) && (
+                      <p id="onboard-id-number-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span>{errorsStep2.idNumber.message}</span>
                       </p>
-                      <input
-                        id="onboard-id-number"
-                        type="text"
-                        inputMode="numeric"
-                        maxLength={11}
-                        aria-invalid={Boolean(errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2))}
-                        aria-describedby={
-                          errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
-                            ? 'onboard-id-number-error onboard-id-number-hint'
-                            : 'onboard-id-number-hint'
-                        }
-                        {...registerStep2('idNumber')}
-                        placeholder="11-digit verification number"
-                        className={`w-full px-3.5 py-3 rounded-xl border bg-site font-heading tabular-nums text-sm text-main placeholder:text-muted placeholder:font-sans focus:outline-none focus:ring-2 transition-colors ${
-                          errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2)
-                            ? 'border-rose-500 focus:ring-rose-200 bg-rose-50/40'
-                            : 'border-border focus:border-accent focus:ring-accent/20'
-                        }`}
-                      />
-                      {errorsStep2.idNumber && (touchedStep2.idNumber || isSubmittedStep2) && (
-                        <p id="onboard-id-number-error" className="text-xs text-rose-700 flex items-center gap-1 pt-0.5">
-                          <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-                          <span>{errorsStep2.idNumber.message}</span>
-                        </p>
-                      )}
-                    </div>
+                    )}
                   </div>
 
                   {/* Settlement Bank */}
@@ -1857,7 +1811,7 @@ export function VendorOnboardingFlow({
 
                   <button
                     type="submit"
-                    disabled={isSubmitting || selectedEntityType === 'registered_business'}
+                    disabled={isSubmitting}
                     className="w-full py-3.5 px-5 rounded-xl bg-accent hover:opacity-90 disabled:opacity-50 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow-card transition-all cursor-pointer"
                   >
                     {isSubmitting ? (

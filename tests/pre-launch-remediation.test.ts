@@ -1109,8 +1109,8 @@ async function main() {
         underageOnboard.status === 400 &&
         underageJson.code === 'MINIMUM_AGE_REQUIRED' &&
         corpKybRes.status === 403 &&
-        corpJson.code === 'BUSINESS_KYB_PENDING_PROVIDER_CONFIG',
-      'Waitlist enforces Step 1 consent; /onboarding rejects under-18 DOB (400 MINIMUM_AGE_REQUIRED) and gates registered CAC business KYB (403)'
+        corpJson.code === 'CORPORATE_ONBOARDING_UNAVAILABLE',
+      'Waitlist enforces Step 1 consent; /onboarding rejects under-18 DOB (400 MINIMUM_AGE_REQUIRED) and rejects registered corporate onboarding server-side (403 CORPORATE_ONBOARDING_UNAVAILABLE)'
     );
 
     // Tier limits bounded in live mode

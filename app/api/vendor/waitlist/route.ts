@@ -4,6 +4,7 @@ import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 import { verifyVendorOnboardingSession } from '@/lib/vendorAuth';
 import { saveVendorStep1AndWaitlistServer } from '@/lib/vendorWaitlist';
 import { hashSignalWithSalt } from '@/lib/riskEngine';
+import { validateIndividualSellerRegistrationPayload } from '@/lib/sellerEligibility';
 
 /**
  * POST /api/vendor/waitlist
@@ -34,6 +35,18 @@ export async function POST(request: NextRequest) {
     }
 
     const body = await request.json().catch(() => ({}));
+    const eligibilityCheck = validateIndividualSellerRegistrationPayload(body);
+    if (!eligibilityCheck.allowed) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: eligibilityCheck.code || 'CORPORATE_ONBOARDING_UNAVAILABLE',
+          error: eligibilityCheck.error,
+        },
+        { status: eligibilityCheck.statusCode || 403 }
+      );
+    }
+
     if (body?.acceptedTerms !== true) {
       return NextResponse.json(
         {
