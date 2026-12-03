@@ -10,6 +10,8 @@ import {
   confirmSettlementAccountChange,
   requestSettlementAccountChange,
 } from '@/lib/payoutSafety';
+import { consumeStepUpGrant, verifySellerSecuritySession } from '@/lib/stepUpAuth';
+import { recordSecurityAuditEvent } from '@/lib/securityAudit';
 
 /**
  * POST /api/vendor/settlement-account
@@ -43,6 +45,9 @@ export async function POST(request: NextRequest) {
     const bankCode = String(body.bankCode || '').trim();
     const accountNumber = String(body.accountNumber || '').trim();
     const accountNameHint = body.accountName ? String(body.accountName).trim() : null;
+    const stepUpToken =
+      request.headers.get('x-relyvora-step-up') ||
+      (typeof body.stepUpToken === 'string' ? body.stepUpToken : null);
 
     if (!bankCode || !/^\d{10}$/.test(accountNumber)) {
       return NextResponse.json(
@@ -52,6 +57,61 @@ export async function POST(request: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    // Action-bound fresh step-up verification for settlement bank changes
+    const securitySession = await verifySellerSecuritySession(request, {
+      requireAal2IfMfaEnrolled: true,
+    });
+    if (!securitySession.authorized || !securitySession.user) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: securitySession.code || 'UNAUTHORIZED',
+          error: securitySession.error,
+        },
+        { status: securitySession.statusCode }
+      );
+    }
+
+    const requireStepUp =
+      isLiveMode() ||
+      securitySession.user.mfaEnrolled ||
+      Boolean(stepUpToken) ||
+      request.headers.get('x-relyvora-require-step-up') === '1';
+
+    if (requireStepUp) {
+      const stepUpResult = await consumeStepUpGrant({
+        token: stepUpToken,
+        userId: securitySession.user.id,
+        sessionId: securitySession.user.sessionId,
+        expectedAction: 'settlement_bank_change',
+        expectedTargetParams: { bankCode, accountNumber },
+        requireAal2: isLiveMode() || securitySession.user.mfaEnrolled,
+      });
+
+      if (!stepUpResult.valid) {
+        await recordSecurityAuditEvent({
+          userId: securitySession.user.id,
+          vendorId: securitySession.vendor?.id || null,
+          actorRole: 'SELLER',
+          eventType: 'SETTLEMENT_CHANGE_BLOCKED_UNAUTH',
+          status: 'DENIED',
+          ipAddress: ip,
+          userAgent: request.headers.get('user-agent'),
+          metadata: { reason: stepUpResult.code },
+        });
+        return NextResponse.json(
+          {
+            success: false,
+            code: stepUpResult.code || 'STEP_UP_REQUIRED',
+            error:
+              stepUpResult.error ||
+              'Fresh authenticator verification bound to this bank account change is required.',
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const supabase = getServiceSupabase();

@@ -3,6 +3,7 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { extractRequestBearerToken, createRequestSsrClient } from '@/lib/vendorAuth';
 import { getVendorGateSnapshotServer } from '@/lib/launchGates';
 import { resolveWelcomeTourState } from '@/lib/welcomeTour';
+import { decodeJwtPayload } from '@/lib/stepUpAuth';
 
 function maskAccountNumber(accountNumber?: string | null): string | null {
   const digits = String(accountNumber || '').replace(/\D/g, '');
@@ -105,6 +106,44 @@ export async function GET(request: NextRequest) {
       existingTransactionCount,
     });
 
+    const appMeta =
+      authUser.app_metadata && typeof authUser.app_metadata === 'object'
+        ? (authUser.app_metadata as Record<string, any>)
+        : {};
+    let activeJwt = bearerToken;
+    if (!activeJwt && ssrClient.auth?.getSession) {
+      try {
+        const sessRes = await ssrClient.auth.getSession();
+        activeJwt = sessRes?.data?.session?.access_token || null;
+      } catch {
+        activeJwt = null;
+      }
+    }
+    const jwtPayload = decodeJwtPayload(activeJwt);
+    let currentAal: 'aal1' | 'aal2' = jwtPayload?.aal === 'aal2' ? 'aal2' : 'aal1';
+    let mfaEnrolled = Array.isArray(authUser.factors)
+      ? authUser.factors.some((f: any) => f.factor_type === 'totp' && f.status === 'verified')
+      : false;
+    if (ssrClient.auth?.mfa?.getAuthenticatorAssuranceLevel) {
+      try {
+        const aalRes = await ssrClient.auth.mfa.getAuthenticatorAssuranceLevel();
+        if (aalRes?.data?.currentLevel === 'aal2') {
+          currentAal = 'aal2';
+          mfaEnrolled = true;
+        } else if (aalRes?.data?.nextLevel === 'aal2') {
+          mfaEnrolled = true;
+        }
+      } catch {
+        // fallback to JWT + user.factors
+      }
+    }
+    const amrRaw = Array.isArray(jwtPayload?.amr) ? jwtPayload.amr : [];
+    const amrMethods = amrRaw
+      .map((entry: any) => (typeof entry === 'string' ? entry : entry?.method))
+      .filter((m: any): m is string => typeof m === 'string');
+    const passwordConfigured =
+      appMeta.password_configured === true || amrMethods.includes('password');
+
     return NextResponse.json({
       success: true,
       authenticated: true,
@@ -138,6 +177,18 @@ export async function GET(request: NextRequest) {
       waitlistRecorded: gates.paymentsMode === 'live' && Boolean(waitlistRow || (vendorRow && step1Complete)),
       firstIncompleteStep,
       welcomeTour,
+      security: {
+        passwordConfigured,
+        passwordUpdatedAt:
+          typeof appMeta.password_updated_at === 'string'
+            ? appMeta.password_updated_at
+            : null,
+        mfaEnrolled,
+        currentAal,
+        nextAal: mfaEnrolled ? 'aal2' : 'aal1',
+        mfaChallengeRequired: mfaEnrolled && currentAal !== 'aal2',
+        needsPasswordMigration: !passwordConfigured,
+      },
       gates,
     });
   } catch (err: any) {

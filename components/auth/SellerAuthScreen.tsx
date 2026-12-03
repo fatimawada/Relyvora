@@ -5,9 +5,13 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowRight,
+  Eye,
+  EyeOff,
   KeyRound,
   Loader2,
+  Lock,
   Mail,
   ShieldCheck,
 } from 'lucide-react';
@@ -22,23 +26,19 @@ import {
   isNonExistentAccountOtpError,
   sanitizeOtpDigits,
 } from '@/lib/emailOtpAuth';
+import { evaluatePasswordPolicy } from '@/lib/passwordPolicy';
+import { PasswordStrengthMeter } from '@/components/auth/PasswordStrengthMeter';
 import { Logo } from '@/components/brand/Logo';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 
 export interface SellerAuthScreenProps {
-  /**
-   * Optional callback invoked after OTP sign-in completes (used when embedded
-   * inside /vendor to hydrate the dashboard in place without a redirect loop).
-   * When omitted (at /ng root), routes authoritatively via /api/vendor/status.
-   */
   onAuthenticated?: () => Promise<void> | void;
-  /**
-   * Whether to check for an active client session on mount and auto-route.
-   * Enabled at /ng root as a client safeguard; disabled when embedded inside /vendor.
-   */
   autoRouteActiveSession?: boolean;
 }
+
+type AuthScreenMode = 'password' | 'mfa_challenge' | 'forgot_password' | 'migrate_otp';
+type SubPhase = 'email' | 'otp' | 'set_password';
 
 function resolveClientPostAuthPath(statusJson: any): string {
   const kycStatus = String(statusJson?.vendor?.kycStatus || '').trim().toLowerCase();
@@ -64,22 +64,38 @@ export function SellerAuthScreen({
 }: SellerAuthScreenProps) {
   const router = useRouter();
   const isSandboxRibbon = isExplicitSandboxUiMode();
-
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginPhase, setLoginPhase] = useState<'email' | 'otp'>('email');
-  const [loginOtpCode, setLoginOtpCode] = useState('');
-  const [loginCaptchaToken, setLoginCaptchaToken] = useState('');
-  const [loginCaptchaResetKey, setLoginCaptchaResetKey] = useState(0);
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [loginNotice, setLoginNotice] = useState<string | null>(null);
-  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
-  const [isSendingCode, setIsSendingCode] = useState(false);
-  const [isVerifyingCode, setIsVerifyingCode] = useState(false);
-  const [isCheckingClientSession, setIsCheckingClientSession] = useState(false);
-
   const turnstileSiteKey = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
 
-  // Resend cooldown countdown aligned with Supabase 60-second email OTP interval
+  const [mode, setMode] = useState<AuthScreenMode>('password');
+  const [subPhase, setSubPhase] = useState<SubPhase>('email');
+
+  // Credentials
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+
+  // New password (for recovery reset or OTP-only account migration)
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmNewPassword, setConfirmNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
+  // 6-digit email OTP (for recovery or migration) & 6-digit authenticator TOTP (for MFA challenge)
+  const [emailOtpCode, setEmailOtpCode] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaFactorId, setMfaFactorId] = useState<string | null>(null);
+  const [pendingPostMfaAction, setPendingPostMfaAction] = useState<'enter_app' | 'set_recovery_password' | 'set_migration_password'>('enter_app');
+
+  // Turnstile & cooldowns
+  const [captchaToken, setCaptchaToken] = useState('');
+  const [captchaResetKey, setCaptchaResetKey] = useState(0);
+  const [resendCooldownSeconds, setResendCooldownSeconds] = useState(0);
+
+  // Feedback & busy states
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [isCheckingClientSession, setIsCheckingClientSession] = useState(false);
+
   useEffect(() => {
     if (resendCooldownSeconds <= 0) return;
     const timer = window.setTimeout(() => {
@@ -87,6 +103,75 @@ export function SellerAuthScreen({
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [resendCooldownSeconds]);
+
+  const switchMode = (nextMode: AuthScreenMode) => {
+    setMode(nextMode);
+    setSubPhase('email');
+    setErrorMsg(null);
+    setNoticeMsg(null);
+    setPassword('');
+    setNewPassword('');
+    setConfirmNewPassword('');
+    setEmailOtpCode('');
+    setTotpCode('');
+    setResendCooldownSeconds(0);
+    setCaptchaToken('');
+    setCaptchaResetKey((k) => k + 1);
+  };
+
+  const completeSignInRouting = async (accessToken: string) => {
+    if (onAuthenticated) {
+      await onAuthenticated();
+      return;
+    }
+    const statusRes = await fetch('/api/vendor/status', {
+      cache: 'no-store',
+      credentials: 'include',
+      headers: { Authorization: `Bearer ${accessToken}` },
+    }).catch(() => null);
+    const statusJson = statusRes ? await statusRes.json().catch(() => null) : null;
+    const target = statusJson?.authenticated ? resolveClientPostAuthPath(statusJson) : '/vendor';
+    router.replace(target);
+  };
+
+  const checkMfaRequirementOrProceed = async (
+    accessToken: string,
+    afterMfa: 'enter_app' | 'set_recovery_password' | 'set_migration_password'
+  ) => {
+    const [aalRes, factorsRes] = await Promise.all([
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel().catch(() => ({ data: null })),
+      supabase.auth.mfa.listFactors().catch(() => ({ data: null })),
+    ]);
+
+    const currentLevel = aalRes.data?.currentLevel || 'aal1';
+    const nextLevel = aalRes.data?.nextLevel || 'aal1';
+    const verifiedTotp = (factorsRes.data?.totp || []).filter((f: any) => f.status === 'verified');
+
+    if ((nextLevel === 'aal2' || verifiedTotp.length > 0) && currentLevel !== 'aal2') {
+      setMfaFactorId(verifiedTotp[0]?.id || null);
+      setPendingPostMfaAction(afterMfa);
+      setTotpCode('');
+      setMode('mfa_challenge');
+      setNoticeMsg('Enter the 6-digit code from your authenticator app to finish signing in.');
+      return;
+    }
+
+    if (afterMfa === 'set_recovery_password') {
+      setMode('forgot_password');
+      setSubPhase('set_password');
+      setNoticeMsg('Recovery code verified. Create a new password for your account.');
+      return;
+    }
+
+    if (afterMfa === 'set_migration_password') {
+      setMode('migrate_otp');
+      setSubPhase('set_password');
+      setNoticeMsg('Email verified. Set up a password for faster everyday sign-in.');
+      return;
+    }
+
+    await completeSignInRouting(accessToken);
+  };
 
   // Client safeguard for edge cases where browser holds a valid session not yet reflected in SSR
   useEffect(() => {
@@ -110,6 +195,15 @@ export function SellerAuthScreen({
         if (!active) return;
 
         if (json?.authenticated) {
+          if (json?.security?.mfaChallengeRequired) {
+            const factorsRes = await supabase.auth.mfa.listFactors().catch(() => ({ data: null }));
+            const verifiedTotp = (factorsRes.data?.totp || []).filter((f: any) => f.status === 'verified');
+            setMfaFactorId(verifiedTotp[0]?.id || null);
+            setPendingPostMfaAction('enter_app');
+            setMode('mfa_challenge');
+            setIsCheckingClientSession(false);
+            return;
+          }
           router.replace(resolveClientPostAuthPath(json));
           return;
         }
@@ -125,82 +219,286 @@ export function SellerAuthScreen({
     };
   }, [autoRouteActiveSession, router]);
 
-  const handleSendOtpCode = async (e?: React.FormEvent) => {
+  // 1. Primary Email + Password Sign-In
+  const handlePasswordSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    const targetEmail = email.trim().toLowerCase();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    if (!password) {
+      setErrorMsg('Enter your password.');
+      return;
+    }
+    if (turnstileSiteKey && !captchaToken.trim()) {
+      setErrorMsg('Security check is still finishing. Please try again in a moment.');
+      return;
+    }
+
+    setIsBusy(true);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: targetEmail,
+        password,
+        options: captchaToken.trim() ? { captchaToken: captchaToken.trim() } : undefined,
+      });
+
+      setCaptchaToken('');
+      setCaptchaResetKey((k) => k + 1);
+
+      if (error || !data?.session?.access_token) {
+        const rawErr = String(error?.message || '');
+        if (/captcha/i.test(rawErr)) {
+          setErrorMsg('Security check expired. Please try again.');
+        } else if (/rate limit|too many requests/i.test(rawErr)) {
+          setErrorMsg('Too many sign-in attempts. Please wait a few minutes and try again.');
+        } else {
+          // Neutral anti-enumeration message for wrong password, missing password, or unknown email
+          setErrorMsg(
+            'Invalid email address or password. Check your details, reset your password, or set up a password if you registered earlier with email codes.'
+          );
+        }
+        return;
+      }
+
+      setPassword('');
+      await checkMfaRequirementOrProceed(data.session.access_token, 'enter_app');
+    } catch {
+      setErrorMsg('Network error while signing in. Please try again.');
+      setCaptchaToken('');
+      setCaptchaResetKey((k) => k + 1);
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // 2. Authenticator App MFA Challenge Verification
+  const handleVerifyMfaChallenge = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+
+    const cleanCode = sanitizeOtpDigits(totpCode);
+    if (cleanCode.length !== 6) {
+      setErrorMsg('Enter the 6-digit code from your authenticator app.');
+      return;
+    }
+
+    setIsBusy(true);
+    try {
+      let targetFactorId = mfaFactorId;
+      if (!targetFactorId) {
+        const factorsRes = await supabase.auth.mfa.listFactors();
+        const verified = (factorsRes.data?.totp || []).filter((f: any) => f.status === 'verified');
+        targetFactorId = verified[0]?.id || null;
+      }
+      if (!targetFactorId) {
+        setErrorMsg('No active authenticator factor found. Sign in again.');
+        return;
+      }
+
+      const challengeRes = await supabase.auth.mfa.challenge({ factorId: targetFactorId });
+      if (challengeRes.error || !challengeRes.data?.id) {
+        setErrorMsg('Could not start authenticator verification. Please try again.');
+        return;
+      }
+
+      const verifyRes = await supabase.auth.mfa.verify({
+        factorId: targetFactorId,
+        challengeId: challengeRes.data.id,
+        code: cleanCode,
+      });
+
+      if (verifyRes.error) {
+        setErrorMsg('That authenticator code is invalid or expired. Enter the current 6-digit code.');
+        return;
+      }
+
+      setTotpCode('');
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+
+      if (pendingPostMfaAction === 'set_recovery_password') {
+        setMode('forgot_password');
+        setSubPhase('set_password');
+        setNoticeMsg('Authenticator verified. Create your new password below.');
+        return;
+      }
+      if (pendingPostMfaAction === 'set_migration_password') {
+        setMode('migrate_otp');
+        setSubPhase('set_password');
+        setNoticeMsg('Authenticator verified. Set up your new password below.');
+        return;
+      }
+      if (accessToken) {
+        await completeSignInRouting(accessToken);
+      }
+    } catch {
+      setErrorMsg('Unable to verify authenticator code right now. Please try again.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // 3. Forgot Password — Step 1: Send 6-Digit Recovery Code (Neutral anti-enumeration)
+  const handleSendRecoveryCode = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (resendCooldownSeconds > 0) return;
-    setLoginError(null);
-    setLoginNotice(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
 
-    const targetEmail = loginEmail.trim().toLowerCase();
+    const targetEmail = email.trim().toLowerCase();
     if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
-      setLoginError('Enter a valid email address.');
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    if (turnstileSiteKey && !captchaToken.trim()) {
+      setErrorMsg('Security check is still finishing. Please try again in a moment.');
       return;
     }
 
-    if (turnstileSiteKey && !loginCaptchaToken.trim()) {
-      setLoginError('Security check is still finishing. Please try again in a moment.');
+    setIsBusy(true);
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(targetEmail, {
+        ...(captchaToken.trim() ? { captchaToken: captchaToken.trim() } : {}),
+      });
+
+      setCaptchaToken('');
+      setCaptchaResetKey((k) => k + 1);
+
+      if (error && !isNonExistentAccountOtpError(error.message)) {
+        const waitSec = extractCooldownSecondsFromError(error.message);
+        if (waitSec) setResendCooldownSeconds(waitSec);
+        if (/rate limit|only request this after|captcha/i.test(error.message || '')) {
+          setErrorMsg(formatOtpSendError(error.message));
+          return;
+        }
+      }
+
+      setEmail(targetEmail);
+      setEmailOtpCode('');
+      setSubPhase('otp');
+      setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
+      setNoticeMsg(
+        `If an account exists for ${targetEmail}, we sent a six-digit recovery code. Check your inbox and spam folder.`
+      );
+    } catch {
+      setErrorMsg('Unable to send recovery code right now. Please try again.');
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // 4. Forgot Password — Step 2: Verify 6-Digit Recovery Code (type: 'recovery')
+  const handleVerifyRecoveryCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    const cleanCode = sanitizeOtpDigits(emailOtpCode);
+    if (cleanCode.length !== 6) {
+      setErrorMsg('Enter the six-digit recovery code sent to your email.');
       return;
     }
 
-    setIsSendingCode(true);
+    setIsBusy(true);
+    try {
+      const targetEmail = email.trim().toLowerCase();
+      const res = await supabase.auth.verifyOtp({
+        email: targetEmail,
+        token: cleanCode,
+        type: 'recovery',
+      });
+
+      if (res.error || !res.data?.session?.access_token) {
+        setErrorMsg(formatOtpVerifyError());
+        return;
+      }
+
+      setEmailOtpCode('');
+      await checkMfaRequirementOrProceed(res.data.session.access_token, 'set_recovery_password');
+    } catch {
+      setErrorMsg(formatOtpVerifyError());
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  // 5. Existing OTP-Only Seller Migration — Step 1: Send 6-Digit Email Code (Neutral anti-enumeration)
+  const handleSendMigrationOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    if (resendCooldownSeconds > 0) return;
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    const targetEmail = email.trim().toLowerCase();
+    if (!targetEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(targetEmail)) {
+      setErrorMsg('Enter a valid email address.');
+      return;
+    }
+    if (turnstileSiteKey && !captchaToken.trim()) {
+      setErrorMsg('Security check is still finishing. Please try again in a moment.');
+      return;
+    }
+
+    setIsBusy(true);
     try {
       const { error } = await supabase.auth.signInWithOtp({
         email: targetEmail,
         options: {
           shouldCreateUser: false,
-          ...(loginCaptchaToken.trim() ? { captchaToken: loginCaptchaToken.trim() } : {}),
+          ...(captchaToken.trim() ? { captchaToken: captchaToken.trim() } : {}),
         },
       });
 
-      setLoginCaptchaToken('');
-      setLoginCaptchaResetKey((k) => k + 1);
+      setCaptchaToken('');
+      setCaptchaResetKey((k) => k + 1);
 
       if (error) {
         if (isNonExistentAccountOtpError(error.message)) {
-          // Anti-enumeration: never reveal whether an email is registered and never auto-create accounts
-          setLoginEmail(targetEmail);
-          setLoginOtpCode('');
-          setLoginPhase('otp');
+          setEmail(targetEmail);
+          setEmailOtpCode('');
+          setSubPhase('otp');
           setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
-          setLoginNotice(getNeutralSignInOtpNotice(targetEmail));
+          setNoticeMsg(getNeutralSignInOtpNotice(targetEmail));
           return;
         }
-        const serverWait = extractCooldownSecondsFromError(error.message);
-        if (serverWait) {
-          setResendCooldownSeconds(serverWait);
-        }
-        setLoginError(formatOtpSendError(error.message));
+        const waitSec = extractCooldownSecondsFromError(error.message);
+        if (waitSec) setResendCooldownSeconds(waitSec);
+        setErrorMsg(formatOtpSendError(error.message));
         return;
       }
 
-      setLoginEmail(targetEmail);
-      setLoginOtpCode('');
-      setLoginPhase('otp');
+      setEmail(targetEmail);
+      setEmailOtpCode('');
+      setSubPhase('otp');
       setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
-      setLoginNotice(getNeutralSignInOtpNotice(targetEmail));
+      setNoticeMsg(getNeutralSignInOtpNotice(targetEmail));
     } catch {
-      setLoginError('Network error while sending code. Please try again.');
-      setLoginCaptchaToken('');
-      setLoginCaptchaResetKey((k) => k + 1);
+      setErrorMsg('Network error while sending code. Please try again.');
     } finally {
-      setIsSendingCode(false);
+      setIsBusy(false);
     }
   };
 
-  const handleVerifyOtpCode = async (e: React.FormEvent) => {
+  // 6. Existing OTP-Only Seller Migration — Step 2: Verify 6-Digit Email Code
+  const handleVerifyMigrationOtp = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoginError(null);
-    setLoginNotice(null);
+    setErrorMsg(null);
+    setNoticeMsg(null);
 
-    const cleanCode = sanitizeOtpDigits(loginOtpCode);
+    const cleanCode = sanitizeOtpDigits(emailOtpCode);
     if (cleanCode.length !== 6) {
-      setLoginError('Enter the six-digit code sent to your email.');
+      setErrorMsg('Enter the six-digit code sent to your email.');
       return;
     }
 
-    setIsVerifyingCode(true);
+    setIsBusy(true);
     try {
-      const targetEmail = loginEmail.trim().toLowerCase();
+      const targetEmail = email.trim().toLowerCase();
       let res = await supabase.auth.verifyOtp({
         email: targetEmail,
         token: cleanCode,
@@ -218,32 +516,77 @@ export function SellerAuthScreen({
         }
       }
 
-      if (res.error || !res.data?.session) {
-        setLoginError(formatOtpVerifyError());
+      if (res.error || !res.data?.session?.access_token) {
+        setErrorMsg(formatOtpVerifyError());
         return;
       }
 
-      setLoginOtpCode('');
-      setLoginPhase('email');
-
-      if (onAuthenticated) {
-        await onAuthenticated();
-        return;
-      }
-
-      // Resolve authoritative destination server-side via /api/vendor/status
-      const statusRes = await fetch('/api/vendor/status', {
-        cache: 'no-store',
-        credentials: 'include',
-        headers: { Authorization: `Bearer ${res.data.session.access_token}` },
-      }).catch(() => null);
-      const statusJson = statusRes ? await statusRes.json().catch(() => null) : null;
-      const target = statusJson?.authenticated ? resolveClientPostAuthPath(statusJson) : '/vendor';
-      router.replace(target);
+      setEmailOtpCode('');
+      await checkMfaRequirementOrProceed(res.data.session.access_token, 'set_migration_password');
     } catch {
-      setLoginError('Unable to verify that code. Send a new code and try again.');
+      setErrorMsg(formatOtpVerifyError());
     } finally {
-      setIsVerifyingCode(false);
+      setIsBusy(false);
+    }
+  };
+
+  // 7. Complete Password Setup (Recovery Reset OR Existing Account Migration)
+  const handleCompletePasswordSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setNoticeMsg(null);
+
+    const policy = evaluatePasswordPolicy(newPassword, { email });
+    if (!policy.valid) {
+      setErrorMsg(policy.errors[0]);
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMsg('Password confirmation does not match.');
+      return;
+    }
+
+    setIsBusy(true);
+    try {
+      const { data: sessData } = await supabase.auth.getSession();
+      const accessToken = sessData?.session?.access_token;
+      if (!accessToken) {
+        setErrorMsg('Your verification session expired. Please start again.');
+        return;
+      }
+
+      const apiMode = mode === 'forgot_password' ? 'recovery_reset' : 'migration_setup';
+      const res = await fetch('/api/vendor/security/password', {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          mode: apiMode,
+          newPassword,
+          confirmPassword: confirmNewPassword,
+        }),
+      });
+      const json = await res.json().catch(() => ({}));
+
+      if (!res.ok || !json.success) {
+        if (json.code === 'ALREADY_MIGRATED') {
+          await completeSignInRouting(accessToken);
+          return;
+        }
+        setErrorMsg(json.error || 'Could not save your new password. Please try again.');
+        return;
+      }
+
+      setNewPassword('');
+      setConfirmNewPassword('');
+      await completeSignInRouting(accessToken);
+    } catch {
+      setErrorMsg('Network error while saving your password. Please try again.');
+    } finally {
+      setIsBusy(false);
     }
   };
 
@@ -260,12 +603,42 @@ export function SellerAuthScreen({
     );
   }
 
+  const headingText =
+    mode === 'mfa_challenge'
+      ? 'Verify your authenticator.'
+      : mode === 'forgot_password'
+        ? subPhase === 'set_password'
+          ? 'Create a new password.'
+          : 'Reset your password.'
+        : mode === 'migrate_otp'
+          ? subPhase === 'set_password'
+            ? 'Set up your password.'
+            : 'Verify your existing account.'
+          : 'Welcome back.';
+
+  const subtitleText =
+    mode === 'mfa_challenge'
+      ? 'Enter the 6-digit code from your authenticator app to finish signing in.'
+      : mode === 'forgot_password'
+        ? subPhase === 'set_password'
+          ? 'Choose a strong passphrase of at least 15 characters. Other sessions will be signed out.'
+          : subPhase === 'otp'
+            ? 'Enter the six-digit recovery code sent to your registered email.'
+            : 'Enter your email address and we will send a six-digit recovery code.'
+        : mode === 'migrate_otp'
+          ? subPhase === 'set_password'
+            ? 'Set a password on your existing Relyvora account. Your store profile, verification status, and orders stay intact.'
+            : subPhase === 'otp'
+              ? 'Enter the six-digit verification code sent to your email.'
+              : 'Registered earlier with email codes? Verify your email to set up a password on your existing account.'
+          : 'Sign in to your seller account.';
+
   return (
     <div
       data-testid="fullscreen-auth-shell"
       className={`${viewportHeightClass} w-full grid grid-cols-1 lg:grid-cols-12 bg-surface`}
     >
-      {/* Left Desktop Editorial Brand Panel — lighter, intentional merchant photography treatment */}
+      {/* Left Desktop Editorial Brand Panel */}
       <div className="hidden lg:flex lg:col-span-6 relative bg-[#0A1B3D] text-white flex-col justify-between p-10 xl:p-14 overflow-hidden">
         <img
           src="/media/images/merchant-desk.webp"
@@ -274,7 +647,6 @@ export function SellerAuthScreen({
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#0A1B3D] via-[#0A1B3D]/50 to-[#0A1B3D]/35" />
 
-        {/* Top-left Brand Identity */}
         <div className="relative z-10 flex items-center justify-between gap-3">
           <div className="inline-flex items-center gap-2.5 bg-white/95 backdrop-blur-xs px-3.5 py-2 rounded-xl shadow-xs">
             <Logo variant="full" height={22} withLink={false} />
@@ -284,7 +656,6 @@ export function SellerAuthScreen({
           </div>
         </div>
 
-        {/* Bottom-left Restrained Operational Statement */}
         <div className="relative z-10 space-y-4 max-w-md">
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-[#7AF0BE] border border-white/20 backdrop-blur-xs">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
@@ -310,7 +681,7 @@ export function SellerAuthScreen({
 
       {/* Right Desktop / Full-Screen Mobile Authentication Column */}
       <div className="lg:col-span-6 flex flex-col justify-between bg-surface px-6 py-7 sm:px-10 sm:py-10 lg:px-14 lg:py-10">
-        {/* Top bar: Mobile brand header + subtle desktop corporate link */}
+        {/* Top bar */}
         <div className="w-full max-w-[400px] mx-auto flex items-center justify-between gap-3">
           <div className="flex lg:hidden items-center gap-2">
             <Logo variant="full" height={24} withLink={false} />
@@ -328,39 +699,47 @@ export function SellerAuthScreen({
         </div>
 
         {/* Centered Focused Authentication Form */}
-        <div className="w-full max-w-[400px] mx-auto my-auto py-8 lg:py-4 space-y-6">
+        <div className="w-full max-w-[400px] mx-auto my-auto py-6 lg:py-4 space-y-5">
+          {mode !== 'password' && (
+            <button
+              type="button"
+              onClick={() => switchMode('password')}
+              className="inline-flex items-center gap-1.5 text-xs font-semibold text-muted hover:text-main cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Back to sign in</span>
+            </button>
+          )}
+
           <div className="space-y-1.5 text-left">
             <h1 className="!text-2xl sm:!text-[30px] font-heading font-semibold text-main tracking-tight">
-              Welcome back.
+              {headingText}
             </h1>
-            <p className="text-sm text-muted leading-relaxed">
-              Sign in to your seller account.
-            </p>
+            <p className="text-sm text-muted leading-relaxed">{subtitleText}</p>
           </div>
 
-          {loginError && (
+          {errorMsg && (
             <div
               role="alert"
-              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 space-y-2"
+              className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800 flex items-start gap-2"
             >
-              <div className="flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
-                <span>{loginError}</span>
-              </div>
+              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>{errorMsg}</span>
             </div>
           )}
 
-          {loginNotice && (
+          {noticeMsg && (
             <div
               role="status"
               className="p-3.5 rounded-xl bg-accent/10 border border-accent/25 text-xs text-main"
             >
-              {loginNotice}
+              {noticeMsg}
             </div>
           )}
 
-          {loginPhase === 'email' ? (
-            <form onSubmit={(e) => handleSendOtpCode(e)} noValidate className="space-y-4">
+          {/* MODE 1: ORDINARY EMAIL + PASSWORD SIGN-IN */}
+          {mode === 'password' && (
+            <form onSubmit={handlePasswordSignIn} noValidate className="space-y-4">
               <div className="space-y-1.5">
                 <label htmlFor="seller-signin-email" className="block text-xs font-semibold text-main">
                   Email address
@@ -372,115 +751,292 @@ export function SellerAuthScreen({
                   />
                   <input
                     id="seller-signin-email"
+                    name="email"
                     type="email"
                     required
-                    autoComplete="email"
-                    aria-describedby="seller-signin-email-hint"
+                    autoComplete="username"
                     placeholder="you@yourstore.com"
-                    value={loginEmail}
+                    value={email}
                     onChange={(e) => {
-                      setLoginEmail(e.target.value);
-                      if (loginError) setLoginError(null);
+                      setEmail(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
                     }}
                     className="w-full min-h-[46px] bg-site border border-border rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
                   />
                 </div>
-                <p id="seller-signin-email-hint" className="text-xs text-muted leading-relaxed">
-                  We&apos;ll send a six-digit sign-in code to your email.
-                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label htmlFor="seller-signin-password" className="block text-xs font-semibold text-main">
+                    Password
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => switchMode('forgot_password')}
+                    className="text-xs font-semibold text-accent hover:underline cursor-pointer"
+                  >
+                    Forgot password?
+                  </button>
+                </div>
+                <div className="relative">
+                  <Lock
+                    className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="seller-signin-password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className="w-full min-h-[46px] bg-site border border-border rounded-xl pl-10 pr-11 py-2.5 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-main cursor-pointer"
+                  >
+                    {showPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
-                resetKey={loginCaptchaResetKey}
+                resetKey={captchaResetKey}
                 theme="light"
                 appearance="interaction-only"
                 onVerify={(token) => {
-                  setLoginCaptchaToken(token);
-                  setLoginError(null);
+                  setCaptchaToken(token);
+                  setErrorMsg(null);
                 }}
-                onExpire={() => setLoginCaptchaToken('')}
+                onExpire={() => setCaptchaToken('')}
               />
 
               <button
                 type="submit"
-                disabled={isSendingCode}
+                disabled={isBusy}
                 className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
               >
-                {isSendingCode ? (
+                {isBusy ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <span>Sending code...</span>
+                    <span>Signing in...</span>
                   </>
                 ) : (
-                  <span>Continue</span>
+                  <span>Sign in</span>
                 )}
               </button>
+
+              <div className="text-center pt-1">
+                <button
+                  type="button"
+                  onClick={() => switchMode('migrate_otp')}
+                  className="text-xs font-medium text-muted hover:text-main underline underline-offset-2 cursor-pointer"
+                >
+                  Existing seller without a password? Set up your password
+                </button>
+              </div>
             </form>
-          ) : (
-            <form onSubmit={handleVerifyOtpCode} noValidate className="space-y-4">
+          )}
+
+          {/* MODE 2: AUTHENTICATOR APP MFA CHALLENGE */}
+          {mode === 'mfa_challenge' && (
+            <form onSubmit={handleVerifyMfaChallenge} noValidate className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="seller-signin-otp" className="block text-xs font-semibold text-main">
-                  Six-digit sign-in code
+                <label htmlFor="seller-mfa-code" className="block text-xs font-semibold text-main">
+                  6-digit authenticator code
                 </label>
-                <p id="seller-signin-otp-hint" className="text-xs text-muted">
-                  Enter the six-digit code sent to <strong className="text-main">{loginEmail}</strong>.
-                </p>
                 <div className="relative">
                   <KeyRound
                     className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
                     aria-hidden="true"
                   />
                   <input
-                    id="seller-signin-otp"
+                    id="seller-mfa-code"
                     type="text"
                     inputMode="numeric"
                     autoComplete="one-time-code"
-                    aria-describedby="seller-signin-otp-hint"
                     maxLength={6}
                     placeholder="000000"
-                    value={loginOtpCode}
+                    value={totpCode}
                     onChange={(e) => {
-                      setLoginOtpCode(e.target.value.replace(/\D/g, ''));
-                      setLoginError(null);
+                      setTotpCode(sanitizeOtpDigits(e.target.value));
+                      setErrorMsg(null);
                     }}
-                    className="w-full min-h-[48px] bg-site border border-border rounded-xl pl-10 pr-3.5 py-3 text-center text-lg font-heading tabular-nums font-bold tracking-[0.25em] text-main placeholder:text-sm placeholder:font-sans placeholder:tracking-normal placeholder:font-normal placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                    className="w-full min-h-[48px] bg-site border border-border rounded-xl pl-10 pr-3.5 py-3 text-center text-lg font-heading tabular-nums font-bold tracking-[0.25em] text-main focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
                   />
                 </div>
               </div>
 
               <button
                 type="submit"
-                disabled={isVerifyingCode || loginOtpCode.trim().length !== 6}
+                disabled={isBusy || totpCode.length !== 6}
                 className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
               >
-                {isVerifyingCode ? (
+                {isBusy ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                    <span>Signing in...</span>
+                    <span>Verifying...</span>
                   </>
                 ) : (
-                  <span>Verify and sign in</span>
+                  <span>Verify authenticator code</span>
+                )}
+              </button>
+
+              <p className="text-[11px] text-muted leading-relaxed bg-site border border-border rounded-xl p-3">
+                Lost access to your authenticator device? Email{' '}
+                <a href="mailto:support@relyvora.com" className="text-accent font-semibold underline">
+                  support@relyvora.com
+                </a>{' '}
+                for identity-verified recovery. Relyvora never disables two-factor authentication by email alone.
+              </p>
+            </form>
+          )}
+
+          {/* MODE 3 & 4: FORGOT PASSWORD OR EXISTING ACCOUNT MIGRATION */}
+          {(mode === 'forgot_password' || mode === 'migrate_otp') && subPhase === 'email' && (
+            <form
+              onSubmit={mode === 'forgot_password' ? handleSendRecoveryCode : handleSendMigrationOtp}
+              noValidate
+              className="space-y-4"
+            >
+              <div className="space-y-1.5">
+                <label htmlFor="seller-recovery-email" className="block text-xs font-semibold text-main">
+                  Email address
+                </label>
+                <div className="relative">
+                  <Mail
+                    className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="seller-recovery-email"
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="you@yourstore.com"
+                    value={email}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className="w-full min-h-[46px] bg-site border border-border rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                  />
+                </div>
+              </div>
+
+              <TurnstileWidget
+                siteKey={turnstileSiteKey}
+                resetKey={captchaResetKey}
+                theme="light"
+                appearance="interaction-only"
+                onVerify={(token) => {
+                  setCaptchaToken(token);
+                  setErrorMsg(null);
+                }}
+                onExpire={() => setCaptchaToken('')}
+              />
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
+              >
+                {isBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Sending code...</span>
+                  </>
+                ) : (
+                  <span>
+                    {mode === 'forgot_password' ? 'Send recovery code' : 'Send verification code'}
+                  </span>
+                )}
+              </button>
+            </form>
+          )}
+
+          {(mode === 'forgot_password' || mode === 'migrate_otp') && subPhase === 'otp' && (
+            <form
+              onSubmit={mode === 'forgot_password' ? handleVerifyRecoveryCode : handleVerifyMigrationOtp}
+              noValidate
+              className="space-y-4"
+            >
+              <div className="space-y-1.5">
+                <label htmlFor="seller-otp-code" className="block text-xs font-semibold text-main">
+                  {mode === 'forgot_password' ? 'Six-digit recovery code' : 'Six-digit verification code'}
+                </label>
+                <div className="relative">
+                  <KeyRound
+                    className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="seller-otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="000000"
+                    value={emailOtpCode}
+                    onChange={(e) => {
+                      setEmailOtpCode(sanitizeOtpDigits(e.target.value));
+                      setErrorMsg(null);
+                    }}
+                    className="w-full min-h-[48px] bg-site border border-border rounded-xl pl-10 pr-3.5 py-3 text-center text-lg font-heading tabular-nums font-bold tracking-[0.25em] text-main focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                  />
+                </div>
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy || emailOtpCode.length !== 6}
+                className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
+              >
+                {isBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Verifying...</span>
+                  </>
+                ) : (
+                  <span>Verify code</span>
                 )}
               </button>
 
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
-                resetKey={loginCaptchaResetKey}
+                resetKey={captchaResetKey}
                 theme="light"
                 appearance="interaction-only"
-                onVerify={(token) => setLoginCaptchaToken(token)}
-                onExpire={() => setLoginCaptchaToken('')}
+                onVerify={(token) => setCaptchaToken(token)}
+                onExpire={() => setCaptchaToken('')}
               />
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-xs">
                 <button
                   type="button"
-                  disabled={isSendingCode || resendCooldownSeconds > 0}
-                  onClick={() => handleSendOtpCode(undefined)}
+                  disabled={isBusy || resendCooldownSeconds > 0}
+                  onClick={() =>
+                    mode === 'forgot_password'
+                      ? handleSendRecoveryCode(undefined)
+                      : handleSendMigrationOtp(undefined)
+                  }
                   className="font-semibold text-accent hover:underline cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed py-1"
                 >
-                  {isSendingCode
+                  {isBusy
                     ? 'Sending...'
                     : resendCooldownSeconds > 0
                       ? `Send a new code in ${resendCooldownSeconds}s`
@@ -489,10 +1045,10 @@ export function SellerAuthScreen({
                 <button
                   type="button"
                   onClick={() => {
-                    setLoginPhase('email');
-                    setLoginOtpCode('');
-                    setLoginError(null);
-                    setLoginNotice(null);
+                    setSubPhase('email');
+                    setEmailOtpCode('');
+                    setErrorMsg(null);
+                    setNoticeMsg(null);
                     setResendCooldownSeconds(0);
                   }}
                   className="text-muted hover:text-main cursor-pointer py-1"
@@ -503,15 +1059,95 @@ export function SellerAuthScreen({
             </form>
           )}
 
-          <div className="pt-4 border-t border-border space-y-2.5">
-            <p className="text-xs text-muted text-center">New to Relyvora?</p>
-            <Link
-              href="/vendor/onboarding"
-              className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-site hover:bg-border/30 border border-border text-main font-semibold text-sm flex items-center justify-center transition-colors"
-            >
-              Create an account
-            </Link>
-          </div>
+          {(mode === 'forgot_password' || mode === 'migrate_otp') && subPhase === 'set_password' && (
+            <form onSubmit={handleCompletePasswordSave} noValidate className="space-y-4">
+              <div className="space-y-1.5">
+                <label htmlFor="seller-new-password" className="block text-xs font-semibold text-main">
+                  New password
+                </label>
+                <div className="relative">
+                  <Lock
+                    className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2"
+                    aria-hidden="true"
+                  />
+                  <input
+                    id="seller-new-password"
+                    name="new-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="new-password"
+                    placeholder="At least 15 characters"
+                    value={newPassword}
+                    onChange={(e) => {
+                      setNewPassword(e.target.value);
+                      if (errorMsg) setErrorMsg(null);
+                    }}
+                    className="w-full min-h-[46px] bg-site border border-border rounded-xl pl-10 pr-11 py-2.5 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-main cursor-pointer"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="w-4 h-4" aria-hidden="true" />
+                    ) : (
+                      <Eye className="w-4 h-4" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <PasswordStrengthMeter password={newPassword} email={email} />
+              </div>
+
+              <div className="space-y-1.5">
+                <label htmlFor="seller-confirm-password" className="block text-xs font-semibold text-main">
+                  Confirm new password
+                </label>
+                <input
+                  id="seller-confirm-password"
+                  name="confirm-password"
+                  type={showNewPassword ? 'text' : 'password'}
+                  required
+                  autoComplete="new-password"
+                  placeholder="Re-enter your password"
+                  value={confirmNewPassword}
+                  onChange={(e) => {
+                    setConfirmNewPassword(e.target.value);
+                    if (errorMsg) setErrorMsg(null);
+                  }}
+                  className="w-full min-h-[46px] bg-site border border-border rounded-xl px-3.5 py-2.5 text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={isBusy}
+                className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50 transition-opacity flex items-center justify-center gap-2 shadow-xs"
+              >
+                {isBusy ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+                    <span>Saving password...</span>
+                  </>
+                ) : (
+                  <span>Save password and continue</span>
+                )}
+              </button>
+            </form>
+          )}
+
+          {mode === 'password' && (
+            <div className="pt-4 border-t border-border space-y-2.5">
+              <p className="text-xs text-muted text-center">New to Relyvora?</p>
+              <Link
+                href="/vendor/onboarding"
+                className="w-full min-h-[44px] py-2.5 px-4 rounded-xl bg-site hover:bg-border/30 border border-border text-main font-semibold text-sm flex items-center justify-center transition-colors"
+              >
+                Create an account
+              </Link>
+            </div>
+          )}
         </div>
 
         {/* Compact Legal & Support Footer inside Auth Column */}

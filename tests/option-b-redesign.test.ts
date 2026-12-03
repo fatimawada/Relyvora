@@ -126,8 +126,10 @@ async function main() {
       'components/ProductFooter.tsx',
       'components/EscrowStepper.tsx',
       'components/StatusBadge.tsx',
+      'components/auth/PasswordStrengthMeter.tsx',
       'components/auth/SellerAuthScreen.tsx',
       'components/vendor/SellerWelcomeTour.tsx',
+      'components/vendor/VendorSecuritySettings.tsx',
       'components/vendor/VendorOnboardingFlow.tsx',
       'components/vendor/VendorPortalClient.tsx',
     ];

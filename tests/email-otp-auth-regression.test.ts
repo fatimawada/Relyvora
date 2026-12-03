@@ -349,11 +349,11 @@ async function main() {
     // Check HTML template blocks inside docs/SUPABASE-EMAIL-TEMPLATES.md use {{ .Token }} ONLY (zero ConfirmationURL links inside HTML)
     const htmlBlocks = Array.from(templateDocSrc.matchAll(/```html([\s\S]*?)```/g)).map((m) => m[1]);
     assert(
-      htmlBlocks.length === 2 &&
+      htmlBlocks.length >= 4 &&
         htmlBlocks.every((b) => b.includes('{{ .Token }}') && !b.includes('ConfirmationURL')) &&
         templateDocSrc.includes('bepvqjqjybhhpsfbblqk') &&
         templateDocSrc.includes('mxkoazidkhktqrnhrgyh'),
-      'docs/SUPABASE-EMAIL-TEMPLATES.md documents both Staging and Production project refs with branded {{ .Token }}-only HTML templates and zero magic links'
+      `docs/SUPABASE-EMAIL-TEMPLATES.md documents both Staging and Production project refs with ${htmlBlocks.length} branded {{ .Token }}-only HTML templates and zero magic links`
     );
   } finally {
     if (createdUserId) {

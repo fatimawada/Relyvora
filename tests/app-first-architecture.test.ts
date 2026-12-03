@@ -127,15 +127,15 @@ function main() {
     authSrc.includes('Welcome back.') &&
       authSrc.includes('Sign in to your seller account.') &&
       authSrc.includes('Email address') &&
-      authSrc.includes('>Continue<') &&
-      authSrc.includes("We&apos;ll send a six-digit sign-in code to your email.") &&
+      authSrc.includes('>Sign in<') &&
+      authSrc.includes('Forgot password?') &&
       authSrc.includes('Create an account') &&
       authSrc.includes('/media/images/merchant-desk.webp') &&
+      authSrc.includes('signInWithPassword') &&
       authSrc.includes('shouldCreateUser: false') &&
       authSrc.includes('<TurnstileWidget') &&
-      !authSrc.includes('type="password"') &&
       !/\bdark:/.test(authSrc),
-    'SellerAuthScreen renders exact approved copy, existing merchant image on desktop, passwordless 6-digit OTP + Turnstile, zero password inputs, and zero dark: tokens'
+    'SellerAuthScreen renders approved hybrid email+password sign-in, Forgot password & OTP migration pathways, existing merchant image on desktop, Turnstile protection, and zero dark: tokens'
   );
 
   // 3. Independent buyer & public legal route preservation in middleware

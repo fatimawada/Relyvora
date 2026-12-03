@@ -20,10 +20,14 @@ import {
   KeyRound,
   Loader2,
   Clock,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
+import { PasswordStrengthMeter } from '@/components/auth/PasswordStrengthMeter';
 import { supabase } from '@/lib/supabase';
+import { evaluatePasswordPolicy } from '@/lib/passwordPolicy';
 import {
   OTP_RESEND_COOLDOWN_SECONDS,
   extractCooldownSecondsFromError,
@@ -183,6 +187,9 @@ export function VendorOnboardingFlow({
   const [otpCode, setOtpCode] = useState<string>('');
   const [otpError, setOtpError] = useState<string | null>(null);
   const [resendCooldownSeconds, setResendCooldownSeconds] = useState<number>(0);
+  const [signupPassword, setSignupPassword] = useState<string>('');
+  const [signupConfirmPassword, setSignupConfirmPassword] = useState<string>('');
+  const [showSignupPassword, setShowSignupPassword] = useState<boolean>(false);
   const [magicLinkSentNotice, setMagicLinkSentNotice] = useState<string | null>(null);
   const [waitlistRecorded, setWaitlistRecorded] = useState<boolean>(false);
 
@@ -441,7 +448,7 @@ export function VendorOnboardingFlow({
     };
   }, [setValueStep1, syncWaitlistProfile]);
 
-  const sendOtpForStep1 = async (data: Step1FormData) => {
+  const sendOtpForStep1 = async (data: Step1FormData, isResend = false) => {
     const targetEmail = data.email.trim().toLowerCase();
     const cleanStore = data.storeName.trim();
     const cleanPhone = data.phoneNumber.trim();
@@ -462,32 +469,67 @@ export function VendorOnboardingFlow({
       }
     }
 
-    const { error } = await supabase.auth.signInWithOtp({
-      email: targetEmail,
-      options: {
-        shouldCreateUser: true,
-        emailRedirectTo: `${window.location.origin}/auth/callback`,
-        ...(currentCaptchaToken ? { captchaToken: currentCaptchaToken } : {}),
-        data: {
-          store_name: cleanStore,
-          phone_number: cleanPhone,
+    if (isResend) {
+      const { error } = await supabase.auth.resend({
+        type: 'signup',
+        email: targetEmail,
+        options: {
+          emailRedirectTo: `${window.location.origin}/auth/callback`,
+          ...(currentCaptchaToken ? { captchaToken: currentCaptchaToken } : {}),
         },
-      },
+      });
+      setCaptchaToken('');
+      setCaptchaResetKey((k) => k + 1);
+      if (error) {
+        const serverWait = extractCooldownSecondsFromError(error.message);
+        if (serverWait) setResendCooldownSeconds(serverWait);
+        throw new Error(formatOtpSendError(error.message));
+      }
+      setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
+      return;
+    }
+
+    const pwPolicy = evaluatePasswordPolicy(signupPassword, {
+      email: targetEmail,
+      storeName: cleanStore,
     });
+    if (!pwPolicy.valid) {
+      throw new Error(pwPolicy.errors[0]);
+    }
+    if (signupPassword !== signupConfirmPassword) {
+      throw new Error('Password confirmation does not match.');
+    }
+
+    const res = await fetch('/api/vendor/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        storeName: cleanStore,
+        email: targetEmail,
+        phoneNumber: cleanPhone,
+        password: signupPassword,
+        confirmPassword: signupConfirmPassword,
+        acceptedTerms: step1AcceptedTerms,
+        captchaToken: currentCaptchaToken,
+      }),
+    });
+    const json = await res.json().catch(() => ({}));
 
     setCaptchaToken('');
     setCaptchaResetKey((k) => k + 1);
 
-    if (error) {
-      const serverWait = extractCooldownSecondsFromError(error.message);
+    if (!res.ok || !json.success) {
+      const serverWait = extractCooldownSecondsFromError(json.error);
       if (serverWait) {
         setResendCooldownSeconds(serverWait);
       }
-      throw new Error(formatOtpSendError(error.message));
+      throw new Error(json.error || 'Could not start account registration. Please try again.');
     }
 
     setStep1Data({ storeName: cleanStore, email: targetEmail, phoneNumber: cleanPhone });
     setPendingEmail(targetEmail);
+    setSignupPassword('');
+    setSignupConfirmPassword('');
     setOtpCode('');
     setOtpError(null);
     setMagicLinkSentNotice(null);
@@ -610,7 +652,7 @@ export function VendorOnboardingFlow({
     setMagicLinkSentNotice(null);
 
     try {
-      await sendOtpForStep1(step1Data);
+      await sendOtpForStep1(step1Data, true);
       setMagicLinkSentNotice(`A new 6-digit code was sent to ${step1Data.email}.`);
     } catch (err: any) {
       setOtpError(err?.message || 'Unable to send a new code right now.');
@@ -746,9 +788,9 @@ export function VendorOnboardingFlow({
                   {currentStep > 1 || isSuccess ? <CheckCircle2 className="w-4 h-4" /> : '1'}
                 </div>
                 <div>
-                  <p className="text-sm font-semibold text-white">Store details &amp; email confirmation</p>
+                  <p className="text-sm font-semibold text-white">Store details &amp; email verification</p>
                   <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    Confirm your email with a six-digit code — no password required.
+                    Create your password and verify your email with a six-digit code.
                   </p>
                 </div>
               </li>
@@ -952,7 +994,7 @@ export function VendorOnboardingFlow({
                       <span>Step 1: Store Details</span>
                     </h2>
                     <p className="text-xs text-muted mt-1 leading-relaxed">
-                      Enter your store details below. We will email you a six-digit code to confirm your account — no password needed.
+                      Enter your store details and create a password. We will email you a six-digit code to verify your email address.
                     </p>
                   </div>
 
@@ -1001,7 +1043,7 @@ export function VendorOnboardingFlow({
                       <span className="text-rose-600" aria-hidden="true">*</span>
                     </label>
                     <p id="onboard-email-hint" className="text-[11px] text-muted">
-                      Used for six-digit sign-in codes and settlement confirmations.
+                      Used for signing in, email verification, and security notifications.
                     </p>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
@@ -1068,6 +1110,69 @@ export function VendorOnboardingFlow({
                         <span>{errorsStep1.phoneNumber.message}</span>
                       </p>
                     )}
+                  </div>
+
+                  {/* Password */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-password" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Password</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="onboard-password"
+                        name="new-password"
+                        type={showSignupPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={signupPassword}
+                        onChange={(e) => {
+                          setSignupPassword(e.target.value);
+                          if (serverError) setServerError(null);
+                        }}
+                        placeholder="At least 15 characters"
+                        className="w-full pl-10 pr-11 py-3 rounded-xl border border-border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20 transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowSignupPassword((prev) => !prev)}
+                        aria-label={showSignupPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted hover:text-main cursor-pointer"
+                      >
+                        {showSignupPassword ? (
+                          <EyeOff className="w-4 h-4" aria-hidden="true" />
+                        ) : (
+                          <Eye className="w-4 h-4" aria-hidden="true" />
+                        )}
+                      </button>
+                    </div>
+                    <PasswordStrengthMeter password={signupPassword} />
+                  </div>
+
+                  {/* Confirm Password */}
+                  <div className="space-y-1.5">
+                    <label htmlFor="onboard-confirm-password" className="text-xs font-semibold text-main flex items-center gap-1">
+                      <span>Confirm password</span>
+                      <span className="text-rose-600" aria-hidden="true">*</span>
+                    </label>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" aria-hidden="true" />
+                      <input
+                        id="onboard-confirm-password"
+                        name="confirm-password"
+                        type={showSignupPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="new-password"
+                        value={signupConfirmPassword}
+                        onChange={(e) => {
+                          setSignupConfirmPassword(e.target.value);
+                          if (serverError) setServerError(null);
+                        }}
+                        placeholder="Re-enter your password"
+                        className="w-full pl-10 pr-4 py-3 rounded-xl border border-border bg-site text-sm text-main placeholder:text-muted focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20 transition-colors"
+                      />
+                    </div>
                   </div>
 
                   <div className="p-4 rounded-xl bg-site border border-border">

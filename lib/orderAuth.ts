@@ -43,6 +43,8 @@ export interface VendorWriteSessionResult {
     id: string;
     email: string;
     email_confirmed_at: string;
+    mfaEnrolled?: boolean;
+    aal?: 'aal1' | 'aal2';
   };
   vendor?: {
     id: string;

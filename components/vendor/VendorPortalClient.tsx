@@ -13,6 +13,8 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { Logo } from '@/components/brand/Logo';
 import { SellerAuthScreen } from '@/components/auth/SellerAuthScreen';
 import { SellerWelcomeTour } from '@/components/vendor/SellerWelcomeTour';
+import { VendorSecuritySettings } from '@/components/vendor/VendorSecuritySettings';
+import { sanitizeOtpDigits } from '@/lib/emailOtpAuth';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
 import type { WelcomeTourState } from '@/lib/welcomeTour';
 import {
@@ -73,6 +75,15 @@ interface VendorStatusApiPayload {
   } | null;
   waitlistRecorded?: boolean;
   welcomeTour?: WelcomeTourState;
+  security?: {
+    passwordConfigured: boolean;
+    passwordUpdatedAt: string | null;
+    mfaEnrolled: boolean;
+    currentAal: 'aal1' | 'aal2';
+    nextAal: 'aal1' | 'aal2';
+    mfaChallengeRequired: boolean;
+    needsPasswordMigration: boolean;
+  };
   gates?: VendorGateSnapshot;
 }
 
@@ -179,6 +190,11 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [welcomeTourReplay, setWelcomeTourReplay] = useState(false);
   const [welcomeTourSaving, setWelcomeTourSaving] = useState(false);
   const tourAutoEvaluatedRef = useRef(false);
+
+  // MFA challenge gate state (blocks AAL1 sessions when seller has TOTP MFA enrolled)
+  const [portalMfaCode, setPortalMfaCode] = useState('');
+  const [portalMfaError, setPortalMfaError] = useState<string | null>(null);
+  const [verifyingPortalMfa, setVerifyingPortalMfa] = useState(false);
 
   // Authenticated seller session email
   const [sessionEmail, setSessionEmail] = useState<string | null>(null);
@@ -604,6 +620,97 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   // LOGGED-OUT VIEW: Shared application-first seller sign-in screen (zero order form or orders list rendered)
   if (!sessionEmail) {
     return <SellerAuthScreen onAuthenticated={refreshVendorPortal} />;
+  }
+
+  // MFA CHALLENGE GATE: If seller has TOTP MFA enrolled and current session is still AAL1, require AAL2 verification
+  if (vendorStatus?.security?.mfaChallengeRequired) {
+    const handlePortalMfaVerify = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setPortalMfaError(null);
+      const clean = sanitizeOtpDigits(portalMfaCode);
+      if (clean.length !== 6) {
+        setPortalMfaError('Enter the 6-digit code from your authenticator app.');
+        return;
+      }
+      setVerifyingPortalMfa(true);
+      try {
+        const factorsRes = await supabase.auth.mfa.listFactors();
+        const verifiedFactor = (factorsRes.data?.totp || []).find((f: any) => f.status === 'verified');
+        if (!verifiedFactor) {
+          setPortalMfaError('No active authenticator factor found. Sign out and sign in again.');
+          return;
+        }
+        const chal = await supabase.auth.mfa.challenge({ factorId: verifiedFactor.id });
+        if (chal.error || !chal.data?.id) {
+          setPortalMfaError('Unable to verify authenticator code. Try again.');
+          return;
+        }
+        const ver = await supabase.auth.mfa.verify({
+          factorId: verifiedFactor.id,
+          challengeId: chal.data.id,
+          code: clean,
+        });
+        if (ver.error) {
+          setPortalMfaError('That authenticator code is invalid or expired. Try the next code.');
+          return;
+        }
+        setPortalMfaCode('');
+        await refreshVendorPortal();
+      } catch {
+        setPortalMfaError('Unable to verify authenticator code right now.');
+      } finally {
+        setVerifyingPortalMfa(false);
+      }
+    };
+
+    return (
+      <div className="min-h-dvh w-full bg-site flex items-center justify-center p-4">
+        <div className="w-full max-w-md bg-surface border border-border rounded-3xl p-6 sm:p-8 shadow-card space-y-5">
+          <div className="flex items-center justify-between">
+            <Logo variant="full" height={24} withLink={false} />
+            <button
+              type="button"
+              onClick={handleVendorSignOut}
+              className="text-xs font-semibold text-muted hover:text-main cursor-pointer"
+            >
+              Sign out
+            </button>
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="!text-xl font-heading font-semibold text-main">
+              Verify your authenticator
+            </h1>
+            <p className="text-xs text-muted leading-relaxed">
+              Enter the 6-digit code from your authenticator app to access <strong className="text-main">{sessionEmail}</strong>.
+            </p>
+          </div>
+          {portalMfaError && (
+            <div role="alert" className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-800">
+              {portalMfaError}
+            </div>
+          )}
+          <form onSubmit={handlePortalMfaVerify} className="space-y-4">
+            <input
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={portalMfaCode}
+              onChange={(e) => setPortalMfaCode(sanitizeOtpDigits(e.target.value))}
+              placeholder="000000"
+              className="w-full min-h-[48px] bg-site border border-border rounded-xl px-4 py-3 text-center text-lg font-heading tabular-nums font-bold tracking-[0.25em] text-main focus:outline-none focus:ring-2 focus:border-accent focus:ring-accent/20"
+            />
+            <button
+              type="submit"
+              disabled={verifyingPortalMfa || portalMfaCode.length !== 6}
+              className="w-full min-h-[46px] py-3 px-4 rounded-xl bg-accent hover:opacity-95 text-white font-semibold text-sm cursor-pointer disabled:opacity-50"
+            >
+              {verifyingPortalMfa ? 'Verifying...' : 'Verify and continue'}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
   }
 
   // AUTHENTICATED SELLER APPLICATION SHELL
@@ -1068,6 +1175,33 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                         </div>
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {/* One-Time Password Setup Prompt for Existing OTP-Only Seller Accounts */}
+                {vendorStatus?.security?.needsPasswordMigration && (
+                  <div className="bg-surface border border-accent/30 rounded-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-xl bg-accent/10 text-accent flex items-center justify-center shrink-0">
+                        <Lock className="w-4 h-4" aria-hidden="true" />
+                      </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-sm font-heading font-semibold text-main">
+                          Set up your password for faster sign-in
+                        </p>
+                        <p className="text-xs text-muted leading-snug">
+                          Relyvora now supports email and password sign-in with authenticator-app protection. Your store profile, verification, and orders remain unchanged.
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => navigateSection('settings')}
+                      className="shrink-0 px-3.5 py-2 rounded-xl bg-accent hover:opacity-95 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-opacity"
+                    >
+                      <span>Set up password</span>
+                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
                   </div>
                 )}
 
@@ -1774,64 +1908,73 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
 
           {/* ===================== SETTINGS SECTION ===================== */}
           {activeSection === 'settings' && (
-            <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-6">
-              <div className="border-b border-border pb-4">
-                <h2 className="!text-lg font-heading font-semibold text-main">Account settings</h2>
-                <p className="text-xs text-muted mt-0.5">
-                  Your registered seller details and verification status.
-                </p>
+            <div className="space-y-6">
+              <div className="bg-surface border border-border rounded-2xl p-5 sm:p-6 space-y-6">
+                <div className="border-b border-border pb-4">
+                  <h2 className="!text-lg font-heading font-semibold text-main">Account settings</h2>
+                  <p className="text-xs text-muted mt-0.5">
+                    Your registered seller details and verification status.
+                  </p>
+                </div>
+
+                <dl className="divide-y divide-border text-sm">
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <dt className="text-xs font-medium text-muted">Store name</dt>
+                    <dd className="font-semibold text-main">{storeName}</dd>
+                  </div>
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <dt className="text-xs font-medium text-muted">Email address</dt>
+                    <dd className="font-medium text-main">{sessionEmail}</dd>
+                  </div>
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <dt className="text-xs font-medium text-muted">Identity verification</dt>
+                    <dd className="font-semibold text-main">
+                      {kycVerified
+                        ? 'Verified'
+                        : gates.kycEnabled
+                          ? 'Action required'
+                          : 'Opens at launch'}
+                    </dd>
+                  </div>
+                  <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
+                    <dt className="text-xs font-medium text-muted">Settlement bank account</dt>
+                    <dd className="font-medium text-main">
+                      {payoutReady ? 'Bank account linked' : 'Not yet verified'}
+                    </dd>
+                  </div>
+                </dl>
+
+                {!accountVerified && gates.kycEnabled && (
+                  <div className="pt-2">
+                    <Link
+                      href="/vendor/onboarding"
+                      className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold"
+                    >
+                      <span>Complete verification</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </Link>
+                  </div>
+                )}
+
+                <div className="pt-4 border-t border-border space-y-2">
+                  <p className="text-xs font-semibold text-main">Legal &amp; platform resources</p>
+                  <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
+                    <Link href="/about" className="hover:text-main transition-colors">About Relyvora</Link>
+                    <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Terms</Link>
+                    <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Privacy</Link>
+                    <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Dispute Policy</Link>
+                    <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Prohibited Items</Link>
+                    <a href="mailto:support@relyvora.com" className="text-accent hover:underline font-medium">support@relyvora.com</a>
+                  </div>
+                </div>
               </div>
 
-              <dl className="divide-y divide-border text-sm">
-                <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <dt className="text-xs font-medium text-muted">Store name</dt>
-                  <dd className="font-semibold text-main">{storeName}</dd>
-                </div>
-                <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <dt className="text-xs font-medium text-muted">Email address</dt>
-                  <dd className="font-medium text-main">{sessionEmail}</dd>
-                </div>
-                <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <dt className="text-xs font-medium text-muted">Identity verification</dt>
-                  <dd className="font-semibold text-main">
-                    {kycVerified
-                      ? 'Verified'
-                      : gates.kycEnabled
-                        ? 'Action required'
-                        : 'Opens at launch'}
-                  </dd>
-                </div>
-                <div className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-1">
-                  <dt className="text-xs font-medium text-muted">Settlement bank account</dt>
-                  <dd className="font-medium text-main">
-                    {payoutReady ? 'Bank account linked' : 'Not yet verified'}
-                  </dd>
-                </div>
-              </dl>
-
-              {!accountVerified && gates.kycEnabled && (
-                <div className="pt-2">
-                  <Link
-                    href="/vendor/onboarding"
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-accent hover:opacity-95 text-white text-xs sm:text-sm font-semibold"
-                  >
-                    <span>Complete verification</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </Link>
-                </div>
-              )}
-
-              <div className="pt-4 border-t border-border space-y-2">
-                <p className="text-xs font-semibold text-main">Legal &amp; platform resources</p>
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-muted">
-                  <Link href="/about" className="hover:text-main transition-colors">About Relyvora</Link>
-                  <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Terms</Link>
-                  <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Privacy</Link>
-                  <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Dispute Policy</Link>
-                  <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">Prohibited Items</Link>
-                  <a href="mailto:support@relyvora.com" className="text-accent hover:underline font-medium">support@relyvora.com</a>
-                </div>
-              </div>
+              {/* Account Security Section (Password, TOTP MFA, Sessions, Security Activity) */}
+              <VendorSecuritySettings
+                storeName={storeName}
+                onSecurityChanged={refreshVendorPortal}
+                onSignedOutAll={handleVendorSignOut}
+              />
             </div>
           )}
 

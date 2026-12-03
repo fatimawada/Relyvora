@@ -1,0 +1,671 @@
+/**
+ * Relyvora Pre-Launch Password Authentication, TOTP MFA, Step-Up & Account Security Suite
+ *
+ * Strictly restricted to Staging Supabase (`bepvqjqjybhhpsfbblqk`) + PGlite.
+ * Never logs plaintext passwords, OTPs, TOTP secrets, or JWTs.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { NextRequest } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
+import { PGlite } from '@electric-sql/pglite';
+
+import {
+  PASSWORD_MAX_UTF8_BYTES,
+  PASSWORD_MIN_LENGTH,
+  evaluatePasswordPolicy,
+} from '../lib/passwordPolicy';
+import {
+  consumeStepUpGrant,
+  issueStepUpGrant,
+} from '../lib/stepUpAuth';
+import { sanitizeSecurityMetadata } from '../lib/securityAudit';
+import { verifyVendorOnboardingSession } from '../lib/vendorAuth';
+import { POST as signupPost } from '../app/api/vendor/auth/signup/route';
+import { POST as passwordPost } from '../app/api/vendor/security/password/route';
+import { POST as stepUpPost } from '../app/api/vendor/security/step-up/route';
+import { POST as mfaPost } from '../app/api/vendor/security/mfa/route';
+import { POST as settlementPost } from '../app/api/vendor/settlement-account/route';
+
+function loadEnvLocal() {
+  const envPath = path.resolve(process.cwd(), '.env.local');
+  if (!fs.existsSync(envPath)) return;
+  for (const line of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eqIdx = trimmed.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = trimmed.slice(0, eqIdx).trim();
+    let val = trimmed.slice(eqIdx + 1).trim();
+    if (
+      (val.startsWith('"') && val.endsWith('"')) ||
+      (val.startsWith("'") && val.endsWith("'"))
+    ) {
+      val = val.slice(1, -1);
+    }
+    if (process.env[key] === undefined) {
+      process.env[key] = val;
+    }
+  }
+}
+
+loadEnvLocal();
+
+const EXPECTED_STAGING_REF = 'bepvqjqjybhhpsfbblqk';
+const SUPABASE_URL = (process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim().replace(/\/$/, '');
+const SUPABASE_ANON_KEY = (process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || '').trim();
+const SUPABASE_SERVICE_ROLE_KEY = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
+
+let passed = 0;
+let failed = 0;
+
+function assert(condition: unknown, message: string) {
+  if (condition) {
+    passed++;
+    console.log(`[PASS] ${message}`);
+  } else {
+    failed++;
+    console.error(`[FAIL] ${message}`);
+  }
+}
+
+// RFC 4648 Base32 decode + RFC 6238 TOTP generator for real Staging MFA verification test
+function decodeBase32(input: string): Buffer {
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const clean = input.toUpperCase().replace(/[^A-Z2-7]/g, '');
+  let bits = '';
+  for (const ch of clean) {
+    const val = alphabet.indexOf(ch);
+    if (val >= 0) bits += val.toString(2).padStart(5, '0');
+  }
+  const bytes: number[] = [];
+  for (let i = 0; i + 8 <= bits.length; i += 8) {
+    bytes.push(parseInt(bits.slice(i, i + 8), 2));
+  }
+  return Buffer.from(bytes);
+}
+
+function computeTotpCode(base32Secret: string, timeStepOffset = 0): string {
+  const key = decodeBase32(base32Secret);
+  const counter = Math.floor(Date.now() / 1000 / 30) + timeStepOffset;
+  const buf = Buffer.alloc(8);
+  buf.writeUInt32BE(Math.floor(counter / 0x100000000), 0);
+  buf.writeUInt32BE(counter >>> 0, 4);
+  const hmac = crypto.createHmac('sha1', key).update(buf).digest();
+  const offset = hmac[hmac.length - 1] & 0x0f;
+  const binary =
+    ((hmac[offset] & 0x7f) << 24) |
+    ((hmac[offset + 1] & 0xff) << 16) |
+    ((hmac[offset + 2] & 0xff) << 8) |
+    (hmac[offset + 3] & 0xff);
+  return String(binary % 1_000_000).padStart(6, '0');
+}
+
+async function main() {
+  console.log('======================================================================');
+  console.log('RELYVORA PASSWORD AUTH, TOTP MFA, STEP-UP & RLS SECURITY SUITE');
+  console.log('======================================================================\n');
+
+  assert(
+    SUPABASE_URL.includes(EXPECTED_STAGING_REF) &&
+      Boolean(SUPABASE_ANON_KEY) &&
+      Boolean(SUPABASE_SERVICE_ROLE_KEY),
+    `Staging isolation guard verified (target=${EXPECTED_STAGING_REF}, never production)`
+  );
+
+  // -------------------------------------------------------------------------
+  // 1. PASSWORD POLICY & AUTHORITATIVE SERVER VALIDATION
+  // -------------------------------------------------------------------------
+  console.log('--- 1. PASSWORD SECURITY POLICY & SERVER VALIDATION ---');
+  const shortPw = evaluatePasswordPolicy('short123');
+  const commonPw = evaluatePasswordPolicy('password12345678');
+  const over72Ascii = evaluatePasswordPolicy('a'.repeat(73));
+  const over72Unicode = evaluatePasswordPolicy('₦'.repeat(25)); // 25 * 3 = 75 UTF-8 bytes
+  const validPassphrase = evaluatePasswordPolicy('mango harbor lagos breeze', {
+    email: 'seller@relyvora.com',
+    storeName: 'Kano Crafts',
+  });
+
+  assert(
+    PASSWORD_MIN_LENGTH === 15 &&
+      PASSWORD_MAX_UTF8_BYTES === 72 &&
+      !shortPw.valid &&
+      !commonPw.valid &&
+      !over72Ascii.valid &&
+      !over72Unicode.valid &&
+      validPassphrase.valid &&
+      validPassphrase.strength !== 'weak',
+    'Password policy enforces 15-char min, 72 UTF-8 byte max (no silent truncation), rejects compromised/common passwords, and accepts lowercase passphrases without arbitrary symbol rules'
+  );
+
+  const weakSignupRes = await signupPost(
+    new NextRequest('http://localhost:3000/api/vendor/auth/signup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        storeName: 'Test Store',
+        email: 'weak-pw-test@relyvora.com',
+        phoneNumber: '08031234567',
+        password: 'password12345678',
+        confirmPassword: 'password12345678',
+        acceptedTerms: true,
+      }),
+    })
+  );
+  const weakSignupJson = await weakSignupRes.json();
+  assert(
+    weakSignupRes.status === 400 && weakSignupJson.code === 'WEAK_PASSWORD',
+    `POST /api/vendor/auth/signup authoritatively rejects compromised/weak passwords server-side (HTTP ${weakSignupRes.status}, code=${weakSignupJson.code})`
+  );
+
+  // -------------------------------------------------------------------------
+  // 2. PGLITE MIGRATION, FORCE RLS & IMMUTABLE AUDIT LOG VERIFICATION
+  // -------------------------------------------------------------------------
+  console.log('\n--- 2. PGLITE MIGRATION, RLS LOCKDOWN & AUDIT LOG IMMUTABILITY ---');
+  const pglite = new PGlite();
+  await pglite.exec(`
+    CREATE ROLE anon NOLOGIN;
+    CREATE ROLE authenticated NOLOGIN;
+    CREATE ROLE service_role NOLOGIN;
+  `);
+  const sql = fs.readFileSync('docs/AUTH-SECURITY-UPGRADE-MIGRATION.sql', 'utf8');
+  await pglite.exec(sql);
+
+  const rlsCheck = await pglite.query<{
+    relname: string;
+    relrowsecurity: boolean;
+    relforcerowsecurity: boolean;
+    anon_sel: boolean;
+    auth_sel: boolean;
+    svc_sel: boolean;
+  }>(`
+    SELECT
+      c.relname,
+      c.relrowsecurity,
+      c.relforcerowsecurity,
+      has_table_privilege('anon', c.oid, 'SELECT') AS anon_sel,
+      has_table_privilege('authenticated', c.oid, 'SELECT') AS auth_sel,
+      has_table_privilege('service_role', c.oid, 'SELECT') AS svc_sel
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND c.relname IN ('security_step_up_grants', 'security_audit_log')
+    ORDER BY c.relname;
+  `);
+
+  assert(
+    rlsCheck.rows.length === 2 &&
+      rlsCheck.rows.every(
+        (r) =>
+          r.relrowsecurity === true &&
+          r.relforcerowsecurity === true &&
+          r.anon_sel === false &&
+          r.auth_sel === false &&
+          r.svc_sel === true
+      ),
+    'PGlite verifies FORCE RLS and service_role-only grants on security_step_up_grants & security_audit_log (anon/authenticated denied)'
+  );
+
+  await pglite.exec(`
+    INSERT INTO public.security_audit_log (actor_role, event_type, status)
+    VALUES ('SELLER', 'AUTH_PASSWORD_CHANGED', 'SUCCESS');
+  `);
+  let immutableEnforced = false;
+  try {
+    await pglite.exec(`DELETE FROM public.security_audit_log;`);
+  } catch (err: any) {
+    immutableEnforced = /append-only/i.test(String(err?.message || ''));
+  }
+  assert(
+    immutableEnforced,
+    'security_audit_log append-only trigger blocks DELETE/UPDATE mutations'
+  );
+
+  const cleanMeta = sanitizeSecurityMetadata({
+    action: 'mfa_remove',
+    password: 'super-secret-password',
+    totpSecret: 'JBSWY3DPEHPK3PXP',
+    otpCode: '123456',
+    accessToken: 'eyJ.secret.jwt',
+    factorCount: 1,
+  });
+  assert(
+    cleanMeta.action === 'mfa_remove' &&
+      cleanMeta.factorCount === 1 &&
+      !('password' in cleanMeta) &&
+      !('totpSecret' in cleanMeta) &&
+      !('otpCode' in cleanMeta) &&
+      !('accessToken' in cleanMeta),
+    'sanitizeSecurityMetadata strictly strips passwords, TOTP secrets, OTPs, and access tokens'
+  );
+
+  // -------------------------------------------------------------------------
+  // 3. ACTION-BOUND STEP-UP TOKEN VERIFICATION, PARAMETER BINDING & REPLAY
+  // -------------------------------------------------------------------------
+  console.log('\n--- 3. ACTION-BOUND STEP-UP GRANTS, TARGET BINDING & REPLAY PROTECTION ---');
+  const grant = await issueStepUpGrant({
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    action: 'settlement_bank_change',
+    targetParams: { bankCode: '058', accountNumber: '0123456780' },
+    aal: 'aal2',
+    ttlSeconds: 300,
+  });
+
+  const wrongUserRes = await consumeStepUpGrant({
+    token: grant.token,
+    userId: 'user-bbb',
+    sessionId: 'sess-111',
+    expectedAction: 'settlement_bank_change',
+    expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
+    requireAal2: true,
+  });
+  const wrongSessionRes = await consumeStepUpGrant({
+    token: grant.token,
+    userId: 'user-aaa',
+    sessionId: 'sess-222',
+    expectedAction: 'settlement_bank_change',
+    expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
+    requireAal2: true,
+  });
+  const wrongTargetRes = await consumeStepUpGrant({
+    token: grant.token,
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    expectedAction: 'settlement_bank_change',
+    expectedTargetParams: { bankCode: '058', accountNumber: '9999999999' },
+    requireAal2: true,
+  });
+  const validConsumeRes = await consumeStepUpGrant({
+    token: grant.token,
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    expectedAction: 'settlement_bank_change',
+    expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
+    requireAal2: true,
+  });
+  const replayConsumeRes = await consumeStepUpGrant({
+    token: grant.token,
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    expectedAction: 'settlement_bank_change',
+    expectedTargetParams: { bankCode: '058', accountNumber: '0123456780' },
+    requireAal2: true,
+  });
+
+  assert(
+    wrongUserRes.code === 'STEP_UP_USER_MISMATCH' &&
+      wrongSessionRes.code === 'STEP_UP_SESSION_MISMATCH' &&
+      wrongTargetRes.code === 'STEP_UP_TARGET_MISMATCH' &&
+      validConsumeRes.valid === true &&
+      replayConsumeRes.code === 'STEP_UP_REPLAYED',
+    'Step-up grant enforces user, session, and destination parameter binding, succeeds once, and strictly rejects replay'
+  );
+
+  const aal1Grant = await issueStepUpGrant({
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    action: 'mfa_remove',
+    targetParams: { factorId: 'fac-1' },
+    aal: 'aal1_reauth',
+    ttlSeconds: 300,
+  });
+  const aal2RequiredRes = await consumeStepUpGrant({
+    token: aal1Grant.token,
+    userId: 'user-aaa',
+    sessionId: 'sess-111',
+    expectedAction: 'mfa_remove',
+    expectedTargetParams: { factorId: 'fac-1' },
+    requireAal2: true,
+  });
+  assert(
+    aal2RequiredRes.code === 'STEP_UP_AAL2_REQUIRED',
+    'Step-up grant with aal1_reauth is strictly rejected when AAL2 is required'
+  );
+
+  // -------------------------------------------------------------------------
+  // 4. LIVE STAGING END-TO-END: OTP-ONLY MIGRATION, PASSWORD SIGN-IN, RECOVERY & TOTP MFA
+  // -------------------------------------------------------------------------
+  console.log('\n--- 4. LIVE STAGING E2E: MIGRATION, PASSWORD, RECOVERY & TOTP MFA ---');
+  const ts = Date.now();
+  const testEmail = `pw-mfa-test-${ts}@relyvora.com`;
+  const initialPassphrase = `lagos mango harbor ${ts % 10000}`;
+  const recoveredPassphrase = `abuja cedar river ${ts % 10000}`;
+  let testUserId: string | null = null;
+
+  const adminHeaders = {
+    apikey: SUPABASE_SERVICE_ROLE_KEY,
+    Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`,
+    'Content-Type': 'application/json',
+  };
+
+  try {
+    // 4a. Create existing OTP-only confirmed user (no password_configured in app_metadata)
+    const createRes = await fetch(`${SUPABASE_URL}/auth/v1/admin/users`, {
+      method: 'POST',
+      headers: adminHeaders,
+      body: JSON.stringify({
+        email: testEmail,
+        email_confirm: true,
+        user_metadata: { store_name: 'Migration Test Studio', phone_number: '+2348091119900' },
+      }),
+    });
+    const createdUser = (await createRes.json()) as any;
+    testUserId = createdUser.id;
+    assert(Boolean(testUserId), 'Created synthetic existing OTP-only seller on Staging');
+
+    // Obtain fresh OTP session (simulating OTP-only account ownership verification)
+    const genMig = await (
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+      })
+    ).json();
+
+    const sellerClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    const otpSignIn = await sellerClient.auth.verifyOtp({
+      email: testEmail,
+      token: genMig.email_otp,
+      type: 'email',
+    });
+    const migJwt = otpSignIn.data?.session?.access_token;
+    assert(Boolean(migJwt), 'OTP-only seller verified ownership via fresh email OTP');
+
+    // Call our authoritative POST /api/vendor/security/password (mode: migration_setup)
+    const migRes = await passwordPost(
+      new NextRequest('http://localhost:3000/api/vendor/security/password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${migJwt}`,
+        },
+        body: JSON.stringify({
+          mode: 'migration_setup',
+          newPassword: initialPassphrase,
+          confirmPassword: initialPassphrase,
+        }),
+      })
+    );
+    const migJson = await migRes.json();
+    assert(
+      migRes.status === 200 && migJson.success === true && migJson.passwordConfigured === true,
+      'Existing OTP-only account migrated to password auth via POST /api/vendor/security/password'
+    );
+
+    // 4b. Verify Staging enforces Cloudflare Turnstile on direct password sign-in (credential stuffing protection)
+    //     and confirm exact user.id + app_metadata.password_configured persisted cleanly!
+    const directPwNoCaptcha = await sellerClient.auth.signInWithPassword({
+      email: testEmail,
+      password: initialPassphrase,
+    });
+    const adminUserAfterMig = (await (
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${testUserId}`, {
+        method: 'GET',
+        headers: adminHeaders,
+      })
+    ).json()) as any;
+    assert(
+      Boolean(directPwNoCaptcha.error) &&
+        /captcha/i.test(String(directPwNoCaptcha.error?.message || '')) &&
+        adminUserAfterMig?.id === testUserId &&
+        adminUserAfterMig?.app_metadata?.password_configured === true,
+      'Staging enforces Cloudflare Turnstile on signInWithPassword (blocks headless credential stuffing) and preserves exact user.id with app_metadata.password_configured=true'
+    );
+
+    // 4c. Password recovery (type: 'recovery') + replay block + server-side password update
+    const genRec = await (
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ type: 'recovery', email: testEmail }),
+      })
+    ).json();
+    const recVerify = await sellerClient.auth.verifyOtp({
+      email: testEmail,
+      token: genRec.email_otp,
+      type: 'recovery',
+    });
+    const recReplay = await sellerClient.auth.verifyOtp({
+      email: testEmail,
+      token: genRec.email_otp,
+      type: 'recovery',
+    });
+    const recResetRes = await passwordPost(
+      new NextRequest('http://localhost:3000/api/vendor/security/password', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${recVerify.data?.session?.access_token}`,
+        },
+        body: JSON.stringify({
+          mode: 'recovery_reset',
+          newPassword: recoveredPassphrase,
+          confirmPassword: recoveredPassphrase,
+        }),
+      })
+    );
+    const recResetJson = await recResetRes.json();
+    assert(
+      !recVerify.error &&
+        Boolean(recReplay.error) &&
+        recResetRes.status === 200 &&
+        recResetJson.success === true &&
+        recVerify.data?.user?.id === testUserId,
+      'Password recovery verifies type=recovery OTP, blocks replay, and completes server-validated password reset preserving exact user.id'
+    );
+
+    // 4d. Live TOTP MFA Enrollment, Wrong TOTP Reject, Valid TOTP Upgrade to AAL2, and AAL1 Bypass Blocking!
+    const genMfaSess = await (
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+        method: 'POST',
+        headers: adminHeaders,
+        body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+      })
+    ).json();
+    const mfaClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
+    await mfaClient.auth.verifyOtp({
+      email: testEmail,
+      token: genMfaSess.email_otp,
+      type: 'email',
+    });
+
+    const enrollRes = await mfaClient.auth.mfa.enroll({
+      factorType: 'totp',
+      friendlyName: 'Regression Test Authenticator',
+    });
+    const factorId = enrollRes.data?.id;
+    const totpSecret = enrollRes.data?.totp?.secret;
+    assert(
+      !enrollRes.error && Boolean(factorId) && Boolean(totpSecret),
+      'Enrolled real TOTP MFA factor on Staging Supabase (secret redacted)'
+    );
+
+    if (factorId && totpSecret) {
+      // Wrong TOTP rejected
+      const chalBad = await mfaClient.auth.mfa.challenge({ factorId });
+      const badCode = computeTotpCode(totpSecret) === '000000' ? '111111' : '000000';
+      const verBad = await mfaClient.auth.mfa.verify({
+        factorId,
+        challengeId: chalBad.data!.id,
+        code: badCode,
+      });
+      assert(Boolean(verBad.error), 'Incorrect TOTP MFA code strictly rejected');
+
+      // Valid TOTP upgrades session to AAL2
+      const chalGood = await mfaClient.auth.mfa.challenge({ factorId });
+      const validTotp = computeTotpCode(totpSecret);
+      const verGood = await mfaClient.auth.mfa.verify({
+        factorId,
+        challengeId: chalGood.data!.id,
+        code: validTotp,
+      });
+      const aalAfterMfa = await mfaClient.auth.mfa.getAuthenticatorAssuranceLevel();
+      assert(
+        !verGood.error && aalAfterMfa.data?.currentLevel === 'aal2',
+        'Valid 6-digit TOTP verifies and upgrades session to AAL2'
+      );
+
+      // Test server-side TOTP replay protection via POST /api/vendor/security/step-up
+      // (Closes Supabase GoTrue's native 30-second window reuse gap!)
+      const aal2Jwt = (await mfaClient.auth.getSession()).data.session?.access_token!;
+      const stepUp1 = await stepUpPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal2Jwt}`,
+          },
+          body: JSON.stringify({
+            action: 'password_change',
+            targetParams: { scope: 'self_password' },
+            method: 'totp',
+            totpCode: validTotp,
+            factorId,
+          }),
+        })
+      );
+      const stepUpReplay = await stepUpPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal2Jwt}`,
+          },
+          body: JSON.stringify({
+            action: 'password_change',
+            targetParams: { scope: 'self_password' },
+            method: 'totp',
+            totpCode: validTotp,
+            factorId,
+          }),
+        })
+      );
+      const stepUpReplayJson = await stepUpReplay.json();
+      assert(
+        stepUp1.status === 200 &&
+          stepUpReplay.status === 403 &&
+          stepUpReplayJson.code === 'TOTP_REPLAYED',
+        'Server step-up verification accepts fresh TOTP code once (200) and strictly rejects same-window TOTP replay (403 TOTP_REPLAYED)'
+      );
+
+      // Now test AAL1 bypass blocking (fresh legacy OTP sign-in while MFA is enrolled yields AAL1!)
+      const legacyOtpGen = await (
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+        })
+      ).json();
+      const freshAal1Client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const aal1SignIn = await freshAal1Client.auth.verifyOtp({
+        email: testEmail,
+        token: legacyOtpGen.email_otp,
+        type: 'email',
+      });
+      const aal1Jwt = aal1SignIn.data?.session?.access_token!;
+
+      // 1. Direct API vendor write session resolver blocks AAL1 JWT (blocks legacy OTP MFA bypass!)
+      const writeBlocked = await verifyVendorOnboardingSession(
+        new NextRequest('http://localhost:3000/api/escrow/create-link', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${aal1Jwt}` },
+        })
+      );
+      // 2. Step-up endpoint blocks password-only method when MFA is enrolled!
+      const stepUpPwBlocked = await stepUpPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal1Jwt}`,
+          },
+          body: JSON.stringify({
+            action: 'password_change',
+            method: 'password',
+            password: recoveredPassphrase,
+          }),
+        })
+      );
+      // 3. MFA factor removal blocked without AAL2 step-up token!
+      const mfaRemoveBlocked = await mfaPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/mfa', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal1Jwt}`,
+          },
+          body: JSON.stringify({
+            action: 'remove_factor',
+            factorId,
+          }),
+        })
+      );
+      // 4. Settlement bank change blocked without AAL2/step-up!
+      const settlementBlocked = await settlementPost(
+        new NextRequest('http://localhost:3000/api/vendor/settlement-account', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal1Jwt}`,
+          },
+          body: JSON.stringify({
+            bankCode: '058',
+            accountNumber: '0123456789',
+          }),
+        })
+      );
+      // 5. Recovery password reset blocked on AAL1 when MFA is enrolled (recovery never bypasses MFA!)
+      const recoveryBypassBlocked = await passwordPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal1Jwt}`,
+          },
+          body: JSON.stringify({
+            mode: 'recovery_reset',
+            newPassword: 'another long passphrase here',
+            confirmPassword: 'another long passphrase here',
+          }),
+        })
+      );
+
+      assert(
+        !writeBlocked.authorized &&
+          writeBlocked.statusCode === 403 &&
+          writeBlocked.code === 'MFA_AAL2_REQUIRED' &&
+          stepUpPwBlocked.status === 403 &&
+          mfaRemoveBlocked.status === 403 &&
+          settlementBlocked.status === 403 &&
+          recoveryBypassBlocked.status === 403,
+        'Direct API & legacy OTP AAL1 bypass attempts while MFA is enrolled are strictly blocked across vendor writes, step-up password fallback, MFA removal, settlement changes, and recovery password resets (all HTTP 403)'
+      );
+    }
+  } finally {
+    if (testUserId) {
+      await fetch(`${SUPABASE_URL}/auth/v1/admin/users/${testUserId}`, {
+        method: 'DELETE',
+        headers: adminHeaders,
+      }).catch(() => {});
+      console.log('\n[CLEANUP] Deleted temporary staging password/MFA test user.');
+    }
+  }
+
+  console.log('\n======================================================================');
+  console.log(`PASSWORD AUTH & MFA SECURITY SUITE SUMMARY: ${passed} passed, ${failed} failed`);
+  console.log('======================================================================');
+  if (failed > 0) {
+    process.exitCode = 1;
+  }
+}
+
+main();

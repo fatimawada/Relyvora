@@ -3,7 +3,7 @@ import crypto from 'crypto';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { calculatePricing } from '@/lib/pricing';
 import { getServerPaymentsMode } from '@/lib/paymentsMode';
-import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
+import { evaluateLivePaymentGateServer, isLiveLaunchReady } from '@/lib/launchGates';
 import { AUTHORITATIVE_POLICY_VERSIONS } from '@/lib/policyVersions';
 import {
   getVendorAllowlistModeServer,
@@ -67,6 +67,22 @@ export async function POST(request: NextRequest) {
           success: false,
           code: liveGate.code || 'PAYMENTS_NOT_LIVE',
           error: liveGate.error || 'Payments open soon.',
+        },
+        { status: 403 }
+      );
+    }
+
+    // 1c. Live Financial MFA Gate: live payment-link creation requires enrolled & verified TOTP MFA (AAL2)
+    if (
+      isLiveLaunchReady() &&
+      (!vendorSession.user?.mfaEnrolled || vendorSession.user?.aal !== 'aal2')
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'MFA_ENROLLMENT_REQUIRED',
+          error:
+            'Enroll and verify an authenticator app in Account Security before creating live payment links.',
         },
         { status: 403 }
       );

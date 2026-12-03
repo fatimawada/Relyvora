@@ -16,7 +16,8 @@ export type VendorAuthErrorCode =
   | 'UNAUTHORIZED'
   | 'EMAIL_NOT_CONFIRMED'
   | 'EMAIL_MISMATCH'
-  | 'VENDOR_NOT_ALLOWLISTED';
+  | 'VENDOR_NOT_ALLOWLISTED'
+  | 'MFA_AAL2_REQUIRED';
 
 export interface VendorSessionResult {
   authorized: boolean;
@@ -27,6 +28,8 @@ export interface VendorSessionResult {
     id: string;
     email: string;
     email_confirmed_at: string;
+    mfaEnrolled?: boolean;
+    aal?: 'aal1' | 'aal2';
   };
 }
 
@@ -106,6 +109,60 @@ export async function verifyVendorOnboardingSession(
     };
   }
 
+  // Enforce AAL2 whenever verified TOTP MFA is enrolled (blocks password or legacy OTP AAL1 bypass!)
+  const verifiedTotpFactors = Array.isArray(user.factors)
+    ? user.factors.filter((f: any) => f.factor_type === 'totp' && f.status === 'verified')
+    : [];
+  let mfaEnrolled = verifiedTotpFactors.length > 0;
+  let currentAal: 'aal1' | 'aal2' = 'aal1';
+
+  let jwtToken = bearerToken;
+  if (!jwtToken && ssrClient.auth?.getSession) {
+    try {
+      const sessRes = await ssrClient.auth.getSession();
+      jwtToken = sessRes?.data?.session?.access_token || null;
+    } catch {
+      jwtToken = null;
+    }
+  }
+  if (jwtToken && typeof jwtToken === 'string') {
+    const parts = jwtToken.split('.');
+    if (parts.length === 3) {
+      try {
+        const padded = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+        const payload = JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+        if (payload?.aal === 'aal2') {
+          currentAal = 'aal2';
+          mfaEnrolled = true;
+        }
+      } catch {
+        // ignore malformed token payload
+      }
+    }
+  }
+  if (ssrClient.auth?.mfa?.getAuthenticatorAssuranceLevel) {
+    try {
+      const aalRes = await ssrClient.auth.mfa.getAuthenticatorAssuranceLevel();
+      if (aalRes?.data?.currentLevel === 'aal2') {
+        currentAal = 'aal2';
+        mfaEnrolled = true;
+      } else if (aalRes?.data?.nextLevel === 'aal2') {
+        mfaEnrolled = true;
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (mfaEnrolled && currentAal !== 'aal2') {
+    return {
+      authorized: false,
+      statusCode: 403,
+      code: 'MFA_AAL2_REQUIRED',
+      error: 'Forbidden: Authenticator-app MFA verification (AAL2) is required before performing this action.',
+    };
+  }
+
   return {
     authorized: true,
     statusCode: 200,
@@ -113,6 +170,8 @@ export async function verifyVendorOnboardingSession(
       id: String(user.id),
       email: String(user.email).trim().toLowerCase(),
       email_confirmed_at: String(user.email_confirmed_at),
+      mfaEnrolled,
+      aal: currentAal,
     },
   };
 }
