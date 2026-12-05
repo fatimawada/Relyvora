@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createEvidenceSignedUrl, getAuthorizedEvidenceSummary } from '@/lib/evidenceStorage';
 import { getServiceSupabase } from '@/lib/supabaseServer';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { parseActorScopeContext, resolveOrderActor } from '@/lib/orderAuth';
 import { sendSystemAlert } from '@/lib/alerts';
 
 export async function GET(request: NextRequest) {
@@ -36,8 +36,9 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    // Ignore ?viewerRole= query param completely; derive role strictly from authenticated session
-    const actor = await resolveOrderActor(request, tx, supabase);
+    // Ignore ?viewerRole= query param completely; optional ?context= narrows scope only
+    const scope = parseActorScopeContext(request.nextUrl.searchParams.get('context'));
+    const actor = await resolveOrderActor(request, tx, supabase, { scope });
     if (!actor.authenticated || !actor.role) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Authentication required to access order evidence.' },

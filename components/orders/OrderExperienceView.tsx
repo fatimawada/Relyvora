@@ -18,11 +18,13 @@ import { Transaction } from '@/lib/types';
 import { formatNaira } from '@/lib/pricing';
 import { formatShortOrderRef, formatWatDate, formatWatDateTime } from '@/lib/dateFormat';
 import { DISPUTE_SCENARIOS, getEligibleDisputeScenarios } from '@/lib/disputeScenarios';
+import { resolveOrderPresentation } from '@/lib/transactionPresentation';
 import { StatusBadge } from '@/components/StatusBadge';
 import { EscrowStepper } from '@/components/EscrowStepper';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { EvidenceUploadField } from '@/components/common/EvidenceUploadField';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
+import { GuidedDisputeModal } from '@/components/orders/GuidedDisputeModal';
 import { SellerWorkspaceShell } from '@/components/vendor/SellerWorkspaceShell';
 import { NIGERIAN_BANKS } from '@/components/vendor/VendorOnboardingFlow';
 import confetti from 'canvas-confetti';
@@ -220,6 +222,9 @@ function EscrowTrackerContent({
   }, [id]);
 
   const getOrderAuthHeaders = async (): Promise<Record<string, string>> => {
+    if (surfaceMode === 'buyer') {
+      return {};
+    }
     try {
       const { data } = await supabase.auth.getSession();
       const token = data?.session?.access_token;
@@ -826,9 +831,11 @@ function EscrowTrackerContent({
       const authHeaders = await getOrderAuthHeaders();
       const res = await fetch('/api/escrow/complaint', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           transactionId: transaction.id,
+          actorContext: surfaceMode === 'seller' ? 'vendor' : 'buyer',
           complaintDetails: complaintText.trim(),
         }),
       });
@@ -858,6 +865,7 @@ function EscrowTrackerContent({
       const authHeaders = await getOrderAuthHeaders();
       const fd = new FormData();
       fd.append('transactionId', transaction.id);
+      fd.append('actorContext', surfaceMode === 'seller' ? 'vendor' : 'buyer');
       fd.append('evidenceCategory', 'DISPUTE_EVIDENCE');
       if (transaction.dispute_scenario) fd.append('scenarioId', String(transaction.dispute_scenario));
       if (extraEvidenceNote.trim()) fd.append('description', extraEvidenceNote.trim());
@@ -865,6 +873,7 @@ function EscrowTrackerContent({
 
       const res = await fetch('/api/escrow/evidence/upload', {
         method: 'POST',
+        credentials: 'include',
         headers: authHeaders,
         body: fd,
       });
@@ -889,8 +898,8 @@ function EscrowTrackerContent({
     try {
       const authHeaders = await getOrderAuthHeaders();
       const res = await fetch(
-        `/api/escrow/evidence/signed-url?transactionId=${encodeURIComponent(transaction.id)}&fileId=${encodeURIComponent(fileId)}`,
-        { headers: authHeaders }
+        `/api/escrow/evidence/signed-url?transactionId=${encodeURIComponent(transaction.id)}&fileId=${encodeURIComponent(fileId)}&context=${surfaceMode === 'seller' ? 'vendor' : 'buyer'}`,
+        { headers: authHeaders, credentials: 'include' }
       );
       const json = await res.json();
       if (json.success && json.signedUrl) {
@@ -912,9 +921,11 @@ function EscrowTrackerContent({
       const authHeaders = await getOrderAuthHeaders();
       const res = await fetch('/api/escrow/dispute/respond', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           transactionId: transaction.id,
+          actorContext: surfaceMode === 'seller' ? 'vendor' : 'buyer',
           responseText: responseText.trim(),
         }),
       });
@@ -942,6 +953,7 @@ function EscrowTrackerContent({
       const authHeaders = await getOrderAuthHeaders();
       const res = await fetch('/api/escrow/refund-destination', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({ transactionId: transaction.id, action: 'send_otp' }),
       });
@@ -977,6 +989,7 @@ function EscrowTrackerContent({
       const authHeaders = await getOrderAuthHeaders();
       const res = await fetch('/api/escrow/refund-destination', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json', ...authHeaders },
         body: JSON.stringify({
           transactionId: transaction.id,
@@ -1008,7 +1021,7 @@ function EscrowTrackerContent({
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center p-4">
         <div className="w-8 h-8 border-3 border-accent border-t-transparent rounded-full animate-spin mb-3" />
-        <p className="text-sm font-medium text-muted">Loading escrow tracker...</p>
+        <p className="text-sm font-medium text-muted">Loading order details...</p>
       </div>
     );
   }
@@ -1210,6 +1223,14 @@ function EscrowTrackerContent({
   const eligibleVendorDisputes = getEligibleDisputeScenarios('VENDOR', transaction.status);
   const activeModalDisputeScenarios =
     disputeRole === 'VENDOR' ? eligibleVendorDisputes : eligibleBuyerDisputes;
+  const presentation = resolveOrderPresentation(
+    transaction,
+    surfaceMode === 'seller' ? 'VENDOR' : 'BUYER'
+  );
+  const agreedSellerAmount =
+    Number(transaction.item_price || 0) + Number(transaction.delivery_fee || 0);
+  const buyerTotalAmount = Number(transaction.total_amount || 0);
+  const protectionFeeAmount = Number(transaction.protection_fee || 0);
 
   const openBuyerDisputeModal = () => {
     setDisputeRole('BUYER');
@@ -1281,6 +1302,22 @@ function EscrowTrackerContent({
 
       <EscrowStepper status={transaction.status} transaction={transaction} />
 
+      {/* Authoritative Role- & State-Focused Guidance Card */}
+      <div
+        data-testid="order-primary-guidance"
+        className="bg-surface border border-border rounded-2xl p-4 sm:p-5 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+      >
+        <div className="space-y-1 min-w-0">
+          <p className="text-sm sm:text-base font-heading font-semibold text-main">
+            {presentation.primaryHeading}
+          </p>
+          <p className="text-xs text-muted leading-relaxed">{presentation.primaryMessage}</p>
+        </div>
+        <div className="shrink-0">
+          <StatusBadge status={transaction.status} transaction={transaction} size="sm" />
+        </div>
+      </div>
+
       {/* Failed Delivery / Expired Code Recovery Banner (Buyer only) */}
       {perspective === 'buyer' && showResendPromptBanner && (
         <div
@@ -1347,8 +1384,8 @@ function EscrowTrackerContent({
             <div className="space-y-1">
               <p className="font-bold">
                 {transaction.payout_available_at && new Date(transaction.payout_available_at).getTime() <= Date.now()
-                  ? 'Cooling Window Elapsed — Ready for Settlement'
-                  : 'Delivery Confirmed — Cooling Window Active'}
+                  ? 'Cooling hold finished — ready for settlement'
+                  : 'Delivery confirmed — cooling hold active'}
               </p>
               <p>
                 {coolingNotice?.message ||
@@ -1400,8 +1437,36 @@ function EscrowTrackerContent({
           </div>
         </div>
 
-        {/* Authoritative Nigerian WAT Schedule Breakdown (Section 11) */}
-        {!isAwaitingPayment && !isTerminated && (
+        {/* Clear 4-Line Financial Summary */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+          <div className="p-3 rounded-xl bg-site border border-border">
+            <span className="text-[11px] text-muted block">Buyer total</span>
+            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+              {formatNaira(buyerTotalAmount)}
+            </strong>
+          </div>
+          <div className="p-3 rounded-xl bg-site border border-border">
+            <span className="text-[11px] text-muted block">Agreed seller amount</span>
+            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+              {formatNaira(agreedSellerAmount)}
+            </strong>
+          </div>
+          <div className="p-3 rounded-xl bg-site border border-border">
+            <span className="text-[11px] text-muted block">Protection fee (buyer)</span>
+            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+              {formatNaira(protectionFeeAmount)}
+            </strong>
+          </div>
+          <div className="p-3 rounded-xl bg-site border border-border">
+            <span className="text-[11px] text-muted block">Seller settlement</span>
+            <strong className="font-heading tabular-nums text-accent text-sm block mt-0.5">
+              {isReleased ? `${formatNaira(agreedSellerAmount)} paid` : presentation.statusLabel}
+            </strong>
+          </div>
+        </div>
+
+        {/* Authoritative Nigerian WAT Schedule Breakdown (Progressive Disclosure) */}
+        {presentation.showDeadlinesGrid && !isAwaitingPayment && !isTerminated && (
           <div className="space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 text-[11px]">
               <div
@@ -1505,7 +1570,7 @@ function EscrowTrackerContent({
               {transaction.dispute_sla && (
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-rose-100 border border-rose-200 text-[11px] font-heading tabular-nums font-bold text-rose-800">
                   <Clock className="w-3.5 h-3.5" />
-                  <span>SLA Remaining (08:00–20:00 WAT, Mon–Fri): {transaction.dispute_sla.formattedRemaining}</span>
+                  <span>Response window remaining: {transaction.dispute_sla.formattedRemaining}</span>
                 </div>
               )}
             </div>
@@ -1776,7 +1841,7 @@ function EscrowTrackerContent({
                     </span>
                   </div>
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-muted">Platform Fee Transfer:</span>
+                    <span className="text-muted">Protection fee:</span>
                     <span className="font-semibold text-main">
                       {formatNaira(Number(transaction.protection_fee))} • {transaction.anchor_fee_transfer_id || 'Recorded'}
                     </span>
@@ -1813,14 +1878,17 @@ function EscrowTrackerContent({
               </div>
             )}
 
-            {/* Buyer Verified Refund Account Section (WhatsApp OTP + Anchor Name Enquiry) */}
-            {!isReleased && (
-              <div className="bg-site border border-border rounded-2xl p-5 space-y-3">
+            {/* Contextual Buyer Refund Account Section (ONLY shown when a refund, dispute, or excess payment applies) */}
+            {presentation.showRefundDestinationPanel && (
+              <div
+                data-testid="buyer-refund-destination-panel"
+                className="bg-site border border-border rounded-2xl p-5 space-y-3"
+              >
                 <div className="flex items-center justify-between gap-2 flex-wrap">
                   <div className="flex items-center gap-2">
                     <Landmark className="w-4 h-4 text-accent" />
                     <h3 className="text-sm font-heading font-semibold text-main">
-                      Verified Buyer Refund Bank Account
+                      Refund bank account
                     </h3>
                   </div>
                   <span
@@ -1831,12 +1899,12 @@ function EscrowTrackerContent({
                     }`}
                   >
                     {transaction.refund_destination_verified
-                      ? `Verified: ${transaction.refund_destination_masked || 'On file'}`
-                      : 'Not yet confirmed'}
+                      ? `Confirmed: ${transaction.refund_destination_masked || 'On file'}`
+                      : 'Originating account preferred'}
                   </span>
                 </div>
-                <p className="text-xs text-muted">
-                  Refunds strictly go only to the originating sender account or a Nigerian NUBAN you verify via WhatsApp OTP.
+                <p className="text-xs text-muted leading-relaxed">
+                  Where supported, eligible refunds return to the originating payment account. If an alternative Nigerian bank account is required, confirm your bank details below via WhatsApp verification (subject to ownership and compliance checks).
                 </p>
 
                 {refundStatusMsg && (
@@ -1863,7 +1931,7 @@ function EscrowTrackerContent({
                     </select>
                   </div>
                   <div>
-                    <label className="block text-[11px] font-bold text-main mb-1">10-Digit NUBAN</label>
+                    <label className="block text-[11px] font-bold text-main mb-1">10-digit account number</label>
                     <input
                       type="text"
                       maxLength={10}
@@ -2314,8 +2382,8 @@ function EscrowTrackerContent({
                   <p className="text-xs text-muted leading-relaxed">
                     {resendOtpNotice ||
                       (liveMode
-                        ? `Requesting a new release code sends a 6-digit verification code to ${resendMaskedPhone || transaction.buyer_phone_masked || 'your WhatsApp number'}. Any previous code stops working immediately.`
-                        : 'Test mode: your verification code displays on screen so you can walk through the reissue flow. Any previous release code stops working immediately.')}
+                        ? `We will send a 6-digit phone verification code to ${resendMaskedPhone || transaction.buyer_phone_masked || 'your WhatsApp number'} to authorise this request. That verification code is not your delivery release code. Once verified, a new delivery release code is issued and your previous code is permanently invalidated.`
+                        : 'Test mode: enter the 6-digit phone verification code below to authorise issuing a new delivery release code (the verification code is separate from the delivery release code). Your previous delivery release code stops working immediately.')}
                   </p>
                   {resendError && (
                     <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
@@ -2362,115 +2430,20 @@ function EscrowTrackerContent({
         </div>
       )}
 
-      {/* Raise Dispute Modal (Scenario Selector + Evidence Upload) */}
-      {isDisputeModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs">
-          <div className="bg-surface rounded-3xl max-w-lg w-full overflow-hidden shadow-2xl border border-border">
-            <div className="bg-rose-50 text-rose-950 p-5 flex items-center justify-between border-b border-rose-200">
-              <div className="flex items-center gap-2">
-                <AlertOctagon className="w-5 h-5 text-rose-600" />
-                <h3 className="font-heading font-semibold text-base text-rose-950">
-                  {disputeRole === 'VENDOR' ? 'Report a problem' : 'Report a problem & pause payout'}
-                </h3>
-              </div>
-              <button onClick={() => setIsDisputeModalOpen(false)} className="text-rose-700 hover:text-rose-950 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <form onSubmit={handleOpenDispute} className="p-5 sm:p-6 space-y-4">
-              {disputeError && (
-                <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-800">
-                  {disputeError}
-                </div>
-              )}
-
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 leading-relaxed">
-                Opening a formal dispute pauses settlement while Relyvora reviews evidence from both sides.
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-main mb-1.5">What went wrong?</label>
-                <select
-                  value={selectedScenarioId}
-                  onChange={(e) => setSelectedScenarioId(Number(e.target.value))}
-                  className="w-full bg-site border border-border rounded-xl px-3 py-2.5 text-xs text-main"
-                >
-                  {activeModalDisputeScenarios.map((sc) => (
-                    <option key={sc.id} value={sc.id}>
-                      {sc.plainTitle}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-main uppercase mb-1.5">Detailed Reason:</label>
-                <textarea
-                  required
-                  rows={3}
-                  disabled={otpSent}
-                  placeholder="Describe the exact issue..."
-                  value={disputeReason}
-                  onChange={(e) => setDisputeReason(e.target.value)}
-                  className="w-full bg-site border border-border rounded-xl p-3 text-xs text-main"
-                />
-              </div>
-
-              <EvidenceUploadField
-                label="Attach supporting evidence (optional)"
-                file={disputeFile}
-                onFileChange={(f) => setDisputeFile(f)}
-                disabled={isSubmittingDispute}
-                isUploading={isSubmittingDispute}
-                compact
-              />
-
-              {disputeRole === 'BUYER' && otpSent && (
-                <div className="bg-rose-50 border border-rose-200 rounded-2xl p-4 space-y-2">
-                  <label className="block text-xs font-bold text-rose-800 uppercase">
-                    {disputeOtpNotice || `Enter 6-Digit Verification Code for ${maskedPhone}:`}
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={6}
-                    placeholder="6-digit code"
-                    value={disputeOtp}
-                    onChange={(e) => setDisputeOtp(e.target.value.replace(/\D/g, ''))}
-                    className="w-full bg-surface border border-rose-200 rounded-xl p-3 text-center text-xl font-heading tabular-nums font-bold tracking-widest text-main"
-                  />
-                </div>
-              )}
-
-              <div className="flex items-center justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setIsDisputeModalOpen(false)}
-                  className="px-4 py-2 text-xs font-semibold text-muted hover:text-main cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSendingOtp || isSubmittingDispute || !disputeReason.trim()}
-                  className="px-4 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs cursor-pointer disabled:opacity-50"
-                >
-                    {isSendingOtp
-                      ? 'Sending verification code...'
-                      : isSubmittingDispute
-                        ? 'Submitting dispute...'
-                        : disputeRole === 'BUYER' && !otpSent
-                          ? 'Send verification code'
-                          : 'Submit dispute'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* Guided Multi-Step Dispute Flow */}
+      <GuidedDisputeModal
+        isOpen={isDisputeModalOpen}
+        onClose={() => setIsDisputeModalOpen(false)}
+        transactionId={transaction.id}
+        role={disputeRole}
+        eligibleScenarios={activeModalDisputeScenarios}
+        maskedBuyerPhone={maskedPhone}
+        onSubmitted={loadTransaction}
+      />
       <BuyerSupportModal
         isOpen={isSupportModalOpen}
         onClose={() => setIsSupportModalOpen(false)}
+        actorContext={surfaceMode}
         orderId={transaction.id}
         orderStatus={transaction.status}
         itemName={transaction.item_name}

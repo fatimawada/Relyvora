@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { parseActorScopeContext, resolveOrderActor } from '@/lib/orderAuth';
 import { sendSystemAlert } from '@/lib/alerts';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 
@@ -39,7 +39,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    const actor = await resolveOrderActor(request, tx, supabase);
+    const scope = parseActorScopeContext(body?.actorContext || request.nextUrl.searchParams.get('context'));
+    const actor = await resolveOrderActor(request, tx, supabase, { scope });
     if (!actor.authenticated || (actor.role !== 'BUYER' && actor.role !== 'VENDOR')) {
       return NextResponse.json(
         { success: false, error: 'Authenticated buyer or seller session required.' },

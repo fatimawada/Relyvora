@@ -5,7 +5,7 @@ import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { sendBuyerOtpSms, maskPhoneNumber } from '@/lib/smsDelivery';
 import { isLiveMode } from '@/lib/paymentsMode';
 import { computeReleaseCodeHmac } from '@/lib/releaseCode';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { resolveBuyerPreferredOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { computeBuyerPhoneBindingHash } from '@/lib/buyerSession';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -43,7 +43,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    const actor = await resolveOrderActor(request, tx, supabase);
+    const actor = await resolveBuyerPreferredOrderActor(request, tx, supabase);
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Buyer authentication required.' },

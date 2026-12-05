@@ -3,7 +3,7 @@ import { getServiceSupabase } from '@/lib/supabaseServer';
 import { sendSystemAlert } from '@/lib/alerts';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 import { updateTransactionStrict } from '@/lib/orderLifecycle';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { parseActorScopeContext, resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { sendDisputeOpenedOrUpdatedWhatsapp } from '@/lib/whatsapp';
 
@@ -41,8 +41,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    // Derive actor role strictly from authenticated session (ignore client responderRole)
-    const actor = await resolveOrderActor(request, tx, supabase);
+    // Derive actor role strictly from authenticated session (optional actorContext narrows scope only)
+    const scope = parseActorScopeContext(body?.actorContext || request.nextUrl.searchParams.get('context'));
+    const actor = await resolveOrderActor(request, tx, supabase, { scope });
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Authentication required.' },

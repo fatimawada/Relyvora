@@ -144,7 +144,7 @@ export function Navbar() {
             </span>
           </Link>
 
-          {!isAdminRoute && !isBuyerCheckoutRoute && (
+          {!isAdminRoute && !isBuyerCheckoutRoute && !isOrderRoute && (
             <Link
               href="/"
               aria-label="Home"
@@ -162,7 +162,7 @@ export function Navbar() {
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Protected checkout</span>
           </div>
-        ) : isOrderRoute && authResolved && !isAuthenticated ? (
+        ) : isOrderRoute ? (
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-semibold text-accent shrink-0">
             <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
             <span>Order tracking</span>

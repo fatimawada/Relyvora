@@ -4,7 +4,7 @@ import { recordLedgerEntry } from '@/lib/ledger';
 import { sendSystemAlert } from '@/lib/alerts';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { verifyReleaseCodeHmac } from '@/lib/releaseCode';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { parseActorScopeContext, resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { SAFE_TRANSACTION_PUBLIC_COLUMNS } from '@/lib/transactionSelect';
 import {
@@ -93,8 +93,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    // 3. Strictly authenticate actor role (NEVER trust raisedByRole or useVerifiedWhatsapp from body)
-    const actor = await resolveOrderActor(request, existing, supabase);
+    // 3. Strictly authenticate actor role (optional actorContext narrows scope only; never escalates)
+    const scope = parseActorScopeContext(body?.actorContext || request.nextUrl.searchParams.get('context'));
+    const actor = await resolveOrderActor(request, existing, supabase, { scope });
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Authentication required to open a dispute.' },

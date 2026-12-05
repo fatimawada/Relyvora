@@ -99,6 +99,7 @@ async function main() {
 
   // 3. Dedicated Buyer Tracking & Seller Workspace UI Checks
   const orderViewSrc = fs.readFileSync('components/orders/OrderExperienceView.tsx', 'utf8');
+  const guidedDisputeSrc = fs.readFileSync('components/orders/GuidedDisputeModal.tsx', 'utf8');
   const buyerPageSrc = fs.readFileSync('app/(app)/order/[id]/page.tsx', 'utf8');
   const sellerPageSrc = fs.readFileSync('app/(app)/vendor/orders/[id]/page.tsx', 'utf8');
   const payPageSrc = fs.readFileSync('app/(app)/pay/[id]/page.tsx', 'utf8');
@@ -121,7 +122,7 @@ async function main() {
       !orderViewSrc.includes('Send 6-Digit WhatsApp Sign-In Code') &&
       !orderViewSrc.includes('Buyer (WhatsApp OTP)') &&
       !orderViewSrc.includes('Submit & Freeze Escrow') &&
-      orderViewSrc.includes('Submit dispute') &&
+      (orderViewSrc.includes('Submit dispute') || guidedDisputeSrc.includes('Submit dispute')) &&
       orderViewSrc.includes('Dispatch required first:'),
     'Buyer verification screen removes Buyer/Seller selector, uses approved wording, gates release input until dispatch, and simplifies dispute UI'
   );

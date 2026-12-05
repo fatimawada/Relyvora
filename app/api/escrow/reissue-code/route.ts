@@ -20,7 +20,7 @@ import {
   maskPhoneNumber,
 } from '@/lib/smsDelivery';
 import { recordLedgerEntry } from '@/lib/ledger';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { resolveBuyerPreferredOrderActor, resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { computeBuyerPhoneBindingHash } from '@/lib/buyerSession';
 
@@ -76,7 +76,10 @@ export async function POST(request: NextRequest) {
     let actorRole: 'ADMIN' | 'BUYER' | null = null;
     const resolvedAdminEmail = adminEmail;
 
-    const actor = await resolveOrderActor(request, tx, supabase);
+    const isBuyerAction = action === 'send_otp' || action === 'verify_otp';
+    const actor = isBuyerAction
+      ? await resolveBuyerPreferredOrderActor(request, tx, supabase)
+      : await resolveOrderActor(request, tx, supabase);
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Buyer or admin authentication required.' },

@@ -4,15 +4,16 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import {
   ArrowLeft,
-  CreditCard,
   HelpCircle,
+  Landmark,
   LayoutDashboard,
   Link2,
   LogOut,
+  Package,
   PanelLeftClose,
   PanelLeftOpen,
+  Scale,
   Settings,
-  ShoppingBag,
 } from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { isExplicitSandboxUiMode } from '@/lib/appUrls';
@@ -55,10 +56,11 @@ export function SellerWorkspaceShell({
   };
 
   const navItems = [
-    { label: 'Overview', href: '/vendor', icon: LayoutDashboard, active: false },
-    { label: 'Orders', href: '/vendor?section=orders', icon: ShoppingBag, active: true },
-    { label: 'Payment Links', href: '/vendor?section=create', icon: Link2, active: false },
-    { label: 'Payments', href: '/vendor?section=payments', icon: CreditCard, active: false },
+    { label: 'Overview', href: '/vendor?section=overview', icon: LayoutDashboard, active: false },
+    { label: 'Orders', href: '/vendor?section=orders', icon: Package, active: true },
+    { label: 'Payment links', href: '/vendor?section=links', icon: Link2, active: false },
+    { label: 'Settlements', href: '/vendor?section=settlements', icon: Landmark, active: false },
+    { label: 'Disputes', href: '/vendor?section=disputes', icon: Scale, active: false },
   ];
 
   const accountItems = [
@@ -226,7 +228,7 @@ export function SellerWorkspaceShell({
       {/* Mobile Bottom Navigation */}
       <nav
         aria-label="Mobile seller navigation"
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-border px-2 py-1.5 grid grid-cols-4 gap-1"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-surface border-t border-border px-2 py-1.5 grid grid-cols-5 gap-1"
       >
         {navItems.map((item) => {
           const Icon = item.icon;

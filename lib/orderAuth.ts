@@ -17,7 +17,7 @@ import type { SupabaseClient } from '@supabase/supabase-js';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { verifyAdminSession } from '@/lib/adminAuth';
 import { createRequestSsrClient, extractRequestBearerToken, verifyVendorOnboardingSession } from '@/lib/vendorAuth';
-import { verifyBuyerSessionForOrder } from '@/lib/buyerSession';
+import { BUYER_SESSION_COOKIE_NAME, verifyBuyerSessionForOrder } from '@/lib/buyerSession';
 import { getVendorAllowlistModeServer } from '@/lib/safetyLimits';
 import { isLiveLaunchReady } from '@/lib/launchGates';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -427,4 +427,41 @@ export async function resolveOrderActor(
     code: 'AUTH_REQUIRED',
     error: 'Authentication required. Sign in as the buyer (via WhatsApp OTP) or the owning vendor.',
   };
+}
+
+/**
+ * Helper for strictly buyer-scoped endpoints (refund-destination, dispute/send-otp, buyer reissue-code).
+ * When an order-scoped HttpOnly buyer session cookie is present, prioritizes buyer verification
+ * even if a seller Supabase session also exists in the same browser (dual-session testing).
+ * When no buyer cookie is present, falls back to standard resolution so seller-only callers
+ * continue receiving explicit 403 Forbidden rather than silently downgrading.
+ */
+export async function resolveBuyerPreferredOrderActor(
+  request: NextRequest,
+  tx: {
+    id: string;
+    vendor_id?: string | null;
+    vendor_handle?: string | null;
+    buyer_phone?: string | null;
+    buyer_phone_verified?: boolean | null;
+    whatsapp_blocked?: boolean | null;
+  },
+  supabaseClient?: SupabaseClient
+): Promise<ResolvedOrderActor> {
+  const hasBuyerCookie = Boolean(request.cookies.get(BUYER_SESSION_COOKIE_NAME)?.value);
+  if (hasBuyerCookie) {
+    return resolveOrderActor(request, tx, supabaseClient, { scope: 'buyer' });
+  }
+  return resolveOrderActor(request, tx, supabaseClient, { scope: 'any' });
+}
+
+/**
+ * Parses an optional client surface context ('buyer' | 'vendor') strictly to narrow
+ * actor resolution scope (never escalates privileges).
+ */
+export function parseActorScopeContext(raw?: unknown): OrderActorScope {
+  const val = typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  if (val === 'buyer') return 'buyer';
+  if (val === 'vendor' || val === 'seller') return 'vendor';
+  return 'any';
 }

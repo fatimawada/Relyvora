@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 import { sendSystemAlert } from '@/lib/alerts';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { parseActorScopeContext, resolveOrderActor } from '@/lib/orderAuth';
 import {
   EvidenceCategory,
   EvidenceUploaderRole,
@@ -20,6 +20,7 @@ export async function POST(request: NextRequest) {
     let fileBuffer: Buffer | null = null;
     let mimeType = '';
     let originalFilename = 'evidence';
+    let rawActorContext: unknown = request.nextUrl.searchParams.get('context');
 
     if (contentType.includes('multipart/form-data')) {
       const formData = await request.formData();
@@ -28,6 +29,7 @@ export async function POST(request: NextRequest) {
       const rawScenario = formData.get('scenarioId');
       scenarioId = rawScenario ? Number(rawScenario) : null;
       description = formData.get('description') ? String(formData.get('description')) : null;
+      if (formData.get('actorContext')) rawActorContext = formData.get('actorContext');
       const file = formData.get('file') as File | null;
       if (file) {
         mimeType = file.type;
@@ -40,6 +42,7 @@ export async function POST(request: NextRequest) {
       evidenceCategory = String(body?.evidenceCategory || 'DISPUTE_EVIDENCE').toUpperCase() as EvidenceCategory;
       scenarioId = body?.scenarioId ? Number(body.scenarioId) : null;
       description = body?.description ? String(body.description) : null;
+      if (body?.actorContext) rawActorContext = body.actorContext;
       mimeType = String(body?.mimeType || '');
       originalFilename = String(body?.filename || body?.originalFilename || 'evidence');
       if (typeof body?.fileBase64 === 'string' && body.fileBase64.length > 0) {
@@ -81,8 +84,9 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    // Derive uploader role strictly from authenticated session (ignore client uploadedByRole)
-    const actor = await resolveOrderActor(request, tx, supabase);
+    // Derive uploader role strictly from authenticated session (optional actorContext narrows scope only)
+    const scope = parseActorScopeContext(rawActorContext);
+    const actor = await resolveOrderActor(request, tx, supabase, { scope });
     if (!actor.authenticated || !actor.role) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Authentication required to upload evidence.' },

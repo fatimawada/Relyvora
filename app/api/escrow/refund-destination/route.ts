@@ -10,7 +10,7 @@ import { isLiveMode } from '@/lib/paymentsMode';
 import { sendOtpWhatsappTemplate } from '@/lib/whatsapp';
 import { maskPhoneNumber } from '@/lib/smsDelivery';
 import { verifyAndSaveBuyerRefundAccount } from '@/lib/refundDestination';
-import { resolveOrderActor } from '@/lib/orderAuth';
+import { resolveBuyerPreferredOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { computeBuyerPhoneBindingHash } from '@/lib/buyerSession';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -54,8 +54,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    // Strict Buyer Session enforcement (Vendor and anonymous callers cannot modify buyer refund account)
-    const actor = await resolveOrderActor(request, tx, supabase);
+    // Strict Buyer Session enforcement (supports dual-session browsers while blocking seller-only callers with 403)
+    const actor = await resolveBuyerPreferredOrderActor(request, tx, supabase);
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Buyer authentication required.' },

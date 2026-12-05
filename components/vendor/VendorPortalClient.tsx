@@ -14,6 +14,7 @@ import { Logo } from '@/components/brand/Logo';
 import { SellerAuthScreen } from '@/components/auth/SellerAuthScreen';
 import { SellerWelcomeTour } from '@/components/vendor/SellerWelcomeTour';
 import { VendorSecuritySettings } from '@/components/vendor/VendorSecuritySettings';
+import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
 import { sanitizeOtpDigits } from '@/lib/emailOtpAuth';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
 import type { WelcomeTourState } from '@/lib/welcomeTour';
@@ -189,6 +190,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [welcomeTourOpen, setWelcomeTourOpen] = useState(false);
   const [welcomeTourReplay, setWelcomeTourReplay] = useState(false);
   const [welcomeTourSaving, setWelcomeTourSaving] = useState(false);
+  const [sellerSupportOpen, setSellerSupportOpen] = useState(false);
   const tourAutoEvaluatedRef = useRef(false);
 
   // MFA challenge gate state (blocks AAL1 sessions when seller has TOTP MFA enrolled)
@@ -2053,10 +2055,10 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                       Counterparties have 2 business days (Mon–Fri WAT, excluding public holidays) to respond with evidence. Keep waybills, packaging photos, and delivery handover records.
                     </p>
                   </div>
-                  <div className="p-4 rounded-xl bg-site border border-border space-y-1.5">
+                  <div className="p-4 rounded-xl bg-site border border-border space-y-2.5">
                     <h3 className="font-heading font-semibold text-main text-sm">Need assistance?</h3>
                     <p className="text-muted leading-relaxed">
-                      Email{' '}
+                      Submit a tracked support ticket in-app or email{' '}
                       <a href="mailto:support@relyvora.com" className="text-accent font-semibold underline">
                         support@relyvora.com
                       </a>{' '}
@@ -2066,6 +2068,14 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                       <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent underline">Dispute Policy</Link>, and{' '}
                       <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent underline">Prohibited Items</Link>.
                     </p>
+                    <button
+                      type="button"
+                      onClick={() => setSellerSupportOpen(true)}
+                      className="px-3.5 py-2 rounded-xl bg-accent hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
+                    >
+                      <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>Open support ticket</span>
+                    </button>
                   </div>
                 </div>
               </div>
@@ -2082,6 +2092,13 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         isSaving={welcomeTourSaving}
         onComplete={handleWelcomeTourComplete}
         onSkip={handleWelcomeTourSkip}
+      />
+
+      {/* Persistent Seller Support Ticket Drawer */}
+      <BuyerSupportModal
+        isOpen={sellerSupportOpen}
+        onClose={() => setSellerSupportOpen(false)}
+        actorContext="seller"
       />
 
       {/* Mobile Bottom Sheet Drawer ("More" -> Disputes, Settings, Help, Account, Legal, Sign out) */}
