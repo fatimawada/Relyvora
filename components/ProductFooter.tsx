@@ -14,7 +14,8 @@ export function ProductFooter() {
     pathname === '/' ||
     pathname === '/vendor' ||
     pathname === '/ng' ||
-    pathname.startsWith('/vendor/onboarding')
+    pathname.startsWith('/vendor/onboarding') ||
+    pathname.startsWith('/vendor/orders')
   ) {
     return null;
   }

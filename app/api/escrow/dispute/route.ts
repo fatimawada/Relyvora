@@ -10,6 +10,7 @@ import { SAFE_TRANSACTION_PUBLIC_COLUMNS } from '@/lib/transactionSelect';
 import {
   DISPUTE_SCENARIOS,
   calculateBusinessHoursDeadline,
+  validateDisputeScenarioEligibility,
 } from '@/lib/disputeScenarios';
 import { getDeliveryAndLifecycleConfig } from '@/lib/orderLifecycle';
 import {
@@ -164,6 +165,18 @@ export async function POST(request: NextRequest) {
     if (existing.status !== 'FUNDS_LOCKED' && existing.status !== 'DISPATCHED') {
       return NextResponse.json(
         { success: false, error: `Cannot dispute transaction in status '${existing.status}'.` },
+        { status: 400 }
+      );
+    }
+
+    const scenarioEligibility = validateDisputeScenarioEligibility(scenarioNum, role, existing.status);
+    if (!scenarioEligibility.valid) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'INELIGIBLE_DISPUTE_SCENARIO',
+          error: scenarioEligibility.error || 'Selected dispute category is not eligible for this order.',
+        },
         { status: 400 }
       );
     }

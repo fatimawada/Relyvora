@@ -31,7 +31,7 @@ export const SELLER_WELCOME_TOUR_SLIDES: WelcomeTourSlide[] = [
       'Manage buyer payment links, live orders, dispatch proof, and confirmed bank settlements from one focused Nigerian commerce workspace.',
     highlights: [
       'Track every order from payment link to confirmed settlement.',
-      'See real transaction totals with zero hidden wallet balances.',
+      'Track confirmed payments and bank settlements in one place.',
       'Revisit this walkthrough anytime from the Help section.',
     ],
     imageSrc: '/media/images/merchant-desk.webp',
@@ -46,7 +46,7 @@ export const SELLER_WELCOME_TOUR_SLIDES: WelcomeTourSlide[] = [
       'Generate a protected payment link in seconds, share it with your buyer, and confirm payment is securely held before handing orders to a courier.',
     highlights: [
       'Buyers pay by bank transfer with no buyer account sign-up.',
-      'The buyer pays the 3% protection fee; you receive your agreed order amount.',
+      'The buyer pays the 3% protection fee (minimum ₦500); you receive your agreed order amount.',
       'Upload courier details and dispatch proof directly on the order page.',
     ],
     imageSrc: '/media/images/merchant-packing.webp',
@@ -61,7 +61,7 @@ export const SELLER_WELCOME_TOUR_SLIDES: WelcomeTourSlide[] = [
       'After delivery, your buyer inspects their order and shares their six-digit release code. Enter it on the order page to confirm delivery and start settlement to your bank account.',
     highlights: [
       'Release codes stay private to the buyer until inspection.',
-      'Each completed order settles directly to your verified bank account.',
+      'After delivery verification and any applicable cooling hold, completed orders settle directly to your verified bank account.',
       'Clear dispute timelines and evidence records protect both sides.',
     ],
     imageSrc: '/media/images/delivery-handover.webp',
@@ -168,19 +168,19 @@ export function SellerWelcomeTour({
           </div>
         </div>
 
-        {/* Scrollable slide body */}
+        {/* Scrollable slide body (compact on desktop to avoid unnecessary internal scrolling) */}
         <div className="overflow-y-auto flex-1">
-          <div className="relative h-44 sm:h-56 w-full bg-[#0A1B3D] overflow-hidden">
+          <div className="relative h-40 sm:h-44 w-full bg-[#0A1B3D] overflow-hidden">
             <img
               src={slide.imageSrc}
               alt={slide.imageAlt}
-              className="w-full h-full object-cover object-center opacity-85"
+              className="w-full h-full object-cover object-[center_30%] opacity-85"
             />
             <div
               className="absolute inset-0 bg-gradient-to-t from-[#0A1B3D]/80 via-[#0A1B3D]/25 to-transparent"
               aria-hidden="true"
             />
-            <div className="absolute bottom-4 left-5 right-5 flex items-center gap-2.5 text-white">
+            <div className="absolute bottom-3.5 left-5 right-5 flex items-center gap-2.5 text-white">
               <span className="w-8 h-8 rounded-xl bg-[#0FA36B] text-white flex items-center justify-center shrink-0 shadow-xs">
                 <SlideIcon className="w-4 h-4" aria-hidden="true" />
               </span>
@@ -190,8 +190,8 @@ export function SellerWelcomeTour({
             </div>
           </div>
 
-          <div className="p-5 sm:p-7 space-y-5">
-            <div className="space-y-2">
+          <div className="p-4 sm:p-6 space-y-3.5">
+            <div className="space-y-1.5">
               <h2
                 id="welcome-tour-title"
                 className="!text-xl sm:!text-2xl font-heading font-semibold text-main tracking-tight"
@@ -206,7 +206,7 @@ export function SellerWelcomeTour({
               </p>
             </div>
 
-            <ul className="space-y-2.5 bg-site border border-border rounded-2xl p-4">
+            <ul className="space-y-2 bg-site border border-border rounded-2xl p-3.5">
               {slide.highlights.map((item) => (
                 <li key={item} className="flex items-start gap-2.5 text-xs sm:text-sm text-main">
                   <CheckCircle2

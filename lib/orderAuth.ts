@@ -173,6 +173,19 @@ export async function resolveVendorSessionForWrite(
  * Enforces session revocation, recovery isolation, anti-downgrade MFA latch, and live AAL2 MFA
  * for owning vendor actions (dispatch, cancel, dispute response, reissue-code, evidence).
  */
+export type OrderActorScope = 'any' | 'buyer' | 'vendor';
+
+export interface ResolveOrderActorOptions {
+  /**
+   * Restricts credential resolution to a specific surface:
+   * - 'buyer': ONLY evaluates HttpOnly buyer session cookie (ignores Supabase seller/admin sessions so
+   *            a seller testing in the same browser never sees seller controls on a buyer tracking page).
+   * - 'vendor': ONLY evaluates authenticated owning VENDOR or AAL2 ADMIN sessions (ignores buyer cookies).
+   * - 'any': default server-side resolution (ADMIN -> owning VENDOR -> BUYER).
+   */
+  scope?: OrderActorScope;
+}
+
 export async function resolveOrderActor(
   request: NextRequest,
   tx: {
@@ -183,9 +196,40 @@ export async function resolveOrderActor(
     buyer_phone_verified?: boolean | null;
     whatsapp_blocked?: boolean | null;
   },
-  supabaseClient?: SupabaseClient
+  supabaseClient?: SupabaseClient,
+  options?: ResolveOrderActorOptions
 ): Promise<ResolvedOrderActor> {
   const supabase = supabaseClient || getServiceSupabase();
+  const scope: OrderActorScope = options?.scope || 'any';
+
+  // Explicit buyer-only scope: strictly verify HttpOnly buyer session cookie and ignore seller/admin cookies
+  if (scope === 'buyer') {
+    const buyerRes = await verifyBuyerSessionForOrder(request, tx, supabase);
+    if (buyerRes.valid) {
+      return {
+        authenticated: true,
+        role: 'BUYER',
+        statusCode: 200,
+        buyerPhoneMasked: buyerRes.maskedPhone || maskWhatsappNumber(tx.buyer_phone),
+      };
+    }
+    if (buyerRes.present) {
+      return {
+        authenticated: false,
+        role: null,
+        statusCode: buyerRes.statusCode,
+        code: buyerRes.code,
+        error: buyerRes.error,
+      };
+    }
+    return {
+      authenticated: false,
+      role: null,
+      statusCode: 401,
+      code: 'AUTH_REQUIRED',
+      error: 'Verify your WhatsApp number to track this order.',
+    };
+  }
 
   // 1. Check if a Supabase Auth session is present (Bearer or SSR cookie)
   let supabaseUser: any = null;
@@ -306,6 +350,16 @@ export async function resolveOrderActor(
       };
     }
 
+    if (scope === 'vendor') {
+      return {
+        authenticated: false,
+        role: null,
+        statusCode: 403,
+        code: 'FORBIDDEN_ORDER_ACCESS',
+        error: 'Forbidden: Only the owning seller or an authorised operations admin can manage this order.',
+      };
+    }
+
     // Signed-in non-owner Supabase user may STILL possess a valid Buyer Session cookie for this order
     const buyerFallback = await verifyBuyerSessionForOrder(request, tx, supabase);
     if (buyerFallback.valid) {
@@ -332,6 +386,16 @@ export async function resolveOrderActor(
       statusCode: 403,
       code: 'FORBIDDEN_ORDER_ACCESS',
       error: 'Forbidden: Your account is neither the owning vendor nor the verified buyer for this order.',
+    };
+  }
+
+  if (scope === 'vendor') {
+    return {
+      authenticated: false,
+      role: null,
+      statusCode: 401,
+      code: 'AUTH_REQUIRED',
+      error: 'Sign in to your Relyvora seller account to manage this order.',
     };
   }
 

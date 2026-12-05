@@ -22,6 +22,12 @@ export type RefundClassification =
 export interface DisputeScenario {
   id: number;
   name: string;
+  /** Plain-language customer-facing category label without internal scenario numbering */
+  plainTitle: string;
+  /** Roles permitted to open this dispute category (enforced both client- and server-side) */
+  allowedRoles: readonly ('BUYER' | 'VENDOR')[];
+  /** Transaction statuses in which this dispute category is eligible */
+  allowedStatuses: readonly ('FUNDS_LOCKED' | 'DISPATCHED')[];
   badge: string;
   slaBusinessDays: 2 | 5;
   slaHours: 24;
@@ -44,6 +50,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 1,
     name: 'Quality Mismatch ("What I Ordered vs. What I Got")',
+    plainTitle: 'Item does not match what I ordered',
+    allowedRoles: ['BUYER'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Order Amount Refund',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -59,6 +68,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 2,
     name: 'Buyer Refuses Delivery / Unreachable',
+    plainTitle: 'Buyer unreachable or refused delivery',
+    allowedRoles: ['VENDOR'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Partial Split (Minus Delivery)',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -75,6 +87,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 3,
     name: 'Item Taken, Code Withheld',
+    plainTitle: 'Buyer received item but withheld release code',
+    allowedRoles: ['VENDOR'],
+    allowedStatuses: ['DISPATCHED'],
     badge: '2 Business Days Review',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -91,6 +106,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 4,
     name: 'Item Damaged in Transit',
+    plainTitle: 'Item arrived damaged',
+    allowedRoles: ['BUYER'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Order Amount Refund',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -106,6 +124,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 5,
     name: 'Partial Acceptance (Multi-Item Orders)',
+    plainTitle: 'Only some items are acceptable (multi-item order)',
+    allowedRoles: ['BUYER'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Evidence-Based Split',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -122,6 +143,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 6,
     name: 'Seller Failure to Dispatch ("Unfulfilled Dispatch")',
+    plainTitle: 'Seller has not dispatched my order',
+    allowedRoles: ['BUYER'],
+    allowedStatuses: ['FUNDS_LOCKED'],
     badge: 'Admin Review & Refund',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -138,6 +162,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 7,
     name: 'Buyer Declines Matching Order at Delivery',
+    plainTitle: 'Buyer declined matching item at delivery',
+    allowedRoles: ['VENDOR'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Minus Agreed Delivery',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -154,6 +181,9 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
   {
     id: 8,
     name: 'Lost or Incomplete Delivery in Transit',
+    plainTitle: 'Package lost in transit or never arrived',
+    allowedRoles: ['BUYER'],
+    allowedStatuses: ['DISPATCHED'],
     badge: 'Order Amount Refund',
     slaBusinessDays: 2,
     slaHours: 24,
@@ -170,6 +200,55 @@ export const DISPUTE_SCENARIOS: DisputeScenario[] = [
 
 export function getScenarioById(id: number): DisputeScenario | undefined {
   return DISPUTE_SCENARIOS.find((s) => s.id === id);
+}
+
+/**
+ * Returns dispute categories eligible for the given actor role and transaction status.
+ */
+export function getEligibleDisputeScenarios(
+  role: 'BUYER' | 'VENDOR',
+  status: string
+): DisputeScenario[] {
+  const normalizedStatus = String(status || '').toUpperCase();
+  return DISPUTE_SCENARIOS.filter(
+    (s) =>
+      s.allowedRoles.includes(role) &&
+      s.allowedStatuses.includes(normalizedStatus as 'FUNDS_LOCKED' | 'DISPATCHED')
+  );
+}
+
+/**
+ * Authoritative server-side eligibility check for a submitted dispute scenario.
+ */
+export function validateDisputeScenarioEligibility(
+  scenarioId: number | null,
+  role: 'BUYER' | 'VENDOR',
+  status: string
+): { valid: boolean; error?: string; scenario?: DisputeScenario } {
+  if (scenarioId === null) {
+    return { valid: true };
+  }
+  const sc = getScenarioById(scenarioId);
+  if (!sc) {
+    return { valid: false, error: 'Selected dispute category is invalid.' };
+  }
+  if (!sc.allowedRoles.includes(role)) {
+    return {
+      valid: false,
+      error: 'That dispute category is not available for your role on this order.',
+    };
+  }
+  const normalizedStatus = String(status || '').toUpperCase();
+  if (!sc.allowedStatuses.includes(normalizedStatus as 'FUNDS_LOCKED' | 'DISPATCHED')) {
+    return {
+      valid: false,
+      error:
+        normalizedStatus === 'FUNDS_LOCKED'
+          ? 'Delivery disputes can only be opened after the order has been dispatched.'
+          : 'That dispute category is not available for this order stage.',
+    };
+  }
+  return { valid: true, scenario: sc };
 }
 
 /**

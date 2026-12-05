@@ -70,7 +70,14 @@ export async function GET(
       );
     }
 
-    const actor = await resolveOrderActor(request, tx, supabase);
+    const rawContext = request.nextUrl.searchParams.get('context');
+    const actorScope =
+      rawContext === 'buyer'
+        ? 'buyer'
+        : rawContext === 'vendor'
+          ? 'vendor'
+          : 'any';
+    const actor = await resolveOrderActor(request, tx, supabase, { scope: actorScope });
     const withRedaction = applyWhatsappVerificationRedaction(tx);
 
     const isPublicCheckoutStatus = ['AWAITING_PAYMENT', 'EXPIRED', 'CANCELLED'].includes(tx.status);
@@ -152,7 +159,7 @@ export async function GET(
           success: false,
           code: actor.code || 'AUTH_REQUIRED',
           requiresAuth: true,
-          requiresBuyerSession: true,
+          requiresBuyerSession: actorScope !== 'vendor',
           error: actor.error || 'Authentication required to view order details.',
           transactionPreview: {
             id: withRedaction.id,

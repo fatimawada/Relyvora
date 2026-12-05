@@ -121,6 +121,33 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    // 2b. Transaction State & Expiry Guard: release code cannot succeed before dispatch or after code expiry
+    if (txMeta.status !== 'DISPATCHED') {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'RELEASE_REQUIRES_DISPATCH',
+          error:
+            txMeta.status === 'FUNDS_LOCKED'
+              ? 'Submit dispatch details and proof before entering the buyer release code.'
+              : `Release code cannot be verified while this order is in status '${txMeta.status}'.`,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (txMeta.code_expires_at && new Date(txMeta.code_expires_at).getTime() <= Date.now()) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'CODE_EXPIRED',
+          error:
+            'This release code has expired. Funds remain safely held — ask the buyer to request a fresh 6-digit code.',
+        },
+        { status: 400 }
+      );
+    }
+
     // 3. Risk Hold, Self-Dealing Block & Payout Safety Gates
     if (txMeta.order_blocked) {
       return NextResponse.json(

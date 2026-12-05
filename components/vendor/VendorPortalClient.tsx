@@ -818,10 +818,10 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
             </button>
           )}
           <Link
-            href={tx.status === 'AWAITING_PAYMENT' ? `/pay/${tx.id}` : `/order/${tx.id}`}
+            href={tx.status === 'AWAITING_PAYMENT' ? `/pay/${tx.id}` : `/vendor/orders/${tx.id}`}
             className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-surface text-main border border-border hover:border-accent/50 hover:text-accent inline-flex items-center gap-1 transition-colors"
           >
-            <span>{tx.status === 'AWAITING_PAYMENT' ? 'Open checkout' : 'Open order'}</span>
+            <span>{tx.status === 'AWAITING_PAYMENT' ? 'Open checkout' : 'Manage order'}</span>
             <ArrowUpRight className="w-3.5 h-3.5" />
           </Link>
         </div>

@@ -27,7 +27,8 @@ export function Navbar() {
     pathname === '/' ||
     pathname === '/vendor' ||
     pathname === '/ng' ||
-    pathname.startsWith('/vendor/onboarding');
+    pathname.startsWith('/vendor/onboarding') ||
+    pathname.startsWith('/vendor/orders');
   const isAdminRoute = pathname.startsWith('/admin');
   const isBuyerCheckoutRoute = pathname.startsWith('/pay/');
   const isOrderRoute = pathname.startsWith('/order/');

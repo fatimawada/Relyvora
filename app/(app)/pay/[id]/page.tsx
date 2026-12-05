@@ -13,6 +13,7 @@ import { Logo } from '@/components/brand/Logo';
 import { StatusBadge } from '@/components/StatusBadge';
 import { SimulatedPaymentModal } from '@/components/SimulatedPaymentModal';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
 import {
   ShieldCheck,
   Lock,
@@ -48,6 +49,7 @@ export default function BuyerCheckoutPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [errorKind, setErrorKind] = useState<'unavailable' | 'temporary' | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
 
   const [copiedAccount, setCopiedAccount] = useState(false);
   const [copiedAmount, setCopiedAmount] = useState(false);
@@ -860,13 +862,14 @@ export default function BuyerCheckoutPage() {
                     <span>Track your order</span>
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
-                  <a
-                    href="mailto:support@relyvora.com"
-                    className="min-h-[46px] py-3 px-4 rounded-xl bg-site hover:bg-border/30 border border-border text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors"
+                  <button
+                    type="button"
+                    onClick={() => setIsSupportModalOpen(true)}
+                    className="min-h-[46px] py-3 px-4 rounded-xl bg-site hover:bg-border/30 border border-border text-main font-semibold text-xs sm:text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
                   >
                     <Mail className="w-4 h-4 text-muted" aria-hidden="true" />
                     <span>Contact support</span>
-                  </a>
+                  </button>
                 </div>
               </div>
             ) : !isCheckoutEnabled() ? (
@@ -1100,6 +1103,13 @@ export default function BuyerCheckoutPage() {
           accountNumber={transaction.virtual_account_number}
         />
       )}
+      <BuyerSupportModal
+        isOpen={isSupportModalOpen}
+        onClose={() => setIsSupportModalOpen(false)}
+        orderId={transaction?.id || id}
+        orderStatus={transaction?.status || null}
+        itemName={transaction?.item_name || null}
+      />
     </div>
   );
 }
