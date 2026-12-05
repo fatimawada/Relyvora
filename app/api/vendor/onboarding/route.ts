@@ -30,6 +30,7 @@ import {
   validateIndividualSellerRegistrationPayload,
 } from '@/lib/sellerEligibility';
 import { resolveAnchorNgState } from '@/lib/nigerianStates';
+import { normalizeAnchorBankCode } from '@/lib/nigerianBanks';
 import { logError } from '@/lib/logger';
 
 function toCustomerFriendlyOnboardingError(err: unknown): {
@@ -425,8 +426,10 @@ export async function POST(request: NextRequest) {
       regulatoryKyc.settlementAccountName ||
       `${String(legalFirstName).trim()} ${String(legalLastName).trim()}`.trim();
 
+    const normalizedBankCode = normalizeAnchorBankCode(String(bankCode).trim());
+
     const enquiry = await performAnchorNameEnquiry({
-      bankCode: String(bankCode).trim(),
+      bankCode: normalizedBankCode,
       accountNumber: String(accountNumber).trim(),
       accountNameHint: submittedAccountNameHint,
     });
@@ -572,7 +575,7 @@ export async function POST(request: NextRequest) {
       counterPartyResult = await createAnchorCounterParty({
         accountName: enquiry.resolvedAccountName,
         accountNumber: String(accountNumber).trim(),
-        bankCode: String(bankCode).trim(),
+        bankCode: normalizedBankCode,
         verifyName: isLiveMode(),
       });
     } catch (anchorErr: any) {

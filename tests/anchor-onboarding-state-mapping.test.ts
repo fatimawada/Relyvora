@@ -17,6 +17,7 @@ import {
   NIGERIAN_STATE_LABELS,
   resolveAnchorNgState,
 } from '../lib/nigerianStates';
+import { NIGERIAN_BANKS, normalizeAnchorBankCode } from '../lib/nigerianBanks';
 import {
   createAnchorCustomer,
   verifyAnchorCustomer,
@@ -263,6 +264,55 @@ async function main() {
       riversCust.raw?.data?.attributes?.address?.state === 'Rivers',
     'Anchor sandbox creates customers cleanly for additional supported states (Lagos & Rivers)',
     `lagos=${lagosCust.customerId}, rivers=${riversCust.customerId}`
+  );
+
+  // 4b. Verify all 16 NIGERIAN_BANKS codes match live Anchor GET /api/v1/banks 1:1
+  const banksRes = await fetch(`${baseUrl}/banks`, {
+    method: 'GET',
+    headers: getAnchorHeaders(),
+  });
+  const banksJson = (await banksRes.json()) as {
+    data?: Array<{ attributes?: { name?: string; nipCode?: string } }>;
+  };
+  const anchorNipSet = new Set(
+    (banksJson?.data || []).map((b) => String(b?.attributes?.nipCode || '').trim())
+  );
+  const missingBanks = NIGERIAN_BANKS.filter((b) => !anchorNipSet.has(b.code)).map(
+    (b) => `${b.name} (${b.code})`
+  );
+  assert(
+    banksRes.status === 200 && missingBanks.length === 0,
+    'All 16 NIGERIAN_BANKS dropdown codes match live Anchor GET /api/v1/banks NIP codes 1:1',
+    missingBanks.length ? `missing=${missingBanks.join(', ')}` : `${NIGERIAN_BANKS.length}/16 verified`
+  );
+
+  // Verify legacy OPay/PalmPay & CBN code normalization + live sandbox counterparty creation for OPay & PalmPay
+  const opayCode = normalizeAnchorBankCode('090426');
+  const palmpayCode = normalizeAnchorBankCode('090339');
+  const gtCode = normalizeAnchorBankCode('058');
+  assert(
+    opayCode === '100004' && palmpayCode === '100033' && gtCode === '000013',
+    'Legacy bank codes (OPay 090426, PalmPay 090339, GTBank CBN 058) normalize to verified Anchor NIP codes'
+  );
+
+  const [opayCp, palmpayCp] = await Promise.all([
+    createAnchorCounterParty({
+      accountName: 'Amina Bello',
+      accountNumber: '8012345678',
+      bankCode: opayCode,
+      verifyName: false,
+    }),
+    createAnchorCounterParty({
+      accountName: 'Amina Bello',
+      accountNumber: '8098765432',
+      bankCode: palmpayCode,
+      verifyName: false,
+    }),
+  ]);
+  assert(
+    Boolean(opayCp.counterPartyId) && Boolean(palmpayCp.counterPartyId),
+    'Anchor sandbox settlement counterparty creation succeeds for OPay (100004) and PalmPay (100033)',
+    `opay=${opayCp.counterPartyId}, palmpay=${palmpayCp.counterPartyId}`
   );
 
   // 5. Static check: onboarding route never leaks raw Anchor API error messages to clients

@@ -18,8 +18,8 @@ export const NIGERIAN_BANKS: NigerianBankEntry[] = [
   { code: '000016', name: 'First Bank of Nigeria', cbnCode: '011' },
   { code: '000004', name: 'United Bank for Africa (UBA)', cbnCode: '033' },
   { code: '090405', name: 'Moniepoint Microfinance Bank', cbnCode: '50515' },
-  { code: '090426', name: 'OPay Digital Services', cbnCode: '999992' },
-  { code: '090339', name: 'PalmPay Limited', cbnCode: '999991' },
+  { code: '100004', name: 'OPay Digital Services', cbnCode: '999992' },
+  { code: '100033', name: 'PalmPay Limited', cbnCode: '999991' },
   { code: '090267', name: 'Kuda Microfinance Bank', cbnCode: '50211' },
   { code: '000023', name: 'Providus Bank', cbnCode: '101' },
   { code: '000012', name: 'Stanbic IBTC Bank', cbnCode: '221' },
@@ -31,6 +31,8 @@ export const NIGERIAN_BANKS: NigerianBankEntry[] = [
 ];
 
 const EXTRA_BANK_CODES: Record<string, string> = {
+  '090426': 'OPay Digital Services',
+  '090339': 'PalmPay Limited',
   '063': 'Access Bank (Diamond)',
   '000005': 'Access Bank (Diamond)',
   '050': 'Ecobank Nigeria',
@@ -74,6 +76,34 @@ for (const entry of NIGERIAN_BANKS) {
 }
 for (const [code, name] of Object.entries(EXTRA_BANK_CODES)) {
   CODE_TO_NAME_MAP.set(code, name);
+}
+
+const LEGACY_TO_ANCHOR_NIP_CODE: Record<string, string> = {
+  '090426': '100004', // Legacy OPay code -> Anchor verified NIP code (OPAY)
+  '999992': '100004',
+  '090339': '100033', // Legacy PalmPay code -> Anchor verified NIP code (PALMPAY)
+  '999991': '100033',
+};
+
+const CBN_TO_NIP_MAP = new Map<string, string>();
+for (const entry of NIGERIAN_BANKS) {
+  CBN_TO_NIP_MAP.set(entry.code, entry.code);
+  if (entry.cbnCode) {
+    CBN_TO_NIP_MAP.set(entry.cbnCode, entry.code);
+  }
+}
+
+/**
+ * Normalizes a Nigerian bank code (including legacy OPay/PalmPay codes or 3-digit CBN codes)
+ * into the verified 6-digit Anchor NIP code accepted by POST /api/v1/counterparties.
+ */
+export function normalizeAnchorBankCode(rawCode?: string | null): string {
+  const cleaned = String(rawCode || '').trim();
+  if (!cleaned) return '';
+  if (LEGACY_TO_ANCHOR_NIP_CODE[cleaned]) {
+    return LEGACY_TO_ANCHOR_NIP_CODE[cleaned];
+  }
+  return CBN_TO_NIP_MAP.get(cleaned) || cleaned;
 }
 
 /**

@@ -9,6 +9,7 @@
  */
 
 import { resolveAnchorNgState } from '@/lib/nigerianStates';
+import { normalizeAnchorBankCode } from '@/lib/nigerianBanks';
 
 export const ANCHOR_SANDBOX_BASE_URL = 'https://api.sandbox.getanchor.co/api/v1';
 
@@ -960,7 +961,7 @@ export async function createAnchorCounterParty(
     data: {
       type: 'CounterParty',
       attributes: {
-        bankCode: input.bankCode,
+        bankCode: normalizeAnchorBankCode(input.bankCode),
         accountNumber: input.accountNumber,
         accountName: input.accountName,
         verifyName: input.verifyName ?? false,
