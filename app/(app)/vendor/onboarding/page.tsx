@@ -27,13 +27,11 @@ export default async function VendorOnboardingPage() {
   const paymentsMode = getServerPaymentsMode();
 
   return (
-    <div className="w-full min-h-[calc(100vh-140px)] bg-site flex flex-col justify-center py-6 sm:py-12">
-      <VendorOnboardingFlow
-        initialKycEnabled={kycEnabled}
-        initialLaunchStatus={launchStatus}
-        initialPaymentsMode={paymentsMode}
-        initialReleaseTemplateApproved={releaseCodeTemplateApproved}
-      />
-    </div>
+    <VendorOnboardingFlow
+      initialKycEnabled={kycEnabled}
+      initialLaunchStatus={launchStatus}
+      initialPaymentsMode={paymentsMode}
+      initialReleaseTemplateApproved={releaseCodeTemplateApproved}
+    />
   );
 }

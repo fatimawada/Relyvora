@@ -344,10 +344,23 @@ async function main() {
     const portalSrc = fs.readFileSync('components/vendor/VendorPortalClient.tsx', 'utf8');
     const tourSrc = fs.readFileSync('components/vendor/SellerWelcomeTour.tsx', 'utf8');
 
+    const onboardingSrc = fs.readFileSync('components/vendor/VendorOnboardingFlow.tsx', 'utf8');
+
     assert(
-      navbarSrc.includes("pathname === '/vendor' || pathname === '/ng'") &&
-        footerSrc.includes("pathname === '/vendor' || pathname === '/ng'"),
-      'Website header and footer are omitted on standalone /vendor and /ng routes while preserved on buyer checkout/tracking and onboarding'
+      navbarSrc.includes("pathname === '/'") &&
+        navbarSrc.includes("pathname === '/vendor'") &&
+        navbarSrc.includes("pathname === '/ng'") &&
+        navbarSrc.includes("pathname.startsWith('/vendor/onboarding')") &&
+        footerSrc.includes("pathname === '/'") &&
+        footerSrc.includes("pathname === '/vendor'") &&
+        footerSrc.includes("pathname === '/ng'") &&
+        footerSrc.includes("pathname.startsWith('/vendor/onboarding')") &&
+        !authSrc.includes('Existing seller without a password') &&
+        authSrc.includes("params.get('migrate') === '1'") &&
+        onboardingSrc.includes(
+          'Verify your identity using your BVN and link the bank account where you will receive your payments.'
+        ),
+      'Global header/footer omitted across dedicated auth routes (/, /ng, /vendor, /vendor/onboarding), permanent legacy setup UI removed, and approved BVN onboarding copy present'
     );
 
     const primaryCreateButtonCount = (authSrc.match(/>\s*Create an account\s*</g) || []).length;

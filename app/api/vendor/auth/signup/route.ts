@@ -156,7 +156,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({
           success: true,
           verificationRequired: true,
-          message: `Check ${email} for your six-digit verification code to continue.`,
+          message: `If ${email} is eligible for a new Relyvora account, a six-digit verification code has been sent. Check your inbox and spam folder. If you already have an account, sign in or reset your password.`,
         });
       }
       return NextResponse.json(
@@ -165,8 +165,12 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const isNewUnconfirmedUser = Boolean(
+      data?.user?.id && Array.isArray(data.user.identities) && data.user.identities.length > 0
+    );
+
     // Mark password_configured=true in server-only app_metadata without confirming email!
-    if (data?.user?.id && Array.isArray(data.user.identities) && data.user.identities.length > 0) {
+    if (isNewUnconfirmedUser && data?.user?.id) {
       const existingAppMeta =
         data.user.app_metadata && typeof data.user.app_metadata === 'object'
           ? data.user.app_metadata
@@ -191,12 +195,25 @@ export async function POST(request: NextRequest) {
         metadata: { emailConfirmed: false },
         supabaseClient: adminDb,
       });
+    } else {
+      // Supabase returns an obfuscated user with empty identities[] when an already-confirmed
+      // account attempts re-registration (GoTrue intentionally sends no email).
+      // Record this in security_audit_log for diagnostics while keeping the HTTP response neutral.
+      await recordSecurityAuditEvent({
+        actorRole: 'ANONYMOUS',
+        eventType: 'AUTH_SIGNUP_INITIATED',
+        status: 'DENIED',
+        ipAddress: ip,
+        userAgent,
+        metadata: { reason: 'existing_confirmed_email_neutralized' },
+        supabaseClient: adminDb,
+      });
     }
 
     return NextResponse.json({
       success: true,
       verificationRequired: true,
-      message: `We sent a six-digit verification code to ${email}. Enter it below to verify your email address.`,
+      message: `If ${email} is eligible for a new Relyvora account, a six-digit verification code has been sent. Check your inbox and spam folder. If you already have an account, sign in or reset your password.`,
     });
   } catch {
     return NextResponse.json(

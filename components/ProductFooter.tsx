@@ -7,9 +7,15 @@ import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 
 export function ProductFooter() {
   const pathname = usePathname() || '';
-  // Full-screen auth (/ng) and standalone authenticated seller workspace (/vendor)
-  // manage legal and support access internally without a traditional website footer.
-  if (pathname === '/vendor' || pathname === '/ng') {
+  // Dedicated authentication routes (/, /ng, /vendor/onboarding) and the standalone
+  // authenticated seller workspace (/vendor) manage legal and support access internally
+  // without a global website footer.
+  if (
+    pathname === '/' ||
+    pathname === '/vendor' ||
+    pathname === '/ng' ||
+    pathname.startsWith('/vendor/onboarding')
+  ) {
     return null;
   }
 

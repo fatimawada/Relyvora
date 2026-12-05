@@ -24,8 +24,10 @@ import {
   EyeOff,
 } from 'lucide-react';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
+import { Logo } from '@/components/brand/Logo';
 import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { PasswordStrengthMeter } from '@/components/auth/PasswordStrengthMeter';
+import { isExplicitSandboxUiMode } from '@/lib/appUrls';
 import { supabase } from '@/lib/supabase';
 import { evaluatePasswordPolicy } from '@/lib/passwordPolicy';
 import {
@@ -174,6 +176,10 @@ export function VendorOnboardingFlow({
   initialPaymentsMode = 'sandbox',
 }: VendorOnboardingFlowProps) {
   const isLivePaymentsMode = initialPaymentsMode === 'live';
+  const isSandboxRibbon = isExplicitSandboxUiMode();
+  const viewportHeightClass = isSandboxRibbon
+    ? 'min-h-[calc(100dvh-1.75rem)]'
+    : 'min-h-dvh';
   const [isHydrating, setIsHydrating] = useState(true);
   const [kycEnabled, setKycEnabled] = useState<boolean>(initialKycEnabled);
   const [currentStep, setCurrentStep] = useState<1 | 2>(1);
@@ -522,7 +528,11 @@ export function VendorOnboardingFlow({
     setSignupConfirmPassword('');
     setOtpCode('');
     setOtpError(null);
-    setMagicLinkSentNotice(null);
+    setMagicLinkSentNotice(
+      typeof json.message === 'string' && json.message.trim()
+        ? json.message.trim()
+        : `If ${targetEmail} is eligible for a new Relyvora account, a six-digit verification code has been sent. Check your inbox and spam folder. If you already have an account, sign in or reset your password.`
+    );
     setResendCooldownSeconds(OTP_RESEND_COOLDOWN_SECONDS);
     setStep1Phase('otp');
   };
@@ -643,7 +653,9 @@ export function VendorOnboardingFlow({
 
     try {
       await sendOtpForStep1(step1Data, true);
-      setMagicLinkSentNotice(`A new 6-digit code was sent to ${step1Data.email}.`);
+      setMagicLinkSentNotice(
+        `If ${step1Data.email} is awaiting verification, a new six-digit code has been sent. Check your inbox and spam folder, or sign in if you already have an account.`
+      );
     } catch (err: any) {
       setOtpError(err?.message || 'Unable to send a new code right now.');
     } finally {
@@ -739,7 +751,7 @@ export function VendorOnboardingFlow({
 
   if (isHydrating) {
     return (
-      <div className="w-full max-w-5xl mx-auto px-4 py-16 text-center space-y-3">
+      <div className={`${viewportHeightClass} w-full bg-surface flex flex-col items-center justify-center px-4 text-center space-y-3`}>
         <Loader2 className="w-7 h-7 animate-spin text-accent mx-auto" />
         <p className="text-xs sm:text-sm text-muted">Checking your seller account...</p>
       </div>
@@ -747,113 +759,138 @@ export function VendorOnboardingFlow({
   }
 
   return (
-    <div className="w-full max-w-5xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* Desktop Brand & Setup Context Panel */}
-        <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between rounded-3xl bg-[#0A2540] text-white p-8 shadow-card overflow-hidden relative">
-          <div className="space-y-6 relative z-10">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-xs font-semibold text-emerald-300">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{kycEnabled ? 'Seller Verification' : 'Seller Registration'}</span>
-            </div>
+    <div
+      data-testid="dedicated-onboarding-auth-shell"
+      className={`${viewportHeightClass} w-full grid grid-cols-1 lg:grid-cols-12 bg-surface`}
+    >
+      {/* Left Desktop Photographic Split-Screen Brand Panel */}
+      <aside className="hidden lg:flex lg:col-span-5 xl:col-span-5 relative bg-[#0A1B3D] text-white flex-col justify-between p-9 xl:p-12 overflow-hidden">
+        <Image
+          src="/media/images/merchant-desk.webp"
+          alt="Nigerian online seller setting up a protected Relyvora account"
+          fill
+          sizes="(min-width: 1024px) 42vw, 100vw"
+          className="object-cover object-center opacity-50"
+          priority
+        />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#0A1B3D] via-[#0A1B3D]/65 to-[#0A1B3D]/45" />
 
-            <div className="space-y-2.5">
-              <h1 className="text-2xl xl:text-3xl font-heading font-bold tracking-tight leading-tight text-white">
-                Create your Relyvora seller account
-              </h1>
-              <p className="text-sm text-slate-300 leading-relaxed">
-                {kycEnabled
-                  ? 'Set up your store details and verify your payout account so buyers can pay with confidence before you dispatch.'
-                  : 'Register your store with your email and WhatsApp number so you are ready as seller verification opens.'}
-              </p>
-            </div>
+        <div className="relative z-10 flex items-center justify-between gap-3">
+          <div className="inline-flex items-center gap-2.5 bg-white/95 backdrop-blur-xs px-3.5 py-2 rounded-xl shadow-xs">
+            <Logo variant="full" height={22} withLink={false} />
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent/10 text-accent border border-accent/20">
+              Nigeria
+            </span>
+          </div>
+        </div>
 
-            {/* Vertical Step Progress */}
-            <ol className="space-y-4 pt-2">
-              <li className="flex items-start gap-3.5">
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
-                    currentStep > 1 || isSuccess
-                      ? 'bg-emerald-500 text-white'
-                      : 'bg-white text-[#0A2540]'
-                  }`}
-                >
-                  {currentStep > 1 || isSuccess ? <CheckCircle2 className="w-4 h-4" /> : '1'}
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">Store details &amp; email verification</p>
-                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    Create your password and verify your email with a six-digit code.
-                  </p>
-                </div>
-              </li>
-
-              <li className="flex items-start gap-3.5">
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
-                    isSuccess
-                      ? 'bg-emerald-500 text-white'
-                      : currentStep === 2
-                        ? kycEnabled
-                          ? 'bg-white text-[#0A2540]'
-                          : 'bg-amber-400 text-[#0A2540]'
-                        : 'bg-white/10 text-slate-300 border border-white/20'
-                  }`}
-                >
-                  {isSuccess ? (
-                    <CheckCircle2 className="w-4 h-4" />
-                  ) : currentStep === 2 && !kycEnabled ? (
-                    <Lock className="w-4 h-4" />
-                  ) : (
-                    '2'
-                  )}
-                </div>
-                <div>
-                  <p className="text-sm font-semibold text-white">Identity &amp; payout account</p>
-                  <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    Verify your personal BVN and settlement bank account directly with our regulated banking partner.
-                  </p>
-                </div>
-              </li>
-            </ol>
+        <div className="relative z-10 space-y-6 my-auto py-6 max-w-md">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/15 text-[#7AF0BE] border border-white/20 backdrop-blur-xs">
+            <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>{kycEnabled ? 'Seller Registration & Verification' : 'Seller Registration'}</span>
           </div>
 
-          <div className="mt-8 space-y-4 relative z-10">
-            <div className="relative h-44 rounded-2xl overflow-hidden border border-white/15">
-              <Image
-                src="/media/images/merchant-packing.webp"
-                alt="Seller preparing a protected customer order for dispatch"
-                fill
-                sizes="(min-width: 1024px) 360px, 100vw"
-                className="object-cover"
-              />
-              <div className="absolute inset-0 bg-gradient-to-t from-[#0A2540]/80 via-[#0A2540]/20 to-transparent" />
-              <p className="absolute bottom-3 left-3.5 right-3.5 text-xs font-medium text-white leading-snug">
-                Confirm payment before dispatch. Receive settlement after delivery verification.
-              </p>
-            </div>
-            <p className="text-[11px] text-slate-300 leading-relaxed">
-              Identity and payout bank details are collected to verify your seller account and enable bank settlement through our regulated banking partner.
+          <div className="space-y-2">
+            <h1 className="!text-2xl xl:!text-3xl font-heading font-semibold tracking-tight leading-tight text-white">
+              Create your Relyvora seller account
+            </h1>
+            <p className="text-sm text-white/80 leading-relaxed">
+              {kycEnabled
+                ? 'Set up your store details and verify your payout account so buyers can pay with confidence before you dispatch.'
+                : 'Register your store with your email and WhatsApp number so you are ready as seller verification opens.'}
             </p>
           </div>
-        </aside>
 
-        {/* Right Form Column (Full-width on mobile) */}
-        <div className="lg:col-span-7 space-y-6">
-          {/* Mobile-only Header & Compact Stepper */}
-          <div className="lg:hidden space-y-4">
-            <div className="text-center space-y-2">
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent/10 border border-accent/20 text-xs font-semibold text-accent">
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>{kycEnabled ? 'Seller Verification' : 'Seller Registration'}</span>
+          {/* Vertical Step Progress */}
+          <ol className="space-y-4 pt-1">
+            <li className="flex items-start gap-3.5">
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                  currentStep > 1 || isSuccess
+                    ? 'bg-emerald-500 text-white'
+                    : 'bg-white text-[#0A1B3D]'
+                }`}
+              >
+                {currentStep > 1 || isSuccess ? <CheckCircle2 className="w-4 h-4" /> : '1'}
               </div>
-              <h1 className="text-2xl font-heading font-bold text-main tracking-tight">
+              <div>
+                <p className="text-sm font-semibold text-white">Store details &amp; email verification</p>
+                <p className="text-xs text-white/75 mt-0.5 leading-relaxed">
+                  Create your password and verify your email with a six-digit code.
+                </p>
+              </div>
+            </li>
+
+            <li className="flex items-start gap-3.5">
+              <div
+                className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold shrink-0 mt-0.5 ${
+                  isSuccess
+                    ? 'bg-emerald-500 text-white'
+                    : currentStep === 2
+                      ? kycEnabled
+                        ? 'bg-white text-[#0A1B3D]'
+                        : 'bg-amber-400 text-[#0A1B3D]'
+                      : 'bg-white/15 text-white/80 border border-white/25'
+                }`}
+              >
+                {isSuccess ? (
+                  <CheckCircle2 className="w-4 h-4" />
+                ) : currentStep === 2 && !kycEnabled ? (
+                  <Lock className="w-3.5 h-3.5" />
+                ) : (
+                  '2'
+                )}
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-white">Identity &amp; payout account</p>
+                <p className="text-xs text-white/75 mt-0.5 leading-relaxed">
+                  Verify your identity using your BVN and link the bank account where you will receive your payments.
+                </p>
+              </div>
+            </li>
+          </ol>
+        </div>
+
+        <div className="relative z-10 flex items-center justify-between gap-4 text-xs">
+          <Link
+            href="/about"
+            className="inline-flex items-center gap-1.5 font-semibold text-[#7AF0BE] hover:text-white transition-colors"
+          >
+            <span>About Relyvora</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Link>
+        </div>
+      </aside>
+
+      {/* Right Desktop / Full-Screen Mobile Form Column */}
+      <div className="lg:col-span-7 xl:col-span-7 flex flex-col justify-between bg-surface px-5 py-5 sm:px-10 sm:py-6 lg:px-12 lg:py-6">
+        {/* Mobile-only top bar (single Relyvora Nigeria logo & About link) */}
+        <div className="w-full max-w-[540px] mx-auto flex lg:hidden items-center justify-between gap-3 pb-3">
+          <div className="flex items-center gap-2">
+            <Logo variant="full" height={24} withLink={false} />
+            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent/10 text-accent border border-accent/20">
+              Nigeria
+            </span>
+          </div>
+          <Link
+            href="/about"
+            className="text-xs font-medium text-muted hover:text-main transition-colors"
+          >
+            About Relyvora
+          </Link>
+        </div>
+
+        <div className="w-full max-w-[540px] mx-auto my-auto py-2 space-y-5">
+          {/* Mobile-only Compact Header & Stepper */}
+          <div className="lg:hidden space-y-3">
+            <div className="space-y-1 text-left">
+              <h1 className="text-xl font-heading font-bold text-main tracking-tight">
                 Create your Relyvora seller account
               </h1>
-              <p className="text-xs text-muted max-w-md mx-auto">
-                {kycEnabled
-                  ? 'Confirm your store email, WhatsApp number, and settlement bank details.'
-                  : 'Register your store with your email and WhatsApp number.'}
+              <p className="text-xs text-muted leading-relaxed">
+                {currentStep === 2
+                  ? 'Verify your identity using your BVN and link the bank account where you will receive your payments.'
+                  : 'Create your password and verify your email with a six-digit code.'}
               </p>
             </div>
 
@@ -1200,6 +1237,7 @@ export function VendorOnboardingFlow({
                   {/* Invisible / interaction-only Turnstile */}
                   <TurnstileWidget
                     siteKey={turnstileSiteKey}
+                    action="seller_signup"
                     resetKey={captchaResetKey}
                     theme="light"
                     appearance="interaction-only"
@@ -1250,7 +1288,7 @@ export function VendorOnboardingFlow({
                       <span>Confirm your email with a six-digit code</span>
                     </h2>
                     <p className="text-xs text-muted mt-1 leading-relaxed">
-                      Enter the six-digit code we sent to <strong className="text-main">{pendingEmail}</strong>.
+                      Enter the six-digit verification code for <strong className="text-main">{pendingEmail}</strong>.
                     </p>
                   </div>
 
@@ -1288,14 +1326,17 @@ export function VendorOnboardingFlow({
                     />
                   </div>
 
-                  <TurnstileWidget
-                    siteKey={turnstileSiteKey}
-                    resetKey={captchaResetKey}
-                    theme="light"
-                    appearance="interaction-only"
-                    onVerify={(token) => setCaptchaToken(token)}
-                    onExpire={() => setCaptchaToken('')}
-                  />
+                  {resendCooldownSeconds === 0 && (
+                    <TurnstileWidget
+                      siteKey={turnstileSiteKey}
+                      action="seller_signup_resend"
+                      resetKey={captchaResetKey}
+                      theme="light"
+                      appearance="interaction-only"
+                      onVerify={(token) => setCaptchaToken(token)}
+                      onExpire={() => setCaptchaToken('')}
+                    />
+                  )}
 
                   <button
                     type="submit"
@@ -1315,7 +1356,7 @@ export function VendorOnboardingFlow({
                     )}
                   </button>
 
-                  <div className="flex items-center justify-between pt-3 border-t border-border text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-border text-xs">
                     <button
                       type="button"
                       onClick={() => {
@@ -1338,6 +1379,13 @@ export function VendorOnboardingFlow({
                         : 'Send a new code'}
                     </button>
                   </div>
+
+                  <p className="text-[11px] text-muted text-center">
+                    Already have a Relyvora account?{' '}
+                    <Link href="/vendor" className="text-accent font-semibold hover:underline">
+                      Sign in here
+                    </Link>
+                  </p>
                 </form>
               )}
 
@@ -1799,6 +1847,7 @@ export function VendorOnboardingFlow({
 
                   <TurnstileWidget
                     siteKey={turnstileSiteKey}
+                    action="seller_kyc"
                     resetKey={captchaResetKey}
                     theme="light"
                     appearance="interaction-only"
@@ -1837,6 +1886,31 @@ export function VendorOnboardingFlow({
               )}
             </div>
           )}
+        </div>
+
+        {/* Compact Legal & Support Footer inside Auth Column */}
+        <div className="w-full max-w-[540px] mx-auto pt-4 mt-4 border-t border-border/70 space-y-2 text-center text-[11px] text-muted">
+          <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1.5 font-medium">
+            <Link href="/terms" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">
+              Terms
+            </Link>
+            <Link href="/privacy" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">
+              Privacy
+            </Link>
+            <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">
+              Disputes
+            </Link>
+            <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="hover:text-main transition-colors">
+              Prohibited Items
+            </Link>
+            <a href="mailto:support@relyvora.com" className="hover:text-main transition-colors">
+              Help
+            </a>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-x-2 text-[10px] text-muted/80">
+            <span>Relyvora Technologies Limited (RC 9982218)</span>
+            <AnchorBrandText>Payments powered by Anchor</AnchorBrandText>
+          </div>
         </div>
       </div>
     </div>

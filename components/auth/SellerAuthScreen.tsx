@@ -97,6 +97,15 @@ export function SellerAuthScreen({
   const [isCheckingClientSession, setIsCheckingClientSession] = useState(false);
 
   useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('migrate') === '1') {
+      setMode('migrate_otp');
+      setSubPhase('email');
+    }
+  }, []);
+
+  useEffect(() => {
     if (resendCooldownSeconds <= 0) return;
     const timer = window.setTimeout(() => {
       setResendCooldownSeconds((prev) => (prev > 1 ? prev - 1 : 0));
@@ -257,10 +266,8 @@ export function SellerAuthScreen({
         } else if (/rate limit|too many requests/i.test(rawErr)) {
           setErrorMsg('Too many sign-in attempts. Please wait a few minutes and try again.');
         } else {
-          // Neutral anti-enumeration message for wrong password, missing password, or unknown email
-          setErrorMsg(
-            'Invalid email address or password. Check your details, reset your password, or set up a password if you registered earlier with email codes.'
-          );
+          // Neutral anti-enumeration message for wrong password or unknown email
+          setErrorMsg('Invalid email address or password. Check your details or reset your password.');
         }
         return;
       }
@@ -674,7 +681,7 @@ export function SellerAuthScreen({
       className={`${viewportHeightClass} w-full grid grid-cols-1 lg:grid-cols-12 bg-surface`}
     >
       {/* Left Desktop Editorial Brand Panel */}
-      <div className="hidden lg:flex lg:col-span-6 relative bg-[#0A1B3D] text-white flex-col justify-between p-10 xl:p-14 overflow-hidden">
+      <div className="hidden lg:flex lg:col-span-6 relative bg-[#0A1B3D] text-white flex-col justify-between p-9 xl:p-12 overflow-hidden">
         <img
           src="/media/images/merchant-desk.webp"
           alt="Nigerian online seller managing orders on Relyvora"
@@ -715,16 +722,15 @@ export function SellerAuthScreen({
       </div>
 
       {/* Right Desktop / Full-Screen Mobile Authentication Column */}
-      <div className="lg:col-span-6 flex flex-col justify-between bg-surface px-6 py-7 sm:px-10 sm:py-10 lg:px-14 lg:py-10">
-        {/* Top bar */}
-        <div className="w-full max-w-[400px] mx-auto flex items-center justify-between gap-3">
-          <div className="flex lg:hidden items-center gap-2">
+      <div className="lg:col-span-6 flex flex-col justify-between bg-surface px-6 py-5 sm:px-10 sm:py-6 lg:px-12 lg:py-6">
+        {/* Mobile-only top bar (desktop shows single Relyvora Nigeria logo & About link on the photographic panel) */}
+        <div className="w-full max-w-[400px] mx-auto flex lg:hidden items-center justify-between gap-3 pb-2">
+          <div className="flex items-center gap-2">
             <Logo variant="full" height={24} withLink={false} />
             <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-accent/10 text-accent border border-accent/20">
               Nigeria
             </span>
           </div>
-          <div className="hidden lg:block" />
           <Link
             href="/about"
             className="text-xs font-medium text-muted hover:text-main transition-colors"
@@ -734,7 +740,7 @@ export function SellerAuthScreen({
         </div>
 
         {/* Centered Focused Authentication Form */}
-        <div className="w-full max-w-[400px] mx-auto my-auto py-6 lg:py-4 space-y-5">
+        <div className="w-full max-w-[400px] mx-auto my-auto py-4 lg:py-2 space-y-4">
           {mode !== 'password' && (
             <button
               type="button"
@@ -850,6 +856,7 @@ export function SellerAuthScreen({
 
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
+                action="seller_signin"
                 resetKey={captchaResetKey}
                 theme="light"
                 appearance="interaction-only"
@@ -874,16 +881,6 @@ export function SellerAuthScreen({
                   <span>Sign in</span>
                 )}
               </button>
-
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => switchMode('migrate_otp')}
-                  className="text-xs font-medium text-muted hover:text-main underline underline-offset-2 cursor-pointer"
-                >
-                  Existing seller without a password? Set up your password
-                </button>
-              </div>
             </form>
           )}
 
@@ -975,6 +972,7 @@ export function SellerAuthScreen({
 
               <TurnstileWidget
                 siteKey={turnstileSiteKey}
+                action={mode === 'forgot_password' ? 'seller_recovery' : 'seller_migration'}
                 resetKey={captchaResetKey}
                 theme="light"
                 appearance="interaction-only"
@@ -1051,14 +1049,17 @@ export function SellerAuthScreen({
                 )}
               </button>
 
-              <TurnstileWidget
-                siteKey={turnstileSiteKey}
-                resetKey={captchaResetKey}
-                theme="light"
-                appearance="interaction-only"
-                onVerify={(token) => setCaptchaToken(token)}
-                onExpire={() => setCaptchaToken('')}
-              />
+              {resendCooldownSeconds === 0 && (
+                <TurnstileWidget
+                  siteKey={turnstileSiteKey}
+                  action={mode === 'forgot_password' ? 'seller_recovery_resend' : 'seller_migration_resend'}
+                  resetKey={captchaResetKey}
+                  theme="light"
+                  appearance="interaction-only"
+                  onVerify={(token) => setCaptchaToken(token)}
+                  onExpire={() => setCaptchaToken('')}
+                />
+              )}
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-border text-xs">
                 <button

@@ -9,9 +9,14 @@ declare global {
         container: HTMLElement | string,
         options: {
           sitekey: string;
+          action?: string;
           theme?: 'light' | 'dark' | 'auto';
           size?: 'normal' | 'compact' | 'flexible' | 'invisible';
           appearance?: 'always' | 'execute' | 'interaction-only';
+          retry?: 'auto' | 'never';
+          'retry-interval'?: number;
+          'refresh-expired'?: 'auto' | 'manual' | 'never';
+          'refresh-timeout'?: 'auto' | 'manual' | 'never';
           callback?: (token: string) => void;
           'expired-callback'?: () => void;
           'error-callback'?: (errorCode?: string) => void;
@@ -28,6 +33,7 @@ const TURNSTILE_SCRIPT_SRC = 'https://challenges.cloudflare.com/turnstile/v0/api
 
 export interface TurnstileWidgetProps {
   siteKey?: string;
+  action?: string;
   resetKey?: number;
   theme?: 'light' | 'dark' | 'auto';
   size?: 'normal' | 'compact' | 'flexible' | 'invisible';
@@ -40,6 +46,7 @@ export interface TurnstileWidgetProps {
 
 export function TurnstileWidget({
   siteKey,
+  action,
   resetKey = 0,
   theme = 'light',
   size,
@@ -77,9 +84,14 @@ export function TurnstileWidget({
       containerRef.current.innerHTML = '';
       widgetIdRef.current = window.turnstile.render(containerRef.current, {
         sitekey: activeSiteKey,
+        ...(action ? { action } : {}),
         theme,
         ...(size ? { size } : {}),
         ...(appearance ? { appearance } : {}),
+        retry: 'auto',
+        'retry-interval': 4000,
+        'refresh-expired': 'auto',
+        'refresh-timeout': 'auto',
         callback: (token: string) => {
           if (!cancelled) {
             onVerifyRef.current(token);
@@ -152,7 +164,7 @@ export function TurnstileWidget({
         widgetIdRef.current = null;
       }
     };
-  }, [activeSiteKey, theme, size, appearance]);
+  }, [activeSiteKey, action, theme, size, appearance]);
 
   useEffect(() => {
     if (prevResetKeyRef.current !== resetKey) {

@@ -23,7 +23,11 @@ interface SignedInSellerSummary {
 export function Navbar() {
   const pathname = usePathname() || '';
   const live = !isExplicitSandboxUiMode();
-  const isStandaloneAppShell = pathname === '/vendor' || pathname === '/ng';
+  const isStandaloneAppShell =
+    pathname === '/' ||
+    pathname === '/vendor' ||
+    pathname === '/ng' ||
+    pathname.startsWith('/vendor/onboarding');
   const isAdminRoute = pathname.startsWith('/admin');
   const isBuyerCheckoutRoute = pathname.startsWith('/pay/');
   const isOrderRoute = pathname.startsWith('/order/');
