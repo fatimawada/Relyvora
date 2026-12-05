@@ -18,8 +18,11 @@ import {
   evaluatePasswordPolicy,
 } from '../lib/passwordPolicy';
 import {
+  SecurityStorageUnavailableError,
+  checkAndMarkTotpReplay,
   consumeStepUpGrant,
   issueStepUpGrant,
+  verifySellerSecuritySession,
 } from '../lib/stepUpAuth';
 import { sanitizeSecurityMetadata } from '../lib/securityAudit';
 import { verifyVendorOnboardingSession } from '../lib/vendorAuth';
@@ -27,6 +30,7 @@ import { POST as signupPost } from '../app/api/vendor/auth/signup/route';
 import { POST as passwordPost } from '../app/api/vendor/security/password/route';
 import { POST as stepUpPost } from '../app/api/vendor/security/step-up/route';
 import { POST as mfaPost } from '../app/api/vendor/security/mfa/route';
+import { POST as sessionsPost } from '../app/api/vendor/security/sessions/route';
 import { POST as settlementPost } from '../app/api/vendor/settlement-account/route';
 
 function loadEnvLocal() {
@@ -621,15 +625,20 @@ async function main() {
         'Valid 6-digit TOTP verifies and upgrades session to AAL2'
       );
 
-      // Verify fail-closed behavior on unmigrated Staging (503 SECURITY_STORAGE_UNAVAILABLE — NO in-memory fallback!)
-      // AND verify real atomic cross-instance TOTP replay protection via PGlite RPC `consume_totp_replay_key`!
-      const aal2Jwt = (await mfaClient.auth.getSession()).data.session?.access_token!;
-      const stepUpUnmigrated = await stepUpPost(
+      // Verify BOTH:
+      // (A) Migrated Staging DB: POST /api/vendor/security/step-up succeeds (HTTP 200) and blocks same-window TOTP replay (403 TOTP_REPLAYED)
+      // (B) Unmigrated / unavailable security DB: POST /api/vendor/security/step-up & helpers strictly fail closed (HTTP 503 SECURITY_STORAGE_UNAVAILABLE)
+      const aal2Session = (await mfaClient.auth.getSession()).data.session!;
+    const aal2Jwt = aal2Session.access_token;
+    const suiteTestIp = `198.51.100.${(Date.now() % 180) + 20}`;
+
+      const stepUpMigratedOk = await stepUpPost(
         new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${aal2Jwt}`,
+            'x-vercel-forwarded-for': suiteTestIp,
           },
           body: JSON.stringify({
             action: 'password_change',
@@ -640,11 +649,118 @@ async function main() {
           }),
         })
       );
-      const stepUpUnmigratedJson = await stepUpUnmigrated.json();
+      const stepUpMigratedJson = await stepUpMigratedOk.json();
+
+      const stepUpTotpReplay = await stepUpPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${aal2Jwt}`,
+            'x-vercel-forwarded-for': suiteTestIp,
+          },
+          body: JSON.stringify({
+            action: 'password_change',
+            targetParams: { scope: 'self_password' },
+            method: 'totp',
+            totpCode: validTotp,
+            factorId,
+          }),
+        })
+      );
+      const stepUpReplayJson = await stepUpTotpReplay.json();
       assert(
-        stepUpUnmigrated.status === 503 &&
-          stepUpUnmigratedJson.code === 'SECURITY_STORAGE_UNAVAILABLE',
-        `Step-up endpoint fails closed (HTTP ${stepUpUnmigrated.status}, code=${stepUpUnmigratedJson.code}) when durable security tables are not yet migrated on Staging (zero silent in-memory fallback)`
+        stepUpMigratedOk.status === 200 &&
+          stepUpMigratedJson.success === true &&
+          Boolean(stepUpMigratedJson.stepUpToken) &&
+          stepUpTotpReplay.status === 403 &&
+          stepUpReplayJson.code === 'TOTP_REPLAYED',
+        'Migrated Staging step-up persists grant cleanly (HTTP 200) and blocks same-window TOTP replay (HTTP 403 TOTP_REPLAYED)'
+      );
+
+      // Simulate unmigrated/unavailable security DB during POST /api/vendor/security/step-up (preserve 503 fail-closed coverage!)
+      const origFetchStepUp = globalThis.fetch;
+      let stepUpUnavailableRes: Response | null = null;
+      let stepUpUnavailableJson: any = {};
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const urlStr = typeof input === 'string' ? input : input?.url || '';
+          if (
+            urlStr.includes('/rest/v1/rpc/consume_totp_replay_key') ||
+            urlStr.includes('/rest/v1/security_step_up_grants')
+          ) {
+            return new Response(
+              JSON.stringify({
+                code: '42P01',
+                message: 'relation "public.security_step_up_grants" does not exist',
+              }),
+              { status: 404, headers: { 'Content-Type': 'application/json' } }
+            );
+          }
+          return origFetchStepUp(input, init);
+        }) as any;
+
+        stepUpUnavailableRes = await stepUpPost(
+          new NextRequest('http://localhost:3000/api/vendor/security/step-up', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${aal2Jwt}`,
+              'x-vercel-forwarded-for': suiteTestIp,
+            },
+            body: JSON.stringify({
+              action: 'password_change',
+              targetParams: { scope: 'self_password' },
+              method: 'totp',
+              totpCode: validTotp,
+              factorId,
+            }),
+          })
+        );
+        stepUpUnavailableJson = await stepUpUnavailableRes.json();
+      } finally {
+        globalThis.fetch = origFetchStepUp;
+      }
+
+      const unmigratedDbAdapter: any = {
+        from: () => ({
+          insert: async () => ({
+            data: null,
+            error: { code: '42P01', message: 'relation "security_step_up_grants" does not exist' },
+          }),
+        }),
+        rpc: async () => ({
+          data: null,
+          error: { code: '42883', message: 'function does not exist' },
+        }),
+      };
+      let issueThrown503 = false;
+      try {
+        await issueStepUpGrant({
+          userId: String(testUserId),
+          sessionId: 'sess-unmigrated-test',
+          action: 'password_change',
+          targetParams: { scope: 'self_password' },
+          aal: 'aal2',
+          supabaseClient: unmigratedDbAdapter,
+        });
+      } catch (e) {
+        issueThrown503 = e instanceof SecurityStorageUnavailableError && e.statusCode === 503;
+      }
+      const replayStorageErr = await checkAndMarkTotpReplay({
+        userId: String(testUserId),
+        factorId,
+        totpCode: '123456',
+        supabaseClient: unmigratedDbAdapter,
+      });
+
+      assert(
+        stepUpUnavailableRes?.status === 503 &&
+          stepUpUnavailableJson.code === 'SECURITY_STORAGE_UNAVAILABLE' &&
+          issueThrown503 &&
+          replayStorageErr.storageUnavailable === true &&
+          replayStorageErr.code === 'SECURITY_STORAGE_UNAVAILABLE',
+        `Step-up endpoint & helpers strictly fail closed (HTTP 503, code=${stepUpUnavailableJson.code}) when durable security tables are unmigrated/unavailable`
       );
 
       // Now test AAL1 bypass blocking (fresh legacy OTP sign-in while MFA is enrolled yields AAL1!)
@@ -679,6 +795,7 @@ async function main() {
           headers: {
             'Content-Type': 'application/json',
             Authorization: `Bearer ${aal1Jwt}`,
+            'x-vercel-forwarded-for': suiteTestIp,
           },
           body: JSON.stringify({
             action: 'password_change',
@@ -740,6 +857,263 @@ async function main() {
           settlementBlocked.status === 403 &&
           recoveryBypassBlocked.status === 403,
         'Direct API & legacy OTP AAL1 bypass attempts while MFA is enrolled are strictly blocked across vendor writes, step-up password fallback, MFA removal, settlement changes, and recovery password resets (all HTTP 403)'
+      );
+
+      // 4e. Cookie-only session revocation ('others' & 'global'), fail-closed 502 on signOut failure,
+      //     and immediate rejection of revoked sibling credentials across Bearer and Cookie auth!
+      const genSib = await (
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+        })
+      ).json();
+      const sibClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const sibSign = await sibClient.auth.verifyOtp({
+        email: testEmail,
+        token: genSib.email_otp,
+        type: 'email',
+      });
+      const siblingSession = sibSign.data?.session!;
+
+      // Build @supabase/ssr cookie for aal2Session WITHOUT sending Authorization: Bearer header!
+      const projectRef = SUPABASE_URL.replace('https://', '').split('.')[0];
+      const ssrCookieName = `sb-${projectRef}-auth-token`;
+      const makeSsrCookieHeader = (sess: any) =>
+        `${ssrCookieName}=base64-${Buffer.from(JSON.stringify(sess), 'utf8').toString('base64url')}`;
+
+      // 1) Simulate GoTrue signOut failure -> MUST fail closed (HTTP 502 SESSION_REVOCATION_FAILED), NEVER return success=true!
+      const origFetchRevoke = globalThis.fetch;
+      let revokeFailRes: Response | null = null;
+      let revokeFailJson: any = {};
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const urlStr = typeof input === 'string' ? input : input?.url || '';
+          if (urlStr.includes('/auth/v1/logout')) {
+            return new Response(JSON.stringify({ msg: 'upstream auth outage' }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return origFetchRevoke(input, init);
+        }) as any;
+
+        revokeFailRes = await sessionsPost(
+          new NextRequest('http://localhost:3000/api/vendor/security/sessions', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: makeSsrCookieHeader(aal2Session),
+            },
+            body: JSON.stringify({ scope: 'others' }),
+          })
+        );
+        revokeFailJson = await revokeFailRes.json();
+      } finally {
+        globalThis.fetch = origFetchRevoke;
+      }
+
+      // Also verify POST /api/vendor/security/password fails closed (502) if revocation is skipped/failed (cookie session outage)
+      let pwRevokeFailRes: Response | null = null;
+      try {
+        globalThis.fetch = (async (input: any, init?: any) => {
+          const urlStr = typeof input === 'string' ? input : input?.url || '';
+          if (urlStr.includes('/auth/v1/logout')) {
+            return new Response(JSON.stringify({ msg: 'upstream auth outage' }), {
+              status: 500,
+              headers: { 'Content-Type': 'application/json' },
+            });
+          }
+          return origFetchRevoke(input, init);
+        }) as any;
+
+        pwRevokeFailRes = await passwordPost(
+          new NextRequest('http://localhost:3000/api/vendor/security/password', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: makeSsrCookieHeader(aal2Session),
+              'x-relyvora-step-up': stepUpMigratedJson.stepUpToken,
+            },
+            body: JSON.stringify({
+              mode: 'change',
+              newPassword: 'yet another valid test passphrase',
+              confirmPassword: 'yet another valid test passphrase',
+            }),
+          })
+        );
+      } finally {
+        globalThis.fetch = origFetchRevoke;
+      }
+
+      // 2) Real cookie-only revocation ('others') against live Staging -> succeeds (200), keeps current session usable,
+      //    revokes sibling refresh token on GoTrue, AND rejects sibling JWT immediately via watermark!
+      const cookieOthersRes = await sessionsPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: makeSsrCookieHeader(aal2Session),
+          },
+          body: JSON.stringify({ scope: 'others' }),
+        })
+      );
+      const cookieOthersJson = await cookieOthersRes.json();
+
+      const sibRefreshAfterOthers = await sibClient.auth.refreshSession({
+        refresh_token: siblingSession?.refresh_token || '',
+      });
+      const sibSecurityAfterOthers = await verifySellerSecuritySession(
+        new NextRequest('http://localhost:3000/api/vendor/security/overview', {
+          headers: { Cookie: makeSsrCookieHeader(siblingSession) },
+        }),
+        { requireAal2IfMfaEnrolled: false }
+      );
+      const currentAfterOthers = await verifySellerSecuritySession(
+        new NextRequest('http://localhost:3000/api/vendor/security/overview', {
+          headers: { Cookie: makeSsrCookieHeader(aal2Session) },
+        }),
+        { requireAal2IfMfaEnrolled: false }
+      );
+
+      // 3) Real cookie-only password change ('change') -> succeeds (200), revokes sibling2 via GoTrue + watermark
+      const genSib2 = await (
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+        })
+      ).json();
+      const sibClient2 = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const sibSession2 = (
+        await sibClient2.auth.verifyOtp({
+          email: testEmail,
+          token: genSib2.email_otp,
+          type: 'email',
+        })
+      ).data?.session!;
+      const aal2JwtPayload = JSON.parse(
+        Buffer.from(aal2Jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString('utf8')
+      );
+      const pwGrant2 = await issueStepUpGrant({
+        userId: String(testUserId),
+        sessionId: String(aal2JwtPayload.session_id),
+        action: 'password_change',
+        targetParams: { scope: 'self_password' },
+        aal: 'aal2',
+      });
+      const cookiePwOkRes = await passwordPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/password', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: makeSsrCookieHeader(aal2Session),
+            'x-relyvora-step-up': pwGrant2.token,
+          },
+          body: JSON.stringify({
+            mode: 'change',
+            newPassword: 'yet another valid test passphrase',
+            confirmPassword: 'yet another valid test passphrase',
+          }),
+        })
+      );
+      const cookiePwOkJson = await cookiePwOkRes.json();
+      const sib2RefreshAfterPw = await sibClient2.auth.refreshSession({
+        refresh_token: sibSession2?.refresh_token || '',
+      });
+      const sib2SecurityAfterPw = await verifySellerSecuritySession(
+        new NextRequest('http://localhost:3000/api/vendor/security/overview', {
+          headers: { Cookie: makeSsrCookieHeader(sibSession2) },
+        }),
+        { requireAal2IfMfaEnrolled: false }
+      );
+
+      // 4) Real cookie-only global revocation ('global'):
+      //    - Verify AAL1 session cannot hijack /sessions while MFA is enrolled (403 MFA_AAL2_REQUIRED)
+      //    - Verify AAL2 cookie session revokes current refresh token AND current JWT!
+      const genGlob = await (
+        await fetch(`${SUPABASE_URL}/auth/v1/admin/generate_link`, {
+          method: 'POST',
+          headers: adminHeaders,
+          body: JSON.stringify({ type: 'magiclink', email: testEmail }),
+        })
+      ).json();
+      const globClient = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      });
+      const globAal1 = (
+        await globClient.auth.verifyOtp({
+          email: testEmail,
+          token: genGlob.email_otp,
+          type: 'email',
+        })
+      ).data?.session!;
+
+      const globAal1Blocked = await sessionsPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: makeSsrCookieHeader(globAal1),
+          },
+          body: JSON.stringify({ scope: 'global' }),
+        })
+      );
+
+      const chalGlob = await globClient.auth.mfa.challenge({ factorId });
+      await globClient.auth.mfa.verify({
+        factorId,
+        challengeId: chalGlob.data!.id,
+        code: computeTotpCode(totpSecret),
+      });
+      const globAal2 = (await globClient.auth.getSession()).data.session!;
+
+      const cookieGlobalRes = await sessionsPost(
+        new NextRequest('http://localhost:3000/api/vendor/security/sessions', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: makeSsrCookieHeader(globAal2),
+          },
+          body: JSON.stringify({ scope: 'global' }),
+        })
+      );
+      const curRefreshAfterGlobal = await globClient.auth.refreshSession({
+        refresh_token: globAal2.refresh_token || '',
+      });
+      const currentAfterGlobal = await verifySellerSecuritySession(
+        new NextRequest('http://localhost:3000/api/vendor/security/overview', {
+          headers: { Cookie: makeSsrCookieHeader(globAal2) },
+        }),
+        { requireAal2IfMfaEnrolled: false }
+      );
+
+      assert(
+        revokeFailRes?.status === 502 &&
+          revokeFailJson.success === false &&
+          revokeFailJson.code === 'SESSION_REVOCATION_FAILED' &&
+          pwRevokeFailRes?.status === 502 &&
+          cookieOthersRes.status === 200 &&
+          cookieOthersJson.revoked === true &&
+          Boolean(sibRefreshAfterOthers.error) &&
+          !sibSecurityAfterOthers.authorized &&
+          (sibSecurityAfterOthers.code === 'SESSION_REVOKED' ||
+            sibSecurityAfterOthers.statusCode === 401) &&
+          currentAfterOthers.authorized &&
+          cookiePwOkRes.status === 200 &&
+          cookiePwOkJson.success === true &&
+          Boolean(sib2RefreshAfterPw.error) &&
+          !sib2SecurityAfterPw.authorized &&
+          globAal1Blocked.status === 403 &&
+          cookieGlobalRes.status === 200 &&
+          Boolean(curRefreshAfterGlobal.error) &&
+          !currentAfterGlobal.authorized &&
+          currentAfterGlobal.statusCode === 401,
+        'Cookie-only session revocation revokes sibling/global credentials via GoTrue & watermark on both /sessions and /password, enforces AAL2 when MFA is enrolled, preserves current caller on others, and fails closed (502) when revocation fails'
       );
     }
   } finally {

@@ -507,11 +507,15 @@ async function runSuite() {
         turnstileWidgetSrc.includes('NEXT_PUBLIC_TURNSTILE_SITE_KEY') &&
         vendorPortalSrc.includes('<SellerAuthScreen') &&
         sellerAuthSrc.includes('<TurnstileWidget') &&
-        sellerAuthSrc.includes('captchaToken: loginCaptchaToken.trim()') &&
+        sellerAuthSrc.includes('signInWithPassword') &&
+        sellerAuthSrc.includes('resetPasswordForEmail') &&
+        sellerAuthSrc.includes('signInWithOtp') &&
+        sellerAuthSrc.includes('shouldCreateUser: false') &&
+        sellerAuthSrc.includes('captchaToken: captchaToken.trim()') &&
         onboardingFlowSrc.includes('<TurnstileWidget') &&
         onboardingFlowSrc.includes('captchaToken: currentCaptchaToken') &&
         !onboardingFlowSrc.includes('Paste verified CAPTCHA challenge response token'),
-      'Cloudflare Turnstile widget renders on /ng & /vendor sign-in (SellerAuthScreen) and /vendor/onboarding and passes captchaToken into supabase.auth.signInWithOtp options'
+      'Cloudflare Turnstile widget renders across hybrid password sign-in, password recovery, OTP migration (SellerAuthScreen) and /vendor/onboarding, passing captchaToken on each auth submission'
     );
 
     const authCallbackSrc = fs.readFileSync('app/auth/callback/route.ts', 'utf8');

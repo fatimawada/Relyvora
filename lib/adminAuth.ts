@@ -270,11 +270,22 @@ export async function verifyAdminSession(
         : undefined;
 
   const revokedBeforeSec = Number(user.app_metadata?.sessions_revoked_before || 0);
+  const exemptAdminSessionId =
+    typeof user.app_metadata?.sessions_revoked_exempt_session_id === 'string' &&
+    user.app_metadata.sessions_revoked_exempt_session_id.trim()
+      ? user.app_metadata.sessions_revoked_exempt_session_id.trim()
+      : null;
+  const isExemptAdminSession = Boolean(
+    exemptAdminSessionId &&
+      !adminSessionId.startsWith('uid:') &&
+      adminSessionId === exemptAdminSessionId
+  );
   if (
     revokedBeforeSec > 0 &&
     typeof issuedAtSec === 'number' &&
     Number.isFinite(issuedAtSec) &&
-    issuedAtSec < revokedBeforeSec
+    issuedAtSec < revokedBeforeSec &&
+    !isExemptAdminSession
   ) {
     return {
       authorized: false,

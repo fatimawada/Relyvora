@@ -29,7 +29,6 @@ import { formatNaira } from '@/lib/pricing';
 import { DISPUTE_SCENARIOS, DisputeScenario, calculateSlaCountdown } from '@/lib/disputeScenarios';
 import { Transaction } from '@/lib/types';
 import { StatusBadge } from '@/components/StatusBadge';
-import { ProductFooter } from '@/components/ProductFooter';
 import { supabase } from '@/lib/supabase';
 
 interface DisputeResolution {
@@ -1845,8 +1844,6 @@ export default function AdminDisputesPage() {
           </dialog>
         </>
       )}
-
-      <ProductFooter />
     </div>
   );
 }

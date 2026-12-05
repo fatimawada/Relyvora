@@ -151,12 +151,21 @@ export async function verifyVendorOnboardingSession(
       : `uid:${String(user.id)}`;
   const sessionIssuedAt = typeof payload?.iat === 'number' ? payload.iat : null;
 
-  // 1. Server-enforced global session revocation check
+  // 1. Server-enforced session revocation check
   const sessionsRevokedBefore = Number(appMetadata.sessions_revoked_before || 0);
+  const exemptSessionId =
+    typeof appMetadata.sessions_revoked_exempt_session_id === 'string' &&
+    appMetadata.sessions_revoked_exempt_session_id.trim()
+      ? appMetadata.sessions_revoked_exempt_session_id.trim()
+      : null;
+  const isExemptSession = Boolean(
+    exemptSessionId && !sessionId.startsWith('uid:') && sessionId === exemptSessionId
+  );
   if (
     sessionsRevokedBefore > 0 &&
     sessionIssuedAt !== null &&
-    sessionIssuedAt < sessionsRevokedBefore
+    sessionIssuedAt < sessionsRevokedBefore &&
+    !isExemptSession
   ) {
     return {
       authorized: false,

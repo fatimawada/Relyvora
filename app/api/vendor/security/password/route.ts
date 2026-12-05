@@ -3,9 +3,10 @@ import { evaluatePasswordPolicy } from '@/lib/passwordPolicy';
 import {
   FRESH_AUTH_MAX_AGE_SECONDS,
   consumeStepUpGrant,
+  resolveRequestAccessToken,
+  revokeSellerSessionsStrict,
   verifySellerSecuritySession,
 } from '@/lib/stepUpAuth';
-import { extractRequestBearerToken } from '@/lib/vendorAuth';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { isLiveMode } from '@/lib/paymentsMode';
@@ -192,9 +193,42 @@ export async function POST(request: NextRequest) {
       }
     }
 
+    // Ensure verified session credential exists BEFORE mutating password so sibling/global revocation never gets skipped
+    const sessionJwt = await resolveRequestAccessToken(request, session.accessToken);
+    const auditEvent =
+      mode === 'migration_setup'
+        ? 'AUTH_PASSWORD_SET'
+        : mode === 'recovery_reset'
+          ? 'AUTH_PASSWORD_RECOVERY_COMPLETED'
+          : 'AUTH_PASSWORD_CHANGED';
+
+    if (!sessionJwt || typeof adminDb.auth?.admin?.signOut !== 'function') {
+      await recordSecurityAuditEvent({
+        userId: session.user.id,
+        vendorId: session.vendor?.id || null,
+        actorRole: 'SELLER',
+        eventType: auditEvent,
+        status: 'FAILED',
+        ipAddress: ip,
+        userAgent,
+        metadata: { mode, reason: 'missing_session_token', otherSessionsRevoked: false },
+        supabaseClient: adminDb,
+      });
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'SESSION_REVOCATION_FAILED',
+          error: 'Could not verify active session credential to revoke other sessions. Please sign in again.',
+        },
+        { status: 502 }
+      );
+    }
+
     const nowIso = new Date().toISOString();
-    const nowUnixSec = Math.floor(Date.now() / 1000);
-    // For password change/recovery, revoke all tokens issued prior to the current password rotation
+    const nowUnixSec = Math.floor(Date.now() / 1000) + 1;
+    const hasDistinctSessionId = !session.user.sessionId.startsWith('uid:');
+    const signOutScope: 'others' | 'global' = mode === 'recovery_reset' ? 'global' : 'others';
+    // For password change/recovery, revoke tokens issued prior to rotation (exempting current session on `change`)
     const nextAppMetadata: Record<string, any> = {
       ...session.user.appMetadata,
       password_configured: true,
@@ -202,9 +236,56 @@ export async function POST(request: NextRequest) {
       recovery_session_id: null,
       recovery_session_expires_at: null,
       ...(mode === 'change' || mode === 'recovery_reset'
-        ? { sessions_revoked_before: nowUnixSec }
+        ? {
+            sessions_revoked_before: nowUnixSec,
+            sessions_revoked_exempt_session_id:
+              mode === 'change' && hasDistinctSessionId ? session.user.sessionId : null,
+          }
         : {}),
     };
+
+    // Revoke active sessions via GoTrue Admin API BEFORE `updateUserById({ password })`, because
+    // GoTrue itself wipes user sessions upon password mutation (`Auth session missing` if called after).
+    const revocation = await revokeSellerSessionsStrict({
+      request,
+      session: {
+        ...session,
+        accessToken: sessionJwt,
+        user: { ...session.user, appMetadata: nextAppMetadata },
+      },
+      scope: signOutScope,
+      adminDb,
+      skipWatermarkUpdate: true,
+    });
+
+    if (!revocation.ok) {
+      await recordSecurityAuditEvent({
+        userId: session.user.id,
+        vendorId: session.vendor?.id || null,
+        actorRole: 'SELLER',
+        eventType: auditEvent,
+        status: 'FAILED',
+        ipAddress: ip,
+        userAgent,
+        metadata: {
+          mode,
+          otherSessionsRevoked: false,
+          revocationWatermarkUpdated: false,
+        },
+        supabaseClient: adminDb,
+      });
+
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'SESSION_REVOCATION_FAILED',
+          otherSessionsRevoked: false,
+          error:
+            'Active sessions could not be revoked cleanly, so password update was halted. Please try again or sign out of all devices.',
+        },
+        { status: 502 }
+      );
+    }
 
     const { error: updateErr } = await adminDb.auth.admin.updateUserById(session.user.id, {
       password: newPassword,
@@ -218,20 +299,6 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Revoke other active sessions on password change/recovery via GoTrue Admin API
-    const bearerToken = extractRequestBearerToken(request);
-    if (bearerToken && adminDb.auth?.admin?.signOut) {
-      const signOutScope = mode === 'recovery_reset' ? 'global' : 'others';
-      await adminDb.auth.admin.signOut(bearerToken, signOutScope).catch(() => {});
-    }
-
-    const auditEvent =
-      mode === 'migration_setup'
-        ? 'AUTH_PASSWORD_SET'
-        : mode === 'recovery_reset'
-          ? 'AUTH_PASSWORD_RECOVERY_COMPLETED'
-          : 'AUTH_PASSWORD_CHANGED';
-
     await Promise.all([
       recordSecurityAuditEvent({
         userId: session.user.id,
@@ -243,7 +310,7 @@ export async function POST(request: NextRequest) {
         userAgent,
         metadata: {
           mode,
-          otherSessionsRevoked: Boolean(bearerToken),
+          otherSessionsRevoked: true,
           revocationWatermarkUpdated: mode === 'change' || mode === 'recovery_reset',
         },
         supabaseClient: adminDb,

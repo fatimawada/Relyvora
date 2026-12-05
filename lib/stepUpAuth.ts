@@ -118,6 +118,7 @@ export interface SellerSecuritySession {
     | 'MFA_ENROLLMENT_REQUIRED'
     | 'MFA_AAL2_REQUIRED';
   error?: string;
+  accessToken?: string | null;
   user?: {
     id: string;
     email: string;
@@ -854,10 +855,19 @@ export async function verifySellerSecuritySession(
 
   // Server-enforced session revocation watermark (blocks previously issued JWTs immediately)
   const sessionsRevokedBefore = Number(appMetadata.sessions_revoked_before || 0);
+  const exemptSessionId =
+    typeof appMetadata.sessions_revoked_exempt_session_id === 'string' &&
+    appMetadata.sessions_revoked_exempt_session_id.trim()
+      ? appMetadata.sessions_revoked_exempt_session_id.trim()
+      : null;
+  const isExemptSession = Boolean(
+    exemptSessionId && !sessionId.startsWith('uid:') && sessionId === exemptSessionId
+  );
   if (
     sessionsRevokedBefore > 0 &&
     sessionIssuedAt !== null &&
-    sessionIssuedAt < sessionsRevokedBefore
+    sessionIssuedAt < sessionsRevokedBefore &&
+    !isExemptSession
   ) {
     return {
       authorized: false,
@@ -995,6 +1005,7 @@ export async function verifySellerSecuritySession(
   return {
     authorized: true,
     statusCode: 200,
+    accessToken: jwtToken || null,
     user: {
       id: String(authUser.id),
       email: normalizedEmail,
@@ -1019,5 +1030,131 @@ export async function verifySellerSecuritySession(
       recoverySessionValid,
     },
     vendor: vendorInfo,
+  };
+}
+
+export interface SessionRevocationResult {
+  ok: boolean;
+  revoked: boolean;
+  watermarkStamped: boolean;
+  error?: string;
+}
+
+/**
+ * Resolves the caller's verified Supabase access token JWT from either
+ * `Authorization: Bearer` headers or `@supabase/ssr` request cookies.
+ */
+export async function resolveRequestAccessToken(
+  request: NextRequest,
+  verifiedSessionToken?: string | null
+): Promise<string | null> {
+  const bearer = extractRequestBearerToken(request);
+  if (bearer) return bearer;
+  if (verifiedSessionToken) return verifiedSessionToken;
+  try {
+    const ssrClient = createRequestSsrClient(request);
+    const { data } = await ssrClient.auth.getSession();
+    return data?.session?.access_token || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Revokes sibling (`others`) or all (`global`) Supabase sessions fail-closed,
+ * supporting both Bearer and `@supabase/ssr` cookie sessions and refusing
+ * to report success if GoTrue signOut or watermark persistence fails.
+ */
+export async function revokeSellerSessionsStrict(params: {
+  request: NextRequest;
+  session: SellerSecuritySession;
+  scope: 'others' | 'global';
+  adminDb: SupabaseClient;
+  skipWatermarkUpdate?: boolean;
+}): Promise<SessionRevocationResult> {
+  const user = params.session.user;
+  if (!user) {
+    return {
+      ok: false,
+      revoked: false,
+      watermarkStamped: false,
+      error: 'Missing authenticated user for session revocation.',
+    };
+  }
+
+  const sessionJwt = await resolveRequestAccessToken(
+    params.request,
+    params.session.accessToken
+  );
+  if (!sessionJwt || typeof params.adminDb?.auth?.admin?.signOut !== 'function') {
+    return {
+      ok: false,
+      revoked: false,
+      watermarkStamped: false,
+      error: 'Verified session credential is missing for server-side session revocation.',
+    };
+  }
+
+  let watermarkStamped = false;
+  const revokedAtSec = Math.floor(Date.now() / 1000) + 1;
+  const hasDistinctSessionId = !user.sessionId.startsWith('uid:');
+
+  if (!params.skipWatermarkUpdate && (params.scope === 'global' || hasDistinctSessionId)) {
+    const nextMetadata: Record<string, any> = {
+      ...user.appMetadata,
+      sessions_revoked_before: revokedAtSec,
+      sessions_revoked_exempt_session_id:
+        params.scope === 'others' && hasDistinctSessionId ? user.sessionId : null,
+      ...(params.scope === 'global'
+        ? { recovery_session_id: null, recovery_session_expires_at: null }
+        : {}),
+    };
+
+    try {
+      const { error: wmErr } = await params.adminDb.auth.admin.updateUserById(user.id, {
+        app_metadata: nextMetadata,
+      });
+      if (wmErr) {
+        return {
+          ok: false,
+          revoked: false,
+          watermarkStamped: false,
+          error: wmErr.message || 'Failed to stamp session revocation watermark.',
+        };
+      }
+      watermarkStamped = true;
+    } catch (err: any) {
+      return {
+        ok: false,
+        revoked: false,
+        watermarkStamped: false,
+        error: err?.message || 'Failed to stamp session revocation watermark.',
+      };
+    }
+  }
+
+  try {
+    const signOutRes = await params.adminDb.auth.admin.signOut(sessionJwt, params.scope);
+    if (signOutRes?.error) {
+      return {
+        ok: false,
+        revoked: false,
+        watermarkStamped,
+        error: signOutRes.error.message || 'Supabase session revocation rejected the request.',
+      };
+    }
+  } catch (err: any) {
+    return {
+      ok: false,
+      revoked: false,
+      watermarkStamped,
+      error: err?.message || 'Supabase session revocation threw an error.',
+    };
+  }
+
+  return {
+    ok: true,
+    revoked: true,
+    watermarkStamped,
   };
 }
