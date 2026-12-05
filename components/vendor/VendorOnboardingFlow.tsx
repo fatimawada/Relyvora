@@ -38,51 +38,14 @@ import {
   sanitizeOtpDigits,
 } from '@/lib/emailOtpAuth';
 import { NIGERIAN_BANKS } from '@/lib/nigerianBanks';
+import { NIGERIAN_STATE_LABELS } from '@/lib/nigerianStates';
 import type { PaymentsMode } from '@/lib/paymentsMode';
 
 export { NIGERIAN_BANKS };
 
 const nigerianPhoneRegex = /^(?:\+234|0)[789][01]\d{8}$/;
 
-export const NIGERIAN_STATES = [
-  'Abia',
-  'Adamawa',
-  'Akwa Ibom',
-  'Anambra',
-  'Bauchi',
-  'Bayelsa',
-  'Benue',
-  'Borno',
-  'Cross River',
-  'Delta',
-  'Ebonyi',
-  'Edo',
-  'Ekiti',
-  'Enugu',
-  'FCT - Abuja',
-  'Gombe',
-  'Imo',
-  'Jigawa',
-  'Kaduna',
-  'Kano',
-  'Katsina',
-  'Kebbi',
-  'Kogi',
-  'Kwara',
-  'Lagos',
-  'Nasarawa',
-  'Niger',
-  'Ogun',
-  'Ondo',
-  'Osun',
-  'Oyo',
-  'Plateau',
-  'Rivers',
-  'Sokoto',
-  'Taraba',
-  'Yobe',
-  'Zamfara',
-] as const;
+export const NIGERIAN_STATES = NIGERIAN_STATE_LABELS;
 
 // STEP 1 SCHEMA: Open Sign-Up (Store name, Email, WhatsApp number ONLY)
 export const step1Schema = z.object({
@@ -713,7 +676,9 @@ export function VendorOnboardingFlow({
       if (!response.ok || !result.success) {
         setCaptchaToken('');
         setCaptchaResetKey((k) => k + 1);
-        throw new Error(result.error || 'Failed to verify vendor account.');
+        throw new Error(
+          result.error || 'We could not complete your verification right now. Please review your details and try again.'
+        );
       }
 
       if (result.data?.anchorSandboxResponse) {
@@ -723,6 +688,9 @@ export function VendorOnboardingFlow({
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err: any) {
       setServerError(err.message || 'Verification could not be completed. Please check your details and try again.');
+      if (typeof window !== 'undefined') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } finally {
       setIsSubmitting(false);
     }
@@ -863,7 +831,7 @@ export function VendorOnboardingFlow({
       </aside>
 
       {/* Right Desktop / Full-Screen Mobile Form Column */}
-      <div className="lg:col-span-7 xl:col-span-7 flex flex-col justify-between bg-surface px-5 py-5 sm:px-10 sm:py-6 lg:px-12 lg:py-6">
+      <div className="lg:col-span-7 xl:col-span-7 flex flex-col justify-between bg-surface px-5 py-4 sm:px-10 sm:py-5 lg:px-12 lg:py-6">
         {/* Mobile-only top bar (single Relyvora Nigeria logo & About link) */}
         <div className="w-full max-w-[540px] mx-auto flex lg:hidden items-center justify-between gap-3 pb-3">
           <div className="flex items-center gap-2">
@@ -880,7 +848,7 @@ export function VendorOnboardingFlow({
           </Link>
         </div>
 
-        <div className="w-full max-w-[540px] mx-auto my-auto py-2 space-y-5">
+        <div className="w-full max-w-[540px] mx-auto py-1 lg:pt-2 space-y-5">
           {/* Mobile-only Compact Header & Stepper */}
           <div className="lg:hidden space-y-3">
             <div className="space-y-1 text-left">
@@ -1459,7 +1427,10 @@ export function VendorOnboardingFlow({
                         <ShieldCheck className="w-4 h-4 text-accent" />
                         <span>Step 2: Identity &amp; Payout Account</span>
                       </h2>
-                      <p className="text-xs text-muted mt-1">
+                      <p className="text-xs text-muted mt-1 leading-relaxed">
+                        Verify your identity using your BVN and link the bank account where you will receive your payments.
+                      </p>
+                      <p className="text-[11px] text-muted mt-1">
                         Store: <strong className="text-main">{step1Data?.storeName}</strong> &middot; {step1Data?.email}
                       </p>
                     </div>
@@ -1707,7 +1678,7 @@ export function VendorOnboardingFlow({
                       <span className="text-rose-600" aria-hidden="true">*</span>
                     </label>
                     <p id="onboard-id-number-hint" className="text-[11px] text-muted">
-                      Enter your 11-digit personal BVN with no spaces. Used for individual identity verification through our banking partner.
+                      Enter your 11-digit personal BVN with no spaces to verify your identity.
                     </p>
                     <input
                       id="onboard-id-number"

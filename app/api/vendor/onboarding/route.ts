@@ -29,6 +29,59 @@ import {
   validateIndividualBvnInput,
   validateIndividualSellerRegistrationPayload,
 } from '@/lib/sellerEligibility';
+import { resolveAnchorNgState } from '@/lib/nigerianStates';
+import { logError } from '@/lib/logger';
+
+function toCustomerFriendlyOnboardingError(err: unknown): {
+  status: number;
+  code: string;
+  error: string;
+} {
+  const raw = err instanceof Error ? err.message : String(err || '');
+  const lower = raw.toLowerCase();
+
+  if (lower.includes('invalid state') || lower.includes('invalid nigerian state') || lower.includes('address')) {
+    return {
+      status: 400,
+      code: 'INVALID_ADDRESS_STATE',
+      error: 'Please check your residential address, city, and selected state and try again.',
+    };
+  }
+  if (lower.includes('bvn') || lower.includes('identity') || lower.includes('verification') || lower.includes('kyc')) {
+    return {
+      status: 422,
+      code: 'IDENTITY_VERIFICATION_FAILED',
+      error: 'We could not verify your BVN details. Please check that your BVN, legal name, and date of birth match your bank records and try again.',
+    };
+  }
+  if (lower.includes('gender') || lower.includes('dateofbirth') || lower.includes('date of birth') || lower.includes('dob')) {
+    return {
+      status: 400,
+      code: 'INVALID_PERSONAL_DETAILS',
+      error: 'Please check your date of birth and gender and try again.',
+    };
+  }
+  if (lower.includes('phone')) {
+    return {
+      status: 400,
+      code: 'INVALID_PHONE_NUMBER',
+      error: 'Please enter a valid Nigerian phone number and try again.',
+    };
+  }
+  if (lower.includes('bank') || lower.includes('account') || lower.includes('counterparty') || lower.includes('nibss')) {
+    return {
+      status: 422,
+      code: 'PAYOUT_ACCOUNT_VERIFICATION_FAILED',
+      error: 'We could not verify your settlement bank account right now. Please confirm your bank and 10-digit account number and try again.',
+    };
+  }
+
+  return {
+    status: 502,
+    code: 'ONBOARDING_VERIFICATION_UNAVAILABLE',
+    error: 'We could not complete your identity verification right now. Your entered details have been preserved — please review them and try again in a moment.',
+  };
+}
 
 function calculateAgeYears(dobIso: string): number | null {
   const match = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(dobIso || '').trim());
@@ -302,6 +355,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const normalizedState = resolveAnchorNgState(resolvedState);
+    if (!normalizedState.valid || !normalizedState.anchorValue) {
+      return NextResponse.json(
+        {
+          success: false,
+          code: 'INVALID_STATE',
+          error: 'Please select a valid Nigerian state or FCT - Abuja.',
+        },
+        { status: 400 }
+      );
+    }
+
     const normalizedEmail = String(email).trim().toLowerCase();
     if (session.user.email !== normalizedEmail) {
       return NextResponse.json(
@@ -367,11 +432,16 @@ export async function POST(request: NextRequest) {
     });
 
     if (!enquiry.verified || !enquiry.resolvedAccountName) {
+      logError('vendor_onboarding_name_enquiry_failed', {
+        userId: session.user.id,
+        bankCode: String(bankCode).trim(),
+        reason: enquiry.error || 'unresolved_account_name',
+      });
       return NextResponse.json(
         {
           success: false,
           code: 'PAYOUT_ACCOUNT_ENQUIRY_FAILED',
-          error: enquiry.error || 'Unable to verify settlement bank account name with Anchor.',
+          error: 'We could not verify your bank account details. Please check your selected bank and 10-digit account number and try again.',
         },
         { status: 422 }
       );
@@ -401,12 +471,19 @@ export async function POST(request: NextRequest) {
       allowlistCheck.existingVendor.anchor_customer_id.trim()
         ? allowlistCheck.existingVendor.anchor_customer_id.trim()
         : null;
-    let accountId: string | null = null;
+    let accountId: string | null =
+      typeof allowlistCheck.existingVendor?.anchor_deposit_account_id === 'string' &&
+      allowlistCheck.existingVendor.anchor_deposit_account_id.trim()
+        ? allowlistCheck.existingVendor.anchor_deposit_account_id.trim()
+        : null;
     let verifyRes: any = null;
     let accountResult: any = null;
     let counterPartyResult: any = null;
     // Note: kycStatus is strictly computed server-side from Anchor API result; any client field is ignored.
-    let kycStatus = 'PENDING';
+    let kycStatus =
+      String(allowlistCheck.existingVendor?.kyc_status || '').toLowerCase() === 'verified'
+        ? 'VERIFIED'
+        : 'PENDING';
 
     // 5. Forward KYC PII and bank details strictly to Anchor BaaS in memory (never logged, never stored in Relyvora DB)
     try {
@@ -418,8 +495,8 @@ export async function POST(request: NextRequest) {
           phoneNumber: cleanPhone,
           address: {
             addressLine_1: String(address).trim(),
-            city: resolvedCity || addressSegments[0] || 'Unspecified',
-            state: resolvedState || resolvedCity || 'Unspecified',
+            city: resolvedCity || addressSegments[0] || normalizedState.anchorValue,
+            state: normalizedState.anchorValue,
             country: 'NG',
             ...(resolvedPostalCode ? { postalCode: resolvedPostalCode } : {}),
           },
@@ -456,29 +533,38 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      if (customerId) {
-        verifyRes = await verifyAnchorCustomer({
-          customerId,
-          level: 'TIER_2',
-          bvn: resolvedBvnNumber,
-          dateOfBirth: String(dateOfBirth).trim(),
-          gender: String(gender).trim(),
-        });
-        const rawVerifyStatus = String(
-          verifyRes?.data?.data?.status ||
-            verifyRes?.data?.data?.attributes?.status ||
-            verifyRes?.data?.status ||
-            'PENDING'
-        ).toUpperCase();
-        kycStatus =
-          rawVerifyStatus === 'VERIFIED'
-            ? 'VERIFIED'
-            : rawVerifyStatus === 'REJECTED'
-              ? 'REJECTED'
-              : 'PENDING';
+      if (customerId && kycStatus !== 'VERIFIED') {
+        try {
+          verifyRes = await verifyAnchorCustomer({
+            customerId,
+            level: 'TIER_2',
+            bvn: resolvedBvnNumber,
+            dateOfBirth: String(dateOfBirth).trim(),
+            gender: String(gender).trim(),
+          });
+          const rawVerifyStatus = String(
+            verifyRes?.data?.data?.status ||
+              verifyRes?.data?.data?.attributes?.status ||
+              verifyRes?.data?.status ||
+              'PENDING'
+          ).toUpperCase();
+          kycStatus =
+            rawVerifyStatus === 'VERIFIED'
+              ? 'VERIFIED'
+              : rawVerifyStatus === 'REJECTED'
+                ? 'REJECTED'
+                : 'PENDING';
+        } catch (verifyErr: any) {
+          const verifyMsg = String(verifyErr?.message || '');
+          if (/already verified|already completed|duplicate verification/i.test(verifyMsg)) {
+            kycStatus = 'VERIFIED';
+          } else {
+            throw verifyErr;
+          }
+        }
       }
 
-      if (customerId) {
+      if (customerId && !accountId) {
         accountResult = await createAnchorDepositAccount({ customerId });
         accountId = accountResult.accountId;
       }
@@ -490,14 +576,23 @@ export async function POST(request: NextRequest) {
         verifyName: isLiveMode(),
       });
     } catch (anchorErr: any) {
-      console.error('Anchor BaaS onboarding failed (fail closed):', anchorErr?.message || anchorErr);
+      logError('vendor_onboarding_provider_failed', {
+        userId: session.user.id,
+        hasCustomerId: Boolean(customerId),
+        hasAccountId: Boolean(accountId),
+        stateCode: normalizedState.stateCode,
+        errorName: anchorErr?.name || 'Error',
+        status: typeof anchorErr?.status === 'number' ? anchorErr.status : undefined,
+        message: String(anchorErr?.message || 'Unknown provider error').slice(0, 300),
+      });
+      const friendly = toCustomerFriendlyOnboardingError(anchorErr);
       return NextResponse.json(
         {
           success: false,
-          code: 'ANCHOR_ONBOARDING_FAILED',
-          error: anchorErr?.message || 'Anchor BaaS KYC verification failed.',
+          code: friendly.code,
+          error: friendly.error,
         },
-        { status: 502 }
+        { status: friendly.status }
       );
     }
 
@@ -570,7 +665,11 @@ export async function POST(request: NextRequest) {
         details: { userId: session.user.id, error: upsertError?.message || 'Empty upsert result' },
       }).catch(() => {});
       return NextResponse.json(
-        { success: false, error: `Failed to save vendor onboarding profile: ${upsertError?.message || 'Database error'}` },
+        {
+          success: false,
+          code: 'ONBOARDING_SAVE_FAILED',
+          error: 'We could not save your verification details right now. Please try submitting again.',
+        },
         { status: 500 }
       );
     }
@@ -689,11 +788,15 @@ export async function POST(request: NextRequest) {
       },
     });
   } catch (error: any) {
-    console.error('Vendor onboarding error:', error?.message || 'Unexpected error');
+    logError('vendor_onboarding_unexpected_error', {
+      errorName: error?.name || 'Error',
+      message: String(error?.message || 'Unexpected error').slice(0, 300),
+    });
     return NextResponse.json(
       {
         success: false,
-        error: error?.message || 'Internal Server Error during vendor onboarding.',
+        code: 'ONBOARDING_INTERNAL_ERROR',
+        error: 'We could not complete your verification right now. Your entered details have been kept — please try again shortly.',
       },
       { status: 500 }
     );

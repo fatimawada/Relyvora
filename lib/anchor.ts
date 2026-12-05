@@ -8,6 +8,8 @@
  * 3. Base URL: Default Sandbox: https://api.sandbox.getanchor.co/api/v1
  */
 
+import { resolveAnchorNgState } from '@/lib/nigerianStates';
+
 export const ANCHOR_SANDBOX_BASE_URL = 'https://api.sandbox.getanchor.co/api/v1';
 
 // Sandbox-only Relyvora Organization Deposit Accounts (NEVER used when PAYMENTS_MODE=live)
@@ -247,14 +249,11 @@ export interface AnchorCustomerResponse {
 }
 
 export function normalizeAnchorNgState(rawState?: string): string {
-  const cleaned = (rawState || '')
-    .replace(/\([^)]*\)/g, '')
-    .replace(/\bstate\b/gi, '')
-    .trim();
-  if (!cleaned || /^(abuja|fct|federal capital territory)$/i.test(cleaned)) {
-    return 'Lagos';
+  const resolved = resolveAnchorNgState(rawState);
+  if (!resolved.valid || !resolved.anchorValue) {
+    throw new Error('Invalid Nigerian state supplied. Please select a valid state or FCT - Abuja.');
   }
-  return cleaned;
+  return resolved.anchorValue;
 }
 
 /**
