@@ -387,8 +387,8 @@ async function main() {
         portalSrc.includes('data-testid="workspace-scroll-region"') &&
         portalSrc.includes('Replay welcome tour') &&
         portalSrc.includes('<SellerWelcomeTour') &&
-        !/\b(Relyvora AI|AI Assistant|Ask AI|Chatbot)\b/i.test(portalSrc),
-      'VendorPortalClient renders full-width standalone app shell, collapsible desktop sidebar with Workspace/Account sections, compact toolbar, Replay welcome tour in Help, and zero AI assistant UI'
+        portalSrc.includes('<RelyvoraAiDrawer'),
+      'VendorPortalClient renders full-width standalone app shell, collapsible desktop sidebar with Workspace/Account sections, compact toolbar, Replay welcome tour in Help, and integrated RelyvoraAiDrawer'
     );
 
     const tourHtml = renderToStaticMarkup(

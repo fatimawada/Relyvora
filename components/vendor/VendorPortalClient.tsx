@@ -15,6 +15,7 @@ import { SellerAuthScreen } from '@/components/auth/SellerAuthScreen';
 import { SellerWelcomeTour } from '@/components/vendor/SellerWelcomeTour';
 import { VendorSecuritySettings } from '@/components/vendor/VendorSecuritySettings';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
+import { RelyvoraAiDrawer } from '@/components/ai/RelyvoraAiDrawer';
 import { sanitizeOtpDigits } from '@/lib/emailOtpAuth';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
 import type { WelcomeTourState } from '@/lib/welcomeTour';
@@ -47,6 +48,7 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  Sparkles,
   Truck,
   X,
   XCircle,
@@ -191,6 +193,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   const [welcomeTourReplay, setWelcomeTourReplay] = useState(false);
   const [welcomeTourSaving, setWelcomeTourSaving] = useState(false);
   const [sellerSupportOpen, setSellerSupportOpen] = useState(false);
+  const [sellerAiOpen, setSellerAiOpen] = useState(false);
   const tourAutoEvaluatedRef = useRef(false);
 
   // MFA challenge gate state (blocks AAL1 sessions when seller has TOTP MFA enrolled)
@@ -1047,6 +1050,15 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setSellerAiOpen(true)}
+              aria-label="Ask Relyvora AI"
+              className="px-2.5 sm:px-3 py-2 text-xs font-semibold text-accent bg-accent/10 hover:bg-accent/15 rounded-xl transition-colors inline-flex items-center gap-1.5 border border-accent/20 cursor-pointer"
+            >
+              <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Ask AI</span>
+            </button>
             <button
               type="button"
               onClick={refreshVendorPortal}
@@ -2068,14 +2080,24 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                       <Link href="/disputes" target="_blank" rel="noopener noreferrer" className="text-accent underline">Dispute Policy</Link>, and{' '}
                       <Link href="/prohibited-items" target="_blank" rel="noopener noreferrer" className="text-accent underline">Prohibited Items</Link>.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => setSellerSupportOpen(true)}
-                      className="px-3.5 py-2 rounded-xl bg-accent hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
-                    >
-                      <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
-                      <span>Open support ticket</span>
-                    </button>
+                    <div className="flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setSellerAiOpen(true)}
+                        className="px-3.5 py-2 rounded-xl bg-accent/10 hover:bg-accent/15 border border-accent/20 text-accent text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Ask Relyvora AI</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSellerSupportOpen(true)}
+                        className="px-3.5 py-2 rounded-xl bg-accent hover:opacity-95 text-white text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-opacity"
+                      >
+                        <HelpCircle className="w-3.5 h-3.5" aria-hidden="true" />
+                        <span>Open support ticket</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -2099,6 +2121,21 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         isOpen={sellerSupportOpen}
         onClose={() => setSellerSupportOpen(false)}
         actorContext="seller"
+        onOpenAiAssistant={() => {
+          setSellerSupportOpen(false);
+          setSellerAiOpen(true);
+        }}
+      />
+
+      {/* Relyvora AI Advisory Drawer (Seller Context) */}
+      <RelyvoraAiDrawer
+        isOpen={sellerAiOpen}
+        onClose={() => setSellerAiOpen(false)}
+        surface="seller"
+        onOpenHumanSupport={() => {
+          setSellerAiOpen(false);
+          setSellerSupportOpen(true);
+        }}
       />
 
       {/* Mobile Bottom Sheet Drawer ("More" -> Disputes, Settings, Help, Account, Legal, Sign out) */}

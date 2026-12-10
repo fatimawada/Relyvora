@@ -25,6 +25,7 @@ import { TurnstileWidget } from '@/components/common/TurnstileWidget';
 import { EvidenceUploadField } from '@/components/common/EvidenceUploadField';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
 import { GuidedDisputeModal } from '@/components/orders/GuidedDisputeModal';
+import { RelyvoraAiDrawer } from '@/components/ai/RelyvoraAiDrawer';
 import { SellerWorkspaceShell } from '@/components/vendor/SellerWorkspaceShell';
 import { NIGERIAN_BANKS } from '@/components/vendor/VendorOnboardingFlow';
 import confetti from 'canvas-confetti';
@@ -88,6 +89,7 @@ function EscrowTrackerContent({
     surfaceMode === 'seller' ? 'vendor' : 'buyer'
   );
   const [isSupportModalOpen, setIsSupportModalOpen] = useState(false);
+  const [isAiDrawerOpen, setIsAiDrawerOpen] = useState(false);
   const [authenticatedRole, setAuthenticatedRole] = useState<'BUYER' | 'VENDOR' | 'ADMIN' | null>(null);
   const [authGate, setAuthGate] = useState<{
     code: string;
@@ -1267,6 +1269,15 @@ function EscrowTrackerContent({
               <span>Verified Buyer</span>
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => setIsAiDrawerOpen(true)}
+            className="min-h-[36px] px-3 py-1.5 rounded-xl text-xs font-semibold text-accent hover:bg-accent/15 bg-accent/10 border border-accent/20 flex items-center gap-1.5 cursor-pointer"
+            title="Ask Relyvora AI"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Ask AI</span>
+          </button>
           <button
             type="button"
             onClick={loadTransaction}
@@ -2482,11 +2493,26 @@ function EscrowTrackerContent({
         orderId={transaction.id}
         orderStatus={transaction.status}
         itemName={transaction.item_name}
+        onOpenAiAssistant={() => {
+          setIsSupportModalOpen(false);
+          setIsAiDrawerOpen(true);
+        }}
         onOpenDispute={
           surfaceMode === 'buyer' && !isReleased && !isDisputed && eligibleBuyerDisputes.length > 0
             ? openBuyerDisputeModal
             : undefined
         }
+      />
+      <RelyvoraAiDrawer
+        isOpen={isAiDrawerOpen}
+        onClose={() => setIsAiDrawerOpen(false)}
+        surface={surfaceMode}
+        orderId={transaction.id}
+        itemName={transaction.item_name}
+        onOpenHumanSupport={() => {
+          setIsAiDrawerOpen(false);
+          setIsSupportModalOpen(true);
+        }}
       />
     </div>
   );

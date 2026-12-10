@@ -35,6 +35,8 @@ export interface BuyerSupportModalProps {
   itemName?: string | null;
   /** Optional callback to switch directly to the formal dispute flow when eligible */
   onOpenDispute?: () => void;
+  /** Optional callback to open the advisory Relyvora AI assistant drawer */
+  onOpenAiAssistant?: () => void;
 }
 
 interface SupportTicketSummary {
@@ -69,6 +71,7 @@ export function BuyerSupportModal({
   orderStatus,
   itemName,
   onOpenDispute,
+  onOpenAiAssistant,
 }: BuyerSupportModalProps) {
   const isSeller = actorContext === 'seller';
   const roleCategories = useMemo(
@@ -357,37 +360,48 @@ export function BuyerSupportModal({
           </button>
         </div>
 
-        {/* Tabs */}
-        <div className="px-5 pt-3 border-b border-border flex items-center gap-2 bg-site/40">
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('new');
-              setSelectedTicket(null);
-            }}
-            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
-              activeTab === 'new'
-                ? 'border-accent text-accent'
-                : 'border-transparent text-muted hover:text-main'
-            }`}
-          >
-            New support request
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setActiveTab('tickets');
-              setSelectedTicket(null);
-            }}
-            className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-              activeTab === 'tickets'
-                ? 'border-accent text-accent'
-                : 'border-transparent text-muted hover:text-main'
-            }`}
-          >
-            <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>My tickets</span>
-          </button>
+          {/* Tabs */}
+        <div className="px-5 pt-3 border-b border-border flex items-center justify-between gap-2 bg-site/40">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('new');
+                setSelectedTicket(null);
+              }}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer ${
+                activeTab === 'new'
+                  ? 'border-accent text-accent'
+                  : 'border-transparent text-muted hover:text-main'
+              }`}
+            >
+              New support request
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('tickets');
+                setSelectedTicket(null);
+              }}
+              className={`px-3 py-2 text-xs font-semibold border-b-2 transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                activeTab === 'tickets'
+                  ? 'border-accent text-accent'
+                  : 'border-transparent text-muted hover:text-main'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>My tickets</span>
+            </button>
+          </div>
+          {onOpenAiAssistant && (
+            <button
+              type="button"
+              onClick={onOpenAiAssistant}
+              className="mb-1.5 px-2.5 py-1 rounded-lg bg-accent/10 hover:bg-accent/15 text-accent text-[11px] font-semibold cursor-pointer"
+            >
+              Ask Relyvora AI
+            </button>
+          )}
         </div>
 
         {/* Body */}

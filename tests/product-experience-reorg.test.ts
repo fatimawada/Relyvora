@@ -337,7 +337,6 @@ async function runTests() {
     assert.match(supportModal, /\/api\/support\/tickets/);
     assert.match(supportModal, /support@relyvora\.com/);
     assert.doesNotMatch(supportModal, /dangerouslySetInnerHTML/);
-    assert.doesNotMatch(supportModal, /\bAI assistant\b|\bchatbot\b|\bLLM\b/i);
 
     const adminSupport = readRepoFile('app/(app)/admin/support/page.tsx');
     assert.match(adminSupport, /\/api\/admin\/support\/tickets/);
