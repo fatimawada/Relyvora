@@ -1437,33 +1437,68 @@ function EscrowTrackerContent({
           </div>
         </div>
 
-        {/* Clear 4-Line Financial Summary */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
-          <div className="p-3 rounded-xl bg-site border border-border">
-            <span className="text-[11px] text-muted block">Buyer total</span>
-            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
-              {formatNaira(buyerTotalAmount)}
-            </strong>
+        {/* Role-Differentiated Financial Summary */}
+        {surfaceMode === 'buyer' ? (
+          <div data-testid="buyer-financial-summary" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Order amount</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(agreedSellerAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Protection fee</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(protectionFeeAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Total paid</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(buyerTotalAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">
+                {presentation.hasExcessPayment || presentation.hasUnreconciledFunds || presentation.stateKey === 'REFUND_PENDING' || presentation.stateKey === 'REFUNDED'
+                  ? 'Refund & protection status'
+                  : 'Protection status'}
+              </span>
+              <strong className="font-heading tabular-nums text-accent text-sm block mt-0.5">
+                {presentation.hasExcessPayment
+                  ? `${formatNaira(Number(transaction.excess_amount || 0))} excess return`
+                  : presentation.statusLabel}
+              </strong>
+            </div>
           </div>
-          <div className="p-3 rounded-xl bg-site border border-border">
-            <span className="text-[11px] text-muted block">Agreed seller amount</span>
-            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
-              {formatNaira(agreedSellerAmount)}
-            </strong>
+        ) : (
+          <div data-testid="seller-financial-summary" className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 text-xs">
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Agreed seller amount</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(agreedSellerAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Expected settlement</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(agreedSellerAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Buyer-paid protection fee</span>
+              <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
+                {formatNaira(protectionFeeAmount)}
+              </strong>
+            </div>
+            <div className="p-3 rounded-xl bg-site border border-border">
+              <span className="text-[11px] text-muted block">Confirmed payout</span>
+              <strong className="font-heading tabular-nums text-accent text-sm block mt-0.5">
+                {isReleased ? `${formatNaira(agreedSellerAmount)} paid` : presentation.statusLabel}
+              </strong>
+            </div>
           </div>
-          <div className="p-3 rounded-xl bg-site border border-border">
-            <span className="text-[11px] text-muted block">Protection fee (buyer)</span>
-            <strong className="font-heading tabular-nums text-main text-sm block mt-0.5">
-              {formatNaira(protectionFeeAmount)}
-            </strong>
-          </div>
-          <div className="p-3 rounded-xl bg-site border border-border">
-            <span className="text-[11px] text-muted block">Seller settlement</span>
-            <strong className="font-heading tabular-nums text-accent text-sm block mt-0.5">
-              {isReleased ? `${formatNaira(agreedSellerAmount)} paid` : presentation.statusLabel}
-            </strong>
-          </div>
-        </div>
+        )}
 
         {/* Authoritative Nigerian WAT Schedule Breakdown (Progressive Disclosure) */}
         {presentation.showDeadlinesGrid && !isAwaitingPayment && !isTerminated && (

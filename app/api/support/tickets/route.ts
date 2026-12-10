@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'crypto';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { checkSharedRateLimit, getClientIp } from '@/lib/rateLimit';
 import { verifyVendorOnboardingSession } from '@/lib/vendorAuth';
@@ -248,25 +249,69 @@ export async function POST(request: NextRequest) {
       subject.slice(0, 140) ||
       `${category.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase())}${validatedTxId ? ` (Order ${validatedTxId.slice(0, 8).toUpperCase()})` : ''}`;
 
-    const { data: ticket, error: insertErr } = await supabase
-      .from('support_tickets')
-      .insert({
-        ticket_ref: ticketRef,
-        requester_role: requesterRole,
-        requester_user_id: requesterUserId,
-        requester_contact_hash: hashSupportContact(rawContactForHash),
-        requester_contact_masked: maskedContact,
-        transaction_id: validatedTxId,
-        category,
-        subject: resolvedSubject,
-        status: 'OPEN',
-        priority: category === 'SETTLEMENT_QUESTION' || category === 'DISPUTE_QUESTION' ? 'HIGH' : 'NORMAL',
-      })
-      .select('id, ticket_ref, requester_role, transaction_id, category, subject, status, created_at')
-      .single();
+    const contactHash = hashSupportContact(rawContactForHash);
+    const fiveMinBucket = Math.floor(Date.now() / (5 * 60 * 1000));
+    const headerIdem = (request.headers.get('x-idempotency-key') || '').trim().slice(0, 120);
+    const idempotencyKey =
+      headerIdem.length >= 8
+        ? headerIdem
+        : crypto
+            .createHash('sha256')
+            .update(`${contactHash}:${requesterRole}:${category}:${resolvedSubject}:${messageBody}:${fiveMinBucket}`)
+            .digest('hex')
+            .slice(0, 48);
 
-    if (insertErr || !ticket) {
-      if (isMissingSupportTableError(insertErr)) {
+    // Upload private attachment first (if provided); if atomic DB creation fails, remove orphan file
+    let attachmentPath: string | null = null;
+    if (attachmentFile) {
+      const safeExt = (attachmentFile.fileName.split('.').pop() || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
+      const storagePath = `support/${ticketRef}/${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${safeExt}`;
+      const { error: uploadErr } = await supabase.storage
+        .from(EVIDENCE_BUCKET)
+        .upload(storagePath, attachmentFile.buffer, {
+          contentType: attachmentFile.mimeType,
+          upsert: false,
+        });
+      if (uploadErr) {
+        return NextResponse.json(
+          { success: false, error: 'Could not store your attachment. Please try again without the file or retry shortly.' },
+          { status: 500 }
+        );
+      }
+      attachmentPath = storagePath;
+    }
+
+    const cleanupOrphanAttachment = async () => {
+      if (attachmentPath) {
+        await supabase.storage.from(EVIDENCE_BUCKET).remove([attachmentPath]).catch(() => {});
+      }
+    };
+
+    const { data: rpcRows, error: rpcErr } = await supabase.rpc('rpc_create_support_ticket', {
+      p_ticket_ref: ticketRef,
+      p_idempotency_key: idempotencyKey,
+      p_requester_role: requesterRole,
+      p_requester_user_id: requesterUserId,
+      p_requester_contact_hash: contactHash,
+      p_requester_contact_masked: maskedContact,
+      p_transaction_id: validatedTxId,
+      p_category: category,
+      p_subject: resolvedSubject,
+      p_sender_label: requesterRole === 'SELLER' ? 'Seller' : 'Buyer',
+      p_body: messageBody,
+      p_attachment_storage_path: attachmentPath,
+      p_attachment_filename: attachmentPath ? attachmentFile?.fileName.slice(0, 255) || null : null,
+      p_attachment_mime_type: attachmentPath ? attachmentFile?.mimeType || null : null,
+      p_attachment_size_bytes: attachmentPath ? attachmentFile?.buffer.byteLength || null : null,
+    });
+
+    const createdRow = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+    if (rpcErr || !createdRow) {
+      await cleanupOrphanAttachment();
+      if (
+        isMissingSupportTableError(rpcErr) ||
+        String(rpcErr?.message || '').toLowerCase().includes('rpc_create_support_ticket')
+      ) {
         return NextResponse.json(
           {
             success: false,
@@ -276,55 +321,50 @@ export async function POST(request: NextRequest) {
           { status: 503 }
         );
       }
-      logError('support_ticket_insert_failed', { error: insertErr?.message || 'empty_result' });
+      logError('support_ticket_rpc_failed', { error: rpcErr?.message || 'empty_result' });
       return NextResponse.json({ success: false, error: 'Could not create support ticket. Please try again.' }, { status: 500 });
     }
 
-    let attachmentPath: string | null = null;
-    if (attachmentFile) {
-      const safeExt = (attachmentFile.fileName.split('.').pop() || 'bin').replace(/[^a-z0-9]/gi, '').slice(0, 8) || 'bin';
-      const storagePath = `support/${ticket.id}/${Date.now()}.${safeExt}`;
-      const { error: uploadErr } = await supabase.storage
-        .from(EVIDENCE_BUCKET)
-        .upload(storagePath, attachmentFile.buffer, {
-          contentType: attachmentFile.mimeType,
-          upsert: false,
-        });
-      if (!uploadErr) {
-        attachmentPath = storagePath;
-      }
+    if (createdRow.deduplicated && attachmentPath) {
+      // Avoid leaving an unreferenced orphan file when returning a deduplicated existing ticket
+      await cleanupOrphanAttachment();
     }
 
-    await supabase.from('support_ticket_messages').insert({
-      ticket_id: ticket.id,
-      sender_role: requesterRole,
-      sender_label: requesterRole === 'SELLER' ? 'Seller' : 'Buyer',
-      body: messageBody,
-      attachment_storage_path: attachmentPath,
-      attachment_filename: attachmentPath ? attachmentFile?.fileName || null : null,
-    });
+    const ticket = {
+      id: createdRow.id,
+      ticket_ref: createdRow.ticket_ref,
+      requester_role: requesterRole,
+      transaction_id: validatedTxId,
+      category,
+      subject: resolvedSubject,
+      status: createdRow.status,
+      created_at: createdRow.created_at,
+    };
 
-    await sendSystemAlert({
-      type: 'NEW_DISPUTE',
-      severity: 'WARNING',
-      title: `New Support Ticket ${ticket.ticket_ref} (${requesterRole})`,
-      transactionId: validatedTxId || undefined,
-      details: {
-        ticketRef: ticket.ticket_ref,
-        category,
-        requesterRole,
-        contactMasked: maskedContact,
-        note: 'General support enquiry — escrow settlement state untouched.',
-      },
-    }).catch(() => {});
+    if (!createdRow.deduplicated) {
+      await sendSystemAlert({
+        type: 'NEW_DISPUTE',
+        severity: 'WARNING',
+        title: `New Support Ticket ${ticket.ticket_ref} (${requesterRole})`,
+        transactionId: validatedTxId || undefined,
+        details: {
+          ticketRef: ticket.ticket_ref,
+          category,
+          requesterRole,
+          contactMasked: maskedContact,
+          note: 'General support enquiry — escrow settlement state untouched.',
+        },
+      }).catch(() => {});
+    }
 
     return NextResponse.json(
       {
         success: true,
         ticket,
+        deduplicated: Boolean(createdRow.deduplicated),
         message: `Support request submitted (${ticket.ticket_ref}). Our team will review your request.`,
       },
-      { status: 201 }
+      { status: createdRow.deduplicated ? 200 : 201 }
     );
   } catch (err: any) {
     logError('support_tickets_post_error', { message: String(err?.message || err).slice(0, 200) });

@@ -430,11 +430,9 @@ export async function resolveOrderActor(
 }
 
 /**
- * Helper for strictly buyer-scoped endpoints (refund-destination, dispute/send-otp, buyer reissue-code).
- * When an order-scoped HttpOnly buyer session cookie is present, prioritizes buyer verification
- * even if a seller Supabase session also exists in the same browser (dual-session testing).
- * When no buyer cookie is present, falls back to standard resolution so seller-only callers
- * continue receiving explicit 403 Forbidden rather than silently downgrading.
+ * Helper for strictly buyer-scoped endpoints.
+ * Unconditionally enforces buyer-only scope (`__relyvora_buyer_session` cookie)
+ * without inspecting or falling back to Supabase seller credentials.
  */
 export async function resolveBuyerPreferredOrderActor(
   request: NextRequest,
@@ -448,11 +446,7 @@ export async function resolveBuyerPreferredOrderActor(
   },
   supabaseClient?: SupabaseClient
 ): Promise<ResolvedOrderActor> {
-  const hasBuyerCookie = Boolean(request.cookies.get(BUYER_SESSION_COOKIE_NAME)?.value);
-  if (hasBuyerCookie) {
-    return resolveOrderActor(request, tx, supabaseClient, { scope: 'buyer' });
-  }
-  return resolveOrderActor(request, tx, supabaseClient, { scope: 'any' });
+  return resolveOrderActor(request, tx, supabaseClient, { scope: 'buyer' });
 }
 
 /**

@@ -663,10 +663,30 @@ export function BuyerSupportModal({
                         </div>
                         <p className="text-xs whitespace-pre-wrap leading-relaxed">{msg.body}</p>
                         {msg.attachment_filename && (
-                          <p className="text-[10px] text-muted inline-flex items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const headers = await getAuthHeaders();
+                                const r = await fetch(
+                                  `/api/support/tickets/${encodeURIComponent(selectedTicket.id)}/attachment?messageId=${encodeURIComponent(msg.id)}`,
+                                  { credentials: 'include', headers }
+                                );
+                                const j = await r.json().catch(() => ({}));
+                                if (r.ok && j.signedUrl) {
+                                  window.open(j.signedUrl, '_blank', 'noopener,noreferrer');
+                                } else {
+                                  setReplyError(j.error || 'Could not open attachment.');
+                                }
+                              } catch {
+                                setReplyError('Network error while loading attachment.');
+                              }
+                            }}
+                            className="text-[10px] text-accent hover:underline inline-flex items-center gap-1 pt-0.5 cursor-pointer font-semibold"
+                          >
                             <Paperclip className="w-3 h-3" aria-hidden="true" />
-                            <span>{msg.attachment_filename}</span>
-                          </p>
+                            <span>{msg.attachment_filename} (view private file)</span>
+                          </button>
                         )}
                       </div>
                     );

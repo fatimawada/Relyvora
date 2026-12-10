@@ -9,11 +9,11 @@ async function authorizeTicketAccess(
   request: NextRequest,
   ticket: any,
   supabase: ReturnType<typeof getServiceSupabase>
-): Promise<{ authorized: boolean; role: 'BUYER' | 'SELLER' | 'ADMIN' | null; statusCode: number; error?: string }> {
+): Promise<{ authorized: boolean; role: 'BUYER' | 'SELLER' | 'ADMIN' | null; userId: string | null; statusCode: number; error?: string }> {
   // 1. Check Admin AAL2
   const adminCheck = await verifyAdminSession(request);
-  if (adminCheck.authorized) {
-    return { authorized: true, role: 'ADMIN', statusCode: 200 };
+  if (adminCheck.authorized && adminCheck.user) {
+    return { authorized: true, role: 'ADMIN', userId: adminCheck.user.id, statusCode: 200 };
   }
 
   // 2. Buyer ticket scoped to an order
@@ -26,7 +26,7 @@ async function authorizeTicketAccess(
     if (tx) {
       const buyerAuth = await verifyBuyerSessionForOrder(request, tx, supabase);
       if (buyerAuth.valid) {
-        return { authorized: true, role: 'BUYER', statusCode: 200 };
+        return { authorized: true, role: 'BUYER', userId: null, statusCode: 200 };
       }
     }
   }
@@ -34,14 +34,15 @@ async function authorizeTicketAccess(
   // 3. Owning Seller ticket
   if (ticket.requester_role === 'SELLER' && ticket.requester_user_id) {
     const sellerAuth = await verifyVendorOnboardingSession(request);
-    if (sellerAuth.authorized && sellerAuth.user?.id === ticket.requester_user_id) {
-      return { authorized: true, role: 'SELLER', statusCode: 200 };
+    if (sellerAuth.authorized && sellerAuth.user && sellerAuth.user.id === ticket.requester_user_id) {
+      return { authorized: true, role: 'SELLER', userId: sellerAuth.user.id, statusCode: 200 };
     }
   }
 
   return {
     authorized: false,
     role: null,
+    userId: null,
     statusCode: 403,
     error: 'You are not authorised to view or reply to this support ticket.',
   };
@@ -139,6 +140,7 @@ export async function POST(
     const { error: msgErr } = await supabase.from('support_ticket_messages').insert({
       ticket_id: ticket.id,
       sender_role: auth.role,
+      sender_user_id: auth.userId,
       sender_label: senderLabel,
       body: message,
     });

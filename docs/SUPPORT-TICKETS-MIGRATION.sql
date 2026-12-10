@@ -1,24 +1,45 @@
 -- ============================================================================
--- RELYVORA — PERSISTENT SUPPORT TICKET SYSTEM MIGRATION (STAGING ONLY)
+-- RELYVORA — HARDENED PERSISTENT SUPPORT TICKET MIGRATION (STAGING ONLY)
 -- Target Staging Supabase Project: bepvqjqjybhhpsfbblqk
 --
--- Security & Architectural Guarantees:
--- 1. Strictly separated from financial escrow state (tickets never mutate
---    public.transactions or freeze/release funds).
--- 2. FORCE ROW LEVEL SECURITY enabled on all support tables.
--- 3. Least-privilege grants: zero privileges to PUBLIC, anon, authenticated;
---    service_role granted SELECT, INSERT, UPDATE only (no DELETE/TRUNCATE).
--- 4. Private attachments stored strictly in private Storage bucket with
---    server-authorized signed URLs.
+-- Security, Integrity & Retention Design:
+-- 1. Wrapped in an explicit PostgreSQL transaction (BEGIN ... COMMIT).
+-- 2. Strictly separated from financial escrow state: support tables NEVER
+--    mutate public.transactions, ledger entries, or settlement/refund state.
+-- 3. FORCE ROW LEVEL SECURITY enabled on both tables; zero privileges to
+--    PUBLIC, anon, or authenticated.
+-- 4. Least-privilege grants to service_role (SELECT, INSERT, UPDATE on
+--    support_tickets; append-only SELECT, INSERT on support_ticket_messages;
+--    EXECUTE on rpc_create_support_ticket). Zero DELETE/TRUNCATE grants.
+-- 5. Identity-field immutability trigger prevents application/service_role
+--    mutations to ownership, requester_role, transaction_id, or ticket_ref,
+--    and enforces updated_at / resolved_at consistency. Note: triggers and
+--    grants harden application access and do NOT claim absolute immutability
+--    against privileged PostgreSQL superusers or table owners.
+-- 6. Atomic ticket + initial message creation via rpc_create_support_ticket
+--    with idempotency_key deduplication.
+-- 7. ON DELETE RESTRICT on support_ticket_messages (no silent cascade deletes).
+--    Controlled retention/purging uses retention_delete_after and an audited
+--    owner-level retention procedure.
+-- 8. Supabase service_role bypasses RLS; server-side Next.js API routes
+--    independently enforce buyer, seller, and AAL2 admin authorization.
 -- ============================================================================
+
+BEGIN;
 
 CREATE TABLE IF NOT EXISTS public.support_tickets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  ticket_ref text NOT NULL UNIQUE,
-  requester_role text NOT NULL CHECK (requester_role IN ('BUYER', 'SELLER')),
+  ticket_ref text NOT NULL UNIQUE
+    CHECK (ticket_ref ~ '^SUP-[0-9]{8}-[0-9A-F]{4,8}$'),
+  idempotency_key text NULL UNIQUE
+    CHECK (idempotency_key IS NULL OR char_length(btrim(idempotency_key)) BETWEEN 8 AND 128),
+  requester_role text NOT NULL
+    CHECK (requester_role IN ('BUYER', 'SELLER')),
   requester_user_id uuid NULL,
-  requester_contact_hash text NOT NULL,
-  requester_contact_masked text NOT NULL,
+  requester_contact_hash text NOT NULL
+    CHECK (char_length(btrim(requester_contact_hash)) BETWEEN 16 AND 128),
+  requester_contact_masked text NOT NULL
+    CHECK (char_length(btrim(requester_contact_masked)) BETWEEN 3 AND 160),
   transaction_id uuid NULL REFERENCES public.transactions(id) ON DELETE SET NULL,
   category text NOT NULL CHECK (
     category IN (
@@ -31,16 +52,100 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
       'OTHER'
     )
   ),
-  subject text NOT NULL,
-  status text NOT NULL DEFAULT 'OPEN' CHECK (
-    status IN ('OPEN', 'IN_REVIEW', 'AWAITING_CUSTOMER', 'RESOLVED', 'CLOSED')
-  ),
-  priority text NOT NULL DEFAULT 'NORMAL' CHECK (priority IN ('NORMAL', 'HIGH')),
+  subject text NOT NULL
+    CHECK (char_length(btrim(subject)) BETWEEN 3 AND 160),
+  status text NOT NULL DEFAULT 'OPEN'
+    CHECK (status IN ('OPEN', 'IN_REVIEW', 'AWAITING_CUSTOMER', 'RESOLVED', 'CLOSED')),
+  priority text NOT NULL DEFAULT 'NORMAL'
+    CHECK (priority IN ('NORMAL', 'HIGH')),
   created_at timestamptz NOT NULL DEFAULT now(),
   updated_at timestamptz NOT NULL DEFAULT now(),
-  resolved_at timestamptz NULL
+  resolved_at timestamptz NULL,
+  retention_delete_after timestamptz NULL,
+  CONSTRAINT chk_support_tickets_resolved_at_consistency CHECK (
+    (status IN ('RESOLVED', 'CLOSED') AND resolved_at IS NOT NULL)
+    OR (status NOT IN ('RESOLVED', 'CLOSED') AND resolved_at IS NULL)
+  ),
+  CONSTRAINT chk_support_tickets_seller_requires_user CHECK (
+    requester_role <> 'SELLER' OR requester_user_id IS NOT NULL
+  )
 );
 
+CREATE TABLE IF NOT EXISTS public.support_ticket_messages (
+  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+  ticket_id uuid NOT NULL REFERENCES public.support_tickets(id) ON DELETE RESTRICT,
+  sender_role text NOT NULL
+    CHECK (sender_role IN ('BUYER', 'SELLER', 'ADMIN')),
+  sender_user_id uuid NULL,
+  sender_label text NOT NULL
+    CHECK (char_length(btrim(sender_label)) BETWEEN 2 AND 80),
+  body text NOT NULL
+    CHECK (char_length(btrim(body)) BETWEEN 2 AND 3000),
+  attachment_storage_path text NULL,
+  attachment_filename text NULL,
+  attachment_mime_type text NULL,
+  attachment_size_bytes integer NULL,
+  created_at timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT chk_support_msg_admin_sender_id CHECK (
+    sender_role <> 'ADMIN' OR sender_user_id IS NOT NULL
+  ),
+  CONSTRAINT chk_support_msg_attachment_metadata CHECK (
+    (
+      attachment_storage_path IS NULL
+      AND attachment_filename IS NULL
+      AND attachment_mime_type IS NULL
+      AND attachment_size_bytes IS NULL
+    )
+    OR (
+      attachment_storage_path IS NOT NULL
+      AND attachment_storage_path LIKE 'support/%'
+      AND position('..' IN attachment_storage_path) = 0
+      AND attachment_filename IS NOT NULL
+      AND char_length(btrim(attachment_filename)) BETWEEN 1 AND 255
+      AND attachment_mime_type IS NOT NULL
+      AND attachment_mime_type IN ('image/jpeg', 'image/png', 'image/webp', 'application/pdf')
+      AND attachment_size_bytes IS NOT NULL
+      AND attachment_size_bytes > 0
+      AND attachment_size_bytes <= 10485760
+    )
+  )
+);
+
+-- Fail closed on repeat execution if an incompatible pre-existing schema is detected
+DO $$
+DECLARE
+  missing_cols text[];
+BEGIN
+  SELECT array_agg(req.col)
+  INTO missing_cols
+  FROM (
+    VALUES
+      ('support_tickets', 'idempotency_key'),
+      ('support_tickets', 'requester_role'),
+      ('support_tickets', 'requester_user_id'),
+      ('support_tickets', 'requester_contact_hash'),
+      ('support_tickets', 'transaction_id'),
+      ('support_tickets', 'resolved_at'),
+      ('support_tickets', 'retention_delete_after'),
+      ('support_ticket_messages', 'sender_user_id'),
+      ('support_ticket_messages', 'attachment_storage_path'),
+      ('support_ticket_messages', 'attachment_mime_type'),
+      ('support_ticket_messages', 'attachment_size_bytes')
+  ) AS req(tbl, col)
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns c
+    WHERE c.table_schema = 'public'
+      AND c.table_name = req.tbl
+      AND c.column_name = req.col
+  );
+
+  IF missing_cols IS NOT NULL AND array_length(missing_cols, 1) > 0 THEN
+    RAISE EXCEPTION 'Incompatible existing support_tickets schema detected; missing required columns: %', array_to_string(missing_cols, ', ');
+  END IF;
+END $$;
+
+-- Indexes
 CREATE INDEX IF NOT EXISTS idx_support_tickets_transaction_id
   ON public.support_tickets (transaction_id)
   WHERE transaction_id IS NOT NULL;
@@ -52,19 +157,145 @@ CREATE INDEX IF NOT EXISTS idx_support_tickets_requester_user_id
 CREATE INDEX IF NOT EXISTS idx_support_tickets_status_updated
   ON public.support_tickets (status, updated_at DESC);
 
-CREATE TABLE IF NOT EXISTS public.support_ticket_messages (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  ticket_id uuid NOT NULL REFERENCES public.support_tickets(id) ON DELETE CASCADE,
-  sender_role text NOT NULL CHECK (sender_role IN ('BUYER', 'SELLER', 'ADMIN')),
-  sender_label text NOT NULL,
-  body text NOT NULL,
-  attachment_storage_path text NULL,
-  attachment_filename text NULL,
-  created_at timestamptz NOT NULL DEFAULT now()
-);
-
 CREATE INDEX IF NOT EXISTS idx_support_ticket_messages_ticket_created
   ON public.support_ticket_messages (ticket_id, created_at ASC);
+
+-- Trigger: protect immutable ticket identity fields and maintain updated_at / resolved_at consistency
+CREATE OR REPLACE FUNCTION public.trg_support_tickets_guard_and_timestamps()
+RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = public, pg_catalog
+AS $$
+BEGIN
+  IF NEW.id IS DISTINCT FROM OLD.id
+     OR NEW.ticket_ref IS DISTINCT FROM OLD.ticket_ref
+     OR NEW.idempotency_key IS DISTINCT FROM OLD.idempotency_key
+     OR NEW.requester_role IS DISTINCT FROM OLD.requester_role
+     OR NEW.requester_user_id IS DISTINCT FROM OLD.requester_user_id
+     OR NEW.requester_contact_hash IS DISTINCT FROM OLD.requester_contact_hash
+     OR NEW.requester_contact_masked IS DISTINCT FROM OLD.requester_contact_masked
+     OR NEW.transaction_id IS DISTINCT FROM OLD.transaction_id
+     OR NEW.created_at IS DISTINCT FROM OLD.created_at THEN
+    RAISE EXCEPTION 'Immutable support_tickets identity fields cannot be modified after creation';
+  END IF;
+
+  NEW.updated_at := now();
+
+  IF NEW.status IN ('RESOLVED', 'CLOSED') THEN
+    NEW.resolved_at := COALESCE(OLD.resolved_at, now());
+  ELSE
+    NEW.resolved_at := NULL;
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_support_tickets_guard ON public.support_tickets;
+CREATE TRIGGER trg_support_tickets_guard
+  BEFORE UPDATE ON public.support_tickets
+  FOR EACH ROW
+  EXECUTE FUNCTION public.trg_support_tickets_guard_and_timestamps();
+
+-- Atomic RPC: create support ticket + initial message in one transaction with idempotency_key protection
+CREATE OR REPLACE FUNCTION public.rpc_create_support_ticket(
+  p_ticket_ref text,
+  p_idempotency_key text,
+  p_requester_role text,
+  p_requester_user_id uuid,
+  p_requester_contact_hash text,
+  p_requester_contact_masked text,
+  p_transaction_id uuid,
+  p_category text,
+  p_subject text,
+  p_sender_label text,
+  p_body text,
+  p_attachment_storage_path text DEFAULT NULL,
+  p_attachment_filename text DEFAULT NULL,
+  p_attachment_mime_type text DEFAULT NULL,
+  p_attachment_size_bytes integer DEFAULT NULL
+)
+RETURNS TABLE (
+  id uuid,
+  ticket_ref text,
+  status text,
+  created_at timestamptz,
+  deduplicated boolean
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_catalog
+AS $$
+DECLARE
+  v_existing public.support_tickets%ROWTYPE;
+  v_ticket public.support_tickets%ROWTYPE;
+BEGIN
+  IF p_idempotency_key IS NOT NULL AND char_length(btrim(p_idempotency_key)) > 0 THEN
+    SELECT * INTO v_existing
+    FROM public.support_tickets t
+    WHERE t.idempotency_key = btrim(p_idempotency_key)
+    LIMIT 1;
+
+    IF FOUND THEN
+      RETURN QUERY SELECT v_existing.id, v_existing.ticket_ref, v_existing.status, v_existing.created_at, true;
+      RETURN;
+    END IF;
+  END IF;
+
+  INSERT INTO public.support_tickets (
+    ticket_ref,
+    idempotency_key,
+    requester_role,
+    requester_user_id,
+    requester_contact_hash,
+    requester_contact_masked,
+    transaction_id,
+    category,
+    subject,
+    status,
+    priority
+  )
+  VALUES (
+    btrim(p_ticket_ref),
+    NULLIF(btrim(COALESCE(p_idempotency_key, '')), ''),
+    p_requester_role,
+    p_requester_user_id,
+    btrim(p_requester_contact_hash),
+    btrim(p_requester_contact_masked),
+    p_transaction_id,
+    p_category,
+    btrim(p_subject),
+    'OPEN',
+    'NORMAL'
+  )
+  RETURNING * INTO v_ticket;
+
+  INSERT INTO public.support_ticket_messages (
+    ticket_id,
+    sender_role,
+    sender_user_id,
+    sender_label,
+    body,
+    attachment_storage_path,
+    attachment_filename,
+    attachment_mime_type,
+    attachment_size_bytes
+  )
+  VALUES (
+    v_ticket.id,
+    p_requester_role,
+    p_requester_user_id,
+    btrim(p_sender_label),
+    btrim(p_body),
+    p_attachment_storage_path,
+    p_attachment_filename,
+    p_attachment_mime_type,
+    p_attachment_size_bytes
+  );
+
+  RETURN QUERY SELECT v_ticket.id, v_ticket.ticket_ref, v_ticket.status, v_ticket.created_at, false;
+END;
+$$;
 
 -- Enforce strict RLS lockdown
 ALTER TABLE public.support_tickets ENABLE ROW LEVEL SECURITY;
@@ -73,9 +304,20 @@ ALTER TABLE public.support_tickets FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.support_ticket_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.support_ticket_messages FORCE ROW LEVEL SECURITY;
 
--- Least-privilege table grants
+-- Least-privilege grants (tables & functions)
 REVOKE ALL ON TABLE public.support_tickets FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.support_ticket_messages FROM PUBLIC, anon, authenticated, service_role;
 
 GRANT SELECT, INSERT, UPDATE ON TABLE public.support_tickets TO service_role;
 GRANT SELECT, INSERT ON TABLE public.support_ticket_messages TO service_role;
+
+REVOKE ALL ON FUNCTION public.trg_support_tickets_guard_and_timestamps() FROM PUBLIC, anon, authenticated, service_role;
+REVOKE ALL ON FUNCTION public.rpc_create_support_ticket(
+  text, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, integer
+) FROM PUBLIC, anon, authenticated, service_role;
+
+GRANT EXECUTE ON FUNCTION public.rpc_create_support_ticket(
+  text, text, text, uuid, text, text, uuid, text, text, text, text, text, text, text, integer
+) TO service_role;
+
+COMMIT;

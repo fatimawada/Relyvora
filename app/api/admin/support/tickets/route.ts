@@ -88,12 +88,16 @@ export async function POST(request: NextRequest) {
 
     const nowIso = new Date().toISOString();
     if (replyMessage) {
-      await supabase.from('support_ticket_messages').insert({
+      const { error: msgErr } = await supabase.from('support_ticket_messages').insert({
         ticket_id: ticket.id,
         sender_role: 'ADMIN',
+        sender_user_id: admin.user.id,
         sender_label: 'Relyvora Support',
         body: replyMessage.slice(0, 3000),
       });
+      if (msgErr) {
+        return NextResponse.json({ success: false, error: 'Could not save administrator reply.' }, { status: 500 });
+      }
     }
 
     const updates: Record<string, unknown> = { updated_at: nowIso };

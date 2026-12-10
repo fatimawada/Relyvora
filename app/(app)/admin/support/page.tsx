@@ -448,10 +448,30 @@ export default function AdminSupportInboxPage() {
                         </div>
                         <p className="whitespace-pre-wrap leading-relaxed">{m.body}</p>
                         {m.attachment_filename && (
-                          <p className="text-[11px] text-slate-500 inline-flex items-center gap-1 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                const headers = await getAdminHeaders();
+                                const r = await fetch(
+                                  `/api/support/tickets/${encodeURIComponent(selectedTicket.id)}/attachment?messageId=${encodeURIComponent(m.id)}`,
+                                  { credentials: 'include', headers }
+                                );
+                                const j = await r.json().catch(() => ({}));
+                                if (r.ok && j.signedUrl) {
+                                  window.open(j.signedUrl, '_blank', 'noopener,noreferrer');
+                                } else {
+                                  setActionError(j.error || 'Could not open attachment.');
+                                }
+                              } catch {
+                                setActionError('Network error while loading attachment.');
+                              }
+                            }}
+                            className="text-[11px] text-accent hover:underline inline-flex items-center gap-1 pt-0.5 cursor-pointer font-semibold"
+                          >
                             <Paperclip className="w-3 h-3" />
-                            <span>Attachment: {m.attachment_filename}</span>
-                          </p>
+                            <span>Attachment: {m.attachment_filename} (open 60s signed link)</span>
+                          </button>
                         )}
                       </div>
                     ))}

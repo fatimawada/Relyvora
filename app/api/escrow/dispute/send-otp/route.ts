@@ -5,7 +5,7 @@ import { getClientIp, checkSharedRateLimit } from '@/lib/rateLimit';
 import { sendBuyerOtpSms, maskPhoneNumber } from '@/lib/smsDelivery';
 import { isLiveMode } from '@/lib/paymentsMode';
 import { computeReleaseCodeHmac } from '@/lib/releaseCode';
-import { resolveBuyerPreferredOrderActor } from '@/lib/orderAuth';
+import { resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { computeBuyerPhoneBindingHash } from '@/lib/buyerSession';
 import { sendSystemAlert } from '@/lib/alerts';
@@ -43,7 +43,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: false, error: 'Transaction not found.' }, { status: 404 });
     }
 
-    const actor = await resolveBuyerPreferredOrderActor(request, tx, supabase);
+    // Unconditional buyer-only scope: strictly verifies HttpOnly buyer session cookie without inspecting seller credentials
+    const actor = await resolveOrderActor(request, tx, supabase, { scope: 'buyer' });
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Buyer authentication required.' },

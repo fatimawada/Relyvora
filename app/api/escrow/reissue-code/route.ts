@@ -20,7 +20,7 @@ import {
   maskPhoneNumber,
 } from '@/lib/smsDelivery';
 import { recordLedgerEntry } from '@/lib/ledger';
-import { resolveBuyerPreferredOrderActor, resolveOrderActor } from '@/lib/orderAuth';
+import { resolveOrderActor } from '@/lib/orderAuth';
 import { evaluateLivePaymentGateServer } from '@/lib/launchGates';
 import { computeBuyerPhoneBindingHash } from '@/lib/buyerSession';
 
@@ -76,10 +76,12 @@ export async function POST(request: NextRequest) {
     let actorRole: 'ADMIN' | 'BUYER' | null = null;
     const resolvedAdminEmail = adminEmail;
 
+    // Strict role separation: buyer actions unconditionally enforce buyer scope (never inspect seller credentials);
+    // admin actions unconditionally enforce non-buyer (AAL2 admin) scope.
     const isBuyerAction = action === 'send_otp' || action === 'verify_otp';
     const actor = isBuyerAction
-      ? await resolveBuyerPreferredOrderActor(request, tx, supabase)
-      : await resolveOrderActor(request, tx, supabase);
+      ? await resolveOrderActor(request, tx, supabase, { scope: 'buyer' })
+      : await resolveOrderActor(request, tx, supabase, { scope: 'vendor' });
     if (!actor.authenticated) {
       return NextResponse.json(
         { success: false, code: actor.code, error: actor.error || 'Buyer or admin authentication required.' },
