@@ -14,6 +14,7 @@ import { StatusBadge } from '@/components/StatusBadge';
 import { SimulatedPaymentModal } from '@/components/SimulatedPaymentModal';
 import { AnchorBrandText } from '@/components/common/AnchorBrandText';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
+import { AgreedProductDetailsCard } from '@/components/orders/AgreedProductDetailsCard';
 import {
   ShieldCheck,
   Lock,
@@ -703,6 +704,13 @@ export default function BuyerCheckoutPage() {
               </div>
             </div>
           </div>
+
+          <AgreedProductDetailsCard
+            transactionId={transaction.id}
+            pricingSnapshot={transaction.pricing_snapshot}
+            defaultOpen={true}
+            title="Agreed product details"
+          />
 
           {/* Desktop Concise Protection Summary */}
           <div className="hidden lg:block bg-surface rounded-3xl border border-border p-5 space-y-3.5 shadow-xs">

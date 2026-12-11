@@ -26,6 +26,7 @@ import { EvidenceUploadField } from '@/components/common/EvidenceUploadField';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
 import { GuidedDisputeModal } from '@/components/orders/GuidedDisputeModal';
 import { RelyvoraAiDrawer } from '@/components/ai/RelyvoraAiDrawer';
+import { AgreedProductDetailsCard } from '@/components/orders/AgreedProductDetailsCard';
 import { SellerWorkspaceShell } from '@/components/vendor/SellerWorkspaceShell';
 import { NIGERIAN_BANKS } from '@/components/vendor/VendorOnboardingFlow';
 import confetti from 'canvas-confetti';
@@ -1510,6 +1511,15 @@ function EscrowTrackerContent({
             </div>
           </div>
         )}
+
+        {/* Frozen Agreed Product Details (Progressive Disclosure) */}
+        <AgreedProductDetailsCard
+          transactionId={transaction.id}
+          pricingSnapshot={transaction.pricing_snapshot}
+          collapsible={true}
+          defaultOpen={false}
+          title="Agreed product details & photos"
+        />
 
         {/* Authoritative Nigerian WAT Schedule Breakdown (Progressive Disclosure) */}
         {presentation.showDeadlinesGrid && !isAwaitingPayment && !isTerminated && (

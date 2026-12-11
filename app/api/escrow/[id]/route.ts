@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServiceSupabase } from '@/lib/supabaseServer';
 import { getServerPaymentsMode } from '@/lib/paymentsMode';
 import { maskPhoneNumber } from '@/lib/smsDelivery';
+import { sanitizePricingSnapshotForClient } from '@/lib/orderAgreement';
 import { SAFE_TRANSACTION_AUTH_DETAIL_COLUMNS } from '@/lib/transactionSelect';
 import {
   applyWhatsappVerificationRedaction,
@@ -135,6 +136,7 @@ export async function GET(
           buyer_terms_accepted_at: tx.buyer_terms_accepted_at || null,
           buyer_terms_version: tx.buyer_terms_version || null,
           buyer_age_confirmed: Boolean(tx.buyer_age_confirmed),
+          pricing_snapshot: sanitizePricingSnapshotForClient(tx.pricing_snapshot),
           virtual_account_number:
             tx.status === 'AWAITING_PAYMENT' ? withRedaction.virtual_account_number : null,
           virtual_bank_name:
@@ -274,6 +276,7 @@ export async function GET(
       dispatch_notes: tx.dispatch_notes || null,
       buyer_terms_accepted_at: tx.buyer_terms_accepted_at || null,
       buyer_terms_version: tx.buyer_terms_version || null,
+      pricing_snapshot: sanitizePricingSnapshotForClient(tx.pricing_snapshot),
       virtual_account_number:
         ['EXPIRED', 'CANCELLED'].includes(tx.status)
           ? null

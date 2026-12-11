@@ -79,6 +79,14 @@ export const RELYVORA_KNOWLEDGE_BASE: readonly KnowledgeArticle[] = [
       'Relyvora enforces a 15-character minimum password length (no forced special-character combinations), 6-digit email OTPs expiring in 10 minutes, authenticator app (TOTP) multi-factor authentication, action-bound step-up verification for sensitive changes, and active session revocation across devices in Account Settings → Security.',
   },
   {
+    id: 'product-descriptions-and-high-value-specs',
+    topic: 'Product descriptions, specifications & photos for high-value items',
+    keywords: ['description', 'specification', 'specs', 'photo', 'photos', 'picture', 'gadget', 'phone', 'iphone', 'laptop', 'hair', 'wig', 'fashion', 'condition', 'imei', 'battery', 'serial'],
+    summary: 'Sellers can attach a clear product description, condition, key-value specifications, and up to 5 product photos when creating a payment link so both sides agree on exact item details before payment.',
+    details:
+      'For high-value social-commerce orders such as gadgets, electronics, premium hair, fashion, and accessories, sellers should include an accurate product description, condition (e.g., Brand new sealed, Open box, Pre-owned Grade A), agreed key-value specifications (e.g., model, storage, battery health, colour, size, hair length/texture, included accessories), and up to 5 clear photographs. Buyers should review all agreed details and photos on checkout before confirming payment. Uploaded product photographs illustrate the seller’s stated item and do not independently verify authenticity or condition — always inspect the physical item before sharing your 6-digit delivery release code.',
+  },
+  {
     id: 'support-vs-disputes',
     topic: 'Customer support tickets vs. formal disputes',
     keywords: ['support', 'ticket', 'help', 'contact', 'email', 'human', 'agent', 'escalate'],

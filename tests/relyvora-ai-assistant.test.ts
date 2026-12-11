@@ -12,6 +12,11 @@ import {
 } from '../lib/ai/guardrails';
 import { retrieveRelevantKnowledge } from '../lib/ai/knowledge';
 import { generateAiAssistantReply } from '../lib/ai/provider';
+import {
+  sanitizeOrderAgreementInput,
+  extractPublicOrderAgreement,
+  sanitizePricingSnapshotForClient,
+} from '../lib/orderAgreement';
 
 const ROOT = process.cwd();
 const read = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
@@ -96,7 +101,51 @@ async function main() {
     assert.match(read('components/common/BuyerSupportModal.tsx'), /onOpenAiAssistant/);
   });
 
-  console.log(`\nALL ${passed} RELYVORA AI ASSISTANT TESTS PASSED.\n`);
+  await test('Order agreement sanitization strips private storagePath, supports up to 10 specs & photo route enforces prefix', () => {
+    const clean = sanitizeOrderAgreementInput({
+      description: 'iPhone 15 Pro Max 256GB Natural Titanium, sealed box',
+      condition: 'Brand new (sealed)',
+      specifications: [
+        { label: 'Storage', value: '256GB' },
+        { label: 'Battery', value: '100%' },
+        { label: '', value: 'ignored' },
+      ],
+    });
+    assert.equal(clean.condition, 'Brand new (sealed)');
+    assert.equal(clean.specifications.length, 2);
+
+    const snapshot = {
+      item_price: 950000,
+      order_agreement: {
+        ...clean,
+        photos: [
+          {
+            index: 0,
+            filename: 'front.jpg',
+            mimeType: 'image/jpeg',
+            sizeBytes: 12000,
+            storagePath: 'product-photos/tx-123/0-abcd.jpg',
+          },
+        ],
+        capturedAt: new Date().toISOString(),
+      },
+    };
+    const safeSnap = sanitizePricingSnapshotForClient(snapshot) as any;
+    assert.equal(safeSnap.order_agreement.photos[0].storagePath, undefined, 'storagePath must NEVER leak to client');
+    const extracted = extractPublicOrderAgreement(safeSnap);
+    assert.equal(extracted?.photos.length, 1);
+
+    const photoRoute = read('app/api/escrow/[id]/product-photo/route.ts');
+    assert.match(photoRoute, /const expectedPrefix = `product-photos\/\$\{transactionId\}\/`;/);
+    assert.match(photoRoute, /storagePath\.includes\('\.\.'\)/);
+
+    const legalPage = read('app/legal/page.tsx');
+    assert.match(legalPage, /Relyvora Legal Centre/);
+    assert.match(legalPage, /How Your Money Is Protected/);
+    assert.match(read('app/(app)/admin/disputes/page.tsx'), /AgreedProductDetailsCard/);
+  });
+
+  console.log(`\nALL ${passed} RELYVORA AI ASSISTANT & PRODUCT AGREEMENT TESTS PASSED.\n`);
 }
 
 main().catch((err) => {

@@ -26,6 +26,13 @@ import {
   hashPhoneSignal,
   persistRiskEvaluation,
 } from '@/lib/riskEngine';
+import { validateEvidenceFileInput } from '@/lib/evidenceStorage';
+import {
+  MAX_PRODUCT_PHOTO_BYTES,
+  MAX_PRODUCT_PHOTOS,
+  sanitizeOrderAgreementInput,
+  type StoredProductPhotoMeta,
+} from '@/lib/orderAgreement';
 
 export async function POST(request: NextRequest) {
   try {
@@ -99,6 +106,10 @@ export async function POST(request: NextRequest) {
       buyerWhatsappConsent,
       buyerNotes,
       deviceFingerprint,
+      productDescription,
+      productCondition,
+      productSpecifications,
+      productPhotos,
     } = body || {};
 
     if (deliveryType !== 'same_city' && deliveryType !== 'interstate') {
@@ -205,6 +216,103 @@ export async function POST(request: NextRequest) {
     const txId = crypto.randomUUID();
     const now = new Date().toISOString();
 
+    // Validate & upload optional product photographs (strictly isolated under product-photos/{txId}/)
+    const cleanAgreement = sanitizeOrderAgreementInput({
+      description: productDescription,
+      condition: productCondition,
+      specifications: productSpecifications,
+    });
+
+    const uploadedProductPhotos: StoredProductPhotoMeta[] = [];
+    const allowedPhotoMimes = new Set(['image/jpeg', 'image/png', 'image/webp']);
+    const rawPhotoList = Array.isArray(productPhotos) ? productPhotos : [];
+    if (rawPhotoList.length > MAX_PRODUCT_PHOTOS) {
+      return NextResponse.json(
+        { success: false, error: `You can upload at most ${MAX_PRODUCT_PHOTOS} product photographs per order.` },
+        { status: 400 }
+      );
+    }
+
+    const cleanupUploadedPhotos = async () => {
+      if (uploadedProductPhotos.length > 0) {
+        await supabase.storage
+          .from('relyvora-evidence')
+          .remove(uploadedProductPhotos.map((p) => p.storagePath))
+          .catch(() => {});
+      }
+    };
+
+    for (let idx = 0; idx < rawPhotoList.length; idx++) {
+      const p = rawPhotoList[idx];
+      const mimeType = typeof p?.mimeType === 'string' ? p.mimeType.trim().toLowerCase() : '';
+      const fileName = typeof p?.fileName === 'string' ? p.fileName.trim().slice(0, 120) : `product-${idx + 1}.jpg`;
+      const b64 = typeof p?.base64Data === 'string' ? p.base64Data.replace(/^data:[^;]+;base64,/, '') : '';
+      if (!allowedPhotoMimes.has(mimeType) || !b64) {
+        await cleanupUploadedPhotos();
+        return NextResponse.json(
+          { success: false, error: 'Product photographs must be valid JPEG, PNG, or WebP images.' },
+          { status: 400 }
+        );
+      }
+      const buf = Buffer.from(b64, 'base64');
+      if (buf.byteLength <= 0 || buf.byteLength > MAX_PRODUCT_PHOTO_BYTES) {
+        await cleanupUploadedPhotos();
+        return NextResponse.json(
+          { success: false, error: 'Each product photograph must be 5MB or smaller.' },
+          { status: 400 }
+        );
+      }
+      const validation = await validateEvidenceFileInput({
+        mimeType,
+        fileSizeBytes: buf.byteLength,
+        fileBuffer: buf,
+        originalFilename: fileName,
+        supabaseClient: supabase,
+      });
+      if (!validation.valid) {
+        await cleanupUploadedPhotos();
+        return NextResponse.json({ success: false, error: validation.error || 'Invalid product image.' }, { status: 400 });
+      }
+      const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+      const storagePath = `product-photos/${txId}/${idx}-${crypto.randomBytes(4).toString('hex')}.${ext}`;
+      const { error: upErr } = await supabase.storage
+        .from('relyvora-evidence')
+        .upload(storagePath, buf, { contentType: mimeType, upsert: false });
+      if (upErr) {
+        await cleanupUploadedPhotos();
+        return NextResponse.json(
+          { success: false, error: 'Could not upload product photograph. Please try again.' },
+          { status: 500 }
+        );
+      }
+      uploadedProductPhotos.push({
+        index: idx,
+        filename: fileName,
+        mimeType,
+        sizeBytes: buf.byteLength,
+        storagePath,
+      });
+    }
+
+    const hasAgreementDetails =
+      Boolean(cleanAgreement.description) ||
+      Boolean(cleanAgreement.condition) ||
+      cleanAgreement.specifications.length > 0 ||
+      uploadedProductPhotos.length > 0;
+
+    const finalPricingSnapshot = hasAgreementDetails
+      ? {
+          ...pricingSnapshot,
+          order_agreement: {
+            description: cleanAgreement.description,
+            condition: cleanAgreement.condition,
+            specifications: cleanAgreement.specifications,
+            photos: uploadedProductPhotos,
+            capturedAt: now,
+          },
+        }
+      : pricingSnapshot;
+
     const lcConfig = await getDeliveryAndLifecycleConfig(supabase);
     const deliveryWindowDays =
       deliveryType === 'interstate'
@@ -235,7 +343,7 @@ export async function POST(request: NextRequest) {
           delivery_fee: deliveryNum,
           protection_fee: pricing.protectionFee,
           total_amount: pricing.totalAmount,
-          pricing_snapshot: pricingSnapshot,
+          pricing_snapshot: finalPricingSnapshot,
           vendor_terms_version: safetyCheck.vendor.terms_version || AUTHORITATIVE_POLICY_VERSIONS.terms,
           amount_paid: 0,
           excess_amount: 0,
@@ -288,6 +396,7 @@ export async function POST(request: NextRequest) {
       .single();
 
     if (error || !data) {
+      await cleanupUploadedPhotos();
       await sendSystemAlert({
         type: 'SYSTEM_FAILURE',
         severity: 'CRITICAL',

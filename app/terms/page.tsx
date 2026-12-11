@@ -19,14 +19,18 @@ export default function TermsOfServicePage() {
         <div className="max-w-4xl mx-auto space-y-12">
           
           {/* Navigation Breadcrumb */}
-          <div>
+          <div className="flex flex-wrap items-center gap-4">
             <Link
-              href="/"
+              href="/legal"
               className="inline-flex items-center gap-1.5 text-xs font-semibold text-accent hover:underline"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Return to Relyvora Home</span>
+              <span>Relyvora Legal Centre</span>
             </Link>
+            <span className="text-border">·</span>
+            <Link href="/disputes" className="text-xs text-muted hover:text-accent">Dispute Policy</Link>
+            <Link href="/privacy" className="text-xs text-muted hover:text-accent">Privacy Policy</Link>
+            <Link href="/prohibited-items" className="text-xs text-muted hover:text-accent">Prohibited Items</Link>
           </div>
 
           {/* Header Title Block */}

@@ -29,6 +29,7 @@ import { formatNaira } from '@/lib/pricing';
 import { DISPUTE_SCENARIOS, DisputeScenario, calculateSlaCountdown } from '@/lib/disputeScenarios';
 import { Transaction } from '@/lib/types';
 import { StatusBadge } from '@/components/StatusBadge';
+import { AgreedProductDetailsCard } from '@/components/orders/AgreedProductDetailsCard';
 import { supabase } from '@/lib/supabase';
 
 interface DisputeResolution {
@@ -1606,6 +1607,44 @@ export default function AdminDisputesPage() {
                         {formatNaira(Number(selectedTx.total_amount))}
                       </span>
                     </div>
+                  </div>
+
+                  {/* Original Accepted Order Agreement & Buyer Acceptance Record */}
+                  <div className="space-y-2.5">
+                    <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 grid grid-cols-2 sm:grid-cols-4 gap-2 text-[11px]">
+                      <div>
+                        <span className="text-slate-500 block">Agreed seller amount</span>
+                        <strong className="text-slate-900 tabular-nums">
+                          {formatNaira(Number(selectedTx.item_price || 0) + Number(selectedTx.delivery_fee || 0))}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Protection fee</span>
+                        <strong className="text-slate-900 tabular-nums">
+                          {formatNaira(Number(selectedTx.protection_fee || 0))}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Buyer policy version</span>
+                        <strong className="text-slate-900">
+                          {selectedTx.buyer_terms_version || 'Recorded on consent'}
+                        </strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-500 block">Buyer accepted at</span>
+                        <strong className="text-slate-900">
+                          {selectedTx.buyer_terms_accepted_at
+                            ? new Date(selectedTx.buyer_terms_accepted_at).toLocaleString('en-NG')
+                            : 'Pre-acceptance'}
+                        </strong>
+                      </div>
+                    </div>
+                    <AgreedProductDetailsCard
+                      transactionId={selectedTx.id}
+                      pricingSnapshot={selectedTx.pricing_snapshot}
+                      defaultOpen={true}
+                      title="Original accepted product agreement & photographs"
+                    />
                   </div>
 
                   <div className="space-y-3">

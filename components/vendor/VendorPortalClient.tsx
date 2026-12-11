@@ -16,6 +16,11 @@ import { SellerWelcomeTour } from '@/components/vendor/SellerWelcomeTour';
 import { VendorSecuritySettings } from '@/components/vendor/VendorSecuritySettings';
 import { BuyerSupportModal } from '@/components/common/BuyerSupportModal';
 import { RelyvoraAiDrawer } from '@/components/ai/RelyvoraAiDrawer';
+import {
+  ProductDetailsBuilder,
+  EMPTY_PRODUCT_DETAILS_DRAFT,
+  type ProductDetailsDraft,
+} from '@/components/vendor/ProductDetailsBuilder';
 import { sanitizeOtpDigits } from '@/lib/emailOtpAuth';
 import type { VendorGateSnapshot } from '@/lib/launchGates';
 import type { WelcomeTourState } from '@/lib/welcomeTour';
@@ -207,6 +212,9 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
   // Payment link creation state
   const [itemName, setItemName] = useState('');
   const [itemPriceInput, setItemPriceInput] = useState('');
+  const [productDetailsDraft, setProductDetailsDraft] = useState<ProductDetailsDraft>(
+    EMPTY_PRODUCT_DETAILS_DRAFT
+  );
   const [showSeparateDelivery, setShowSeparateDelivery] = useState(false);
   const [deliveryFeeInput, setDeliveryFeeInput] = useState('');
   const [deliveryType, setDeliveryType] = useState<'same_city' | 'interstate'>('same_city');
@@ -535,6 +543,16 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
           buyerPhone: buyerPhone.trim() || null,
           buyerWhatsappConsent,
           buyerNotes: buyerNotes.trim() || null,
+          productDescription: productDetailsDraft.description.trim() || null,
+          productCondition: productDetailsDraft.condition || null,
+          productSpecifications: productDetailsDraft.specifications.filter(
+            (s) => s.label.trim() && s.value.trim()
+          ),
+          productPhotos: productDetailsDraft.photos.map(({ fileName, mimeType, base64Data }) => ({
+            fileName,
+            mimeType,
+            base64Data,
+          })),
         }),
       });
 
@@ -548,6 +566,7 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
         setShowSeparateDelivery(false);
         setBuyerPhone('');
         setBuyerNotes('');
+        setProductDetailsDraft(EMPTY_PRODUCT_DETAILS_DRAFT);
         if (json.whatsapp_error) {
           setWhatsappNotice(
             gates.paymentsMode !== 'live'
@@ -1554,6 +1573,12 @@ export function VendorPortalClient({ initialGates }: VendorPortalClientProps) {
                         </p>
                       </div>
                     )}
+
+                    {/* Progressive Disclosure: Optional Product Description, Specs & Photos */}
+                    <ProductDetailsBuilder
+                      value={productDetailsDraft}
+                      onChange={setProductDetailsDraft}
+                    />
 
                     {/* Dispatch Window */}
                     <div className="space-y-2">
