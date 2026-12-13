@@ -168,7 +168,7 @@ CREATE INDEX IF NOT EXISTS idx_support_ticket_messages_ticket_created
 CREATE OR REPLACE FUNCTION public.trg_support_tickets_guard_and_timestamps()
 RETURNS trigger
 LANGUAGE plpgsql
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 BEGIN
   IF NEW.id IS DISTINCT FROM OLD.id
@@ -183,10 +183,10 @@ BEGIN
     RAISE EXCEPTION 'Immutable support_tickets identity fields cannot be modified after creation';
   END IF;
 
-  NEW.updated_at := now();
+  NEW.updated_at := pg_catalog.now();
 
   IF NEW.status IN ('RESOLVED', 'CLOSED') THEN
-    NEW.resolved_at := COALESCE(OLD.resolved_at, now());
+    NEW.resolved_at := COALESCE(OLD.resolved_at, pg_catalog.now());
   ELSE
     NEW.resolved_at := NULL;
   END IF;
@@ -228,11 +228,11 @@ RETURNS TABLE (
 )
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public, pg_catalog
+SET search_path = pg_catalog, public, pg_temp
 AS $$
 DECLARE
-  v_clean_contact_hash text := btrim(p_requester_contact_hash);
-  v_clean_idem text := NULLIF(btrim(COALESCE(p_idempotency_key, '')), '');
+  v_clean_contact_hash text := pg_catalog.btrim(p_requester_contact_hash);
+  v_clean_idem text := NULLIF(pg_catalog.btrim(COALESCE(p_idempotency_key, '')), '');
   v_ticket public.support_tickets%ROWTYPE;
 BEGIN
   INSERT INTO public.support_tickets (
@@ -249,15 +249,15 @@ BEGIN
     priority
   )
   VALUES (
-    btrim(p_ticket_ref),
+    pg_catalog.btrim(p_ticket_ref),
     v_clean_idem,
     p_requester_role,
     p_requester_user_id,
     v_clean_contact_hash,
-    btrim(p_requester_contact_masked),
+    pg_catalog.btrim(p_requester_contact_masked),
     p_transaction_id,
     p_category,
-    btrim(p_subject),
+    pg_catalog.btrim(p_subject),
     'OPEN',
     'NORMAL'
   )
@@ -292,8 +292,8 @@ BEGIN
     v_ticket.id,
     p_requester_role,
     p_requester_user_id,
-    btrim(p_sender_label),
-    btrim(p_body),
+    pg_catalog.btrim(p_sender_label),
+    pg_catalog.btrim(p_body),
     p_attachment_storage_path,
     p_attachment_filename,
     p_attachment_mime_type,
