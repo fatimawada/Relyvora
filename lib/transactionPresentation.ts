@@ -8,11 +8,11 @@
  *   1. SETTLEMENT_FAILURE (failed/reversed payout or refund leg)
  *   2. DISPUTED (pauses settlement; preserves coexisting excess-payment refund visibility)
  *   3. REFUND_PENDING / REFUNDED
- *   4. SECURITY_REVIEW (distinct from ordinary COOLING_HOLD; never promises a scheduled payout time)
- *   5. COOLING_HOLD
- *   6. DELIVERY_CONFIRMED
- *   7. SETTLEMENT_PROCESSING (including split resolutions until ALL transfer legs are confirmed)
- *   8. PARTIALLY_RESOLVED / SELLER_PAID
+ *   4. SETTLEMENT_PROCESSING (including split resolutions until ALL transfer legs are confirmed)
+ *   5. PARTIALLY_RESOLVED / SELLER_PAID (historical code_verified_at / review_hold NEVER overrides later settlement)
+ *   6. SECURITY_REVIEW (distinct from ordinary COOLING_HOLD; never promises a scheduled payout time)
+ *   7. COOLING_HOLD
+ *   8. DELIVERY_CONFIRMED
  *   9. CANCELLED / PAYMENT_EXPIRED (non-terminal when amount_paid > 0 until funds are reconciled)
  *  10. PARTIAL_PAYMENT / AWAITING_PAYMENT
  *  11. DISPATCHED
@@ -215,86 +215,7 @@ export function resolveOrderPresentation(
     };
   }
 
-  // 5. Security review hold (explicitly distinct from ordinary COOLING_HOLD — NEVER promises a scheduled payout time)
-  if (tx.review_hold || tx.order_blocked) {
-    return {
-      stateKey: 'SECURITY_REVIEW',
-      displayStage: 'COOLING_OR_SECURITY_REVIEW',
-      statusLabel: 'Security Review Hold',
-      tone: 'amber',
-      primaryHeading: 'Security review hold active',
-      primaryMessage:
-        'Our risk desk is reviewing this order before any payout can proceed. Funds remain protected and no payout time is scheduled until the review concludes.',
-      nextStepHint: 'Contact support if you have additional information to assist the review.',
-      hasExcessPayment: hasExcess,
-      hasUnreconciledFunds: false,
-      showReleaseCodeCard: false,
-      showDispatchForm: false,
-      showSellerReleaseForm: false,
-      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
-      showDisputeActions: false,
-      showPostSettlementSupportNote: false,
-      showDeadlinesGrid: true,
-      showPaymentLinkExpiry: false,
-    };
-  }
-
-  // 6. Ordinary cooling hold (distinct from SECURITY_REVIEW)
-  if (derived.stage === 'COOLING_OR_SECURITY_REVIEW') {
-    return {
-      stateKey: 'COOLING_HOLD',
-      displayStage: derived.stage,
-      statusLabel: 'Delivery Confirmed — Cooling Hold',
-      tone: 'indigo',
-      primaryHeading: 'Delivery confirmed — cooling hold active',
-      primaryMessage:
-        role === 'VENDOR'
-          ? 'The buyer release code is verified. Settlement will proceed automatically after the standard cooling hold finishes.'
-          : 'Your delivery release code has been verified. A standard cooling hold is active before final bank settlement.',
-      nextStepHint:
-        role === 'BUYER'
-          ? 'If there is an urgent issue before payout starts, you can still open a formal dispute.'
-          : 'No immediate action is required.',
-      hasExcessPayment: hasExcess,
-      hasUnreconciledFunds: false,
-      showReleaseCodeCard: false,
-      showDispatchForm: false,
-      showSellerReleaseForm: false,
-      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
-      showDisputeActions: role === 'BUYER',
-      showPostSettlementSupportNote: false,
-      showDeadlinesGrid: true,
-      showPaymentLinkExpiry: false,
-    };
-  }
-
-  // 7. Delivery confirmed (cooling elapsed, awaiting settle execution)
-  if (derived.stage === 'DELIVERY_CONFIRMED') {
-    return {
-      stateKey: 'DELIVERY_CONFIRMED',
-      displayStage: derived.stage,
-      statusLabel: derived.label,
-      tone: derived.tone,
-      primaryHeading: 'Delivery confirmed — ready for settlement',
-      primaryMessage:
-        role === 'VENDOR'
-          ? 'The cooling hold has elapsed and your verified bank settlement is ready to complete.'
-          : 'Delivery has been confirmed and settlement to the seller is being prepared.',
-      nextStepHint: role === 'VENDOR' ? 'Complete settlement or check back shortly.' : 'No action is required from you.',
-      hasExcessPayment: hasExcess,
-      hasUnreconciledFunds: false,
-      showReleaseCodeCard: false,
-      showDispatchForm: false,
-      showSellerReleaseForm: false,
-      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
-      showDisputeActions: false,
-      showPostSettlementSupportNote: false,
-      showDeadlinesGrid: false,
-      showPaymentLinkExpiry: false,
-    };
-  }
-
-  // 8. Settlement processing (including ambiguous/pending transfers OR split resolutions where ANY transfer leg is still unconfirmed)
+  // 5. Settlement processing (checked BEFORE historical delivery confirmation/cooling/review holds so a later settlement state is never overridden)
   const splitHasUnconfirmedLeg =
     isSplitResolution && (payoutLegPendingOrAmbiguous || refundLegPendingOrAmbiguous || !tx.released_at);
 
@@ -333,7 +254,7 @@ export function resolveOrderPresentation(
     };
   }
 
-  // 9 & 10. Seller paid / Partially resolved (ONLY when all required legs are confirmed)
+  // 6 & 7. Seller paid / Partially resolved (ONLY when all required transfer legs are independently confirmed — never overridden by historical code_verified_at or review_hold)
   if (derived.stage === 'SELLER_PAID') {
     if (isSplitResolution) {
       return {
@@ -382,6 +303,85 @@ export function resolveOrderPresentation(
       showRefundDestinationPanel: false,
       showDisputeActions: false,
       showPostSettlementSupportNote: true,
+      showDeadlinesGrid: false,
+      showPaymentLinkExpiry: false,
+    };
+  }
+
+  // 8. Security review hold (explicitly distinct from ordinary COOLING_HOLD — NEVER promises a scheduled payout time)
+  if (tx.review_hold || tx.order_blocked) {
+    return {
+      stateKey: 'SECURITY_REVIEW',
+      displayStage: 'COOLING_OR_SECURITY_REVIEW',
+      statusLabel: 'Security Review Hold',
+      tone: 'amber',
+      primaryHeading: 'Security review hold active',
+      primaryMessage:
+        'Our risk desk is reviewing this order before any payout can proceed. Funds remain protected and no payout time is scheduled until the review concludes.',
+      nextStepHint: 'Contact support if you have additional information to assist the review.',
+      hasExcessPayment: hasExcess,
+      hasUnreconciledFunds: false,
+      showReleaseCodeCard: false,
+      showDispatchForm: false,
+      showSellerReleaseForm: false,
+      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
+      showDisputeActions: false,
+      showPostSettlementSupportNote: false,
+      showDeadlinesGrid: true,
+      showPaymentLinkExpiry: false,
+    };
+  }
+
+  // 9. Ordinary cooling hold (distinct from SECURITY_REVIEW)
+  if (derived.stage === 'COOLING_OR_SECURITY_REVIEW') {
+    return {
+      stateKey: 'COOLING_HOLD',
+      displayStage: derived.stage,
+      statusLabel: 'Delivery Confirmed — Cooling Hold',
+      tone: 'indigo',
+      primaryHeading: 'Delivery confirmed — cooling hold active',
+      primaryMessage:
+        role === 'VENDOR'
+          ? 'The buyer release code is verified. Settlement will proceed automatically after the standard cooling hold finishes.'
+          : 'Your delivery release code has been verified. A standard cooling hold is active before final bank settlement.',
+      nextStepHint:
+        role === 'BUYER'
+          ? 'If there is an urgent issue before payout starts, you can still open a formal dispute.'
+          : 'No immediate action is required.',
+      hasExcessPayment: hasExcess,
+      hasUnreconciledFunds: false,
+      showReleaseCodeCard: false,
+      showDispatchForm: false,
+      showSellerReleaseForm: false,
+      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
+      showDisputeActions: role === 'BUYER',
+      showPostSettlementSupportNote: false,
+      showDeadlinesGrid: true,
+      showPaymentLinkExpiry: false,
+    };
+  }
+
+  // 10. Delivery confirmed (cooling elapsed, awaiting settle execution)
+  if (derived.stage === 'DELIVERY_CONFIRMED') {
+    return {
+      stateKey: 'DELIVERY_CONFIRMED',
+      displayStage: derived.stage,
+      statusLabel: derived.label,
+      tone: derived.tone,
+      primaryHeading: 'Delivery confirmed — ready for settlement',
+      primaryMessage:
+        role === 'VENDOR'
+          ? 'The cooling hold has elapsed and your verified bank settlement is ready to complete.'
+          : 'Delivery has been confirmed and settlement to the seller is being prepared.',
+      nextStepHint: role === 'VENDOR' ? 'Complete settlement or check back shortly.' : 'No action is required from you.',
+      hasExcessPayment: hasExcess,
+      hasUnreconciledFunds: false,
+      showReleaseCodeCard: false,
+      showDispatchForm: false,
+      showSellerReleaseForm: false,
+      showRefundDestinationPanel: role === 'BUYER' && hasExcess,
+      showDisputeActions: false,
+      showPostSettlementSupportNote: false,
       showDeadlinesGrid: false,
       showPaymentLinkExpiry: false,
     };
@@ -479,7 +479,8 @@ export function resolveOrderPresentation(
       showReleaseCodeCard: false,
       showDispatchForm: false,
       showSellerReleaseForm: false,
-      showRefundDestinationPanel: role === 'BUYER' && amountPaid > 0,
+      // Do not show refund bank form during active partial payment; buyer is expected to finish paying or wait for expiry/cancellation
+      showRefundDestinationPanel: false,
       showDisputeActions: false,
       showPostSettlementSupportNote: false,
       showDeadlinesGrid: false,

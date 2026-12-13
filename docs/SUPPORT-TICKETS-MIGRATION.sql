@@ -1,26 +1,29 @@
 -- ============================================================================
--- RELYVORA — HARDENED PERSISTENT SUPPORT TICKET MIGRATION (STAGING ONLY)
+-- RELYVORA — FINAL CONSOLIDATED SUPPORT TICKET MIGRATION (STAGING ONLY)
 -- Target Staging Supabase Project: bepvqjqjybhhpsfbblqk
 --
--- Security, Integrity & Retention Design:
+-- Security, Concurrency, Integrity & Retention Design:
 -- 1. Wrapped in an explicit PostgreSQL transaction (BEGIN ... COMMIT).
 -- 2. Strictly separated from financial escrow state: support tables NEVER
 --    mutate public.transactions, ledger entries, or settlement/refund state.
 -- 3. FORCE ROW LEVEL SECURITY enabled on both tables; zero privileges to
 --    PUBLIC, anon, or authenticated.
--- 4. Least-privilege grants to service_role (SELECT, INSERT, UPDATE on
---    support_tickets; append-only SELECT, INSERT on support_ticket_messages;
---    EXECUTE on rpc_create_support_ticket). Zero DELETE/TRUNCATE grants.
--- 5. Identity-field immutability trigger prevents application/service_role
---    mutations to ownership, requester_role, transaction_id, or ticket_ref,
---    and enforces updated_at / resolved_at consistency. Note: triggers and
---    grants harden application access and do NOT claim absolute immutability
---    against privileged PostgreSQL superusers or table owners.
--- 6. Atomic ticket + initial message creation via rpc_create_support_ticket
---    with idempotency_key deduplication.
--- 7. ON DELETE RESTRICT on support_ticket_messages (no silent cascade deletes).
---    Controlled retention/purging uses retention_delete_after and an audited
---    owner-level retention procedure.
+-- 4. Exclusive atomic ticket creation: service_role has SELECT, UPDATE on
+--    support_tickets (NO direct INSERT, DELETE, or TRUNCATE), append-only
+--    SELECT, INSERT on support_ticket_messages, and EXECUTE on
+--    rpc_create_support_ticket (SECURITY DEFINER, locked search_path).
+-- 5. Requester-scoped, concurrency-safe idempotency:
+--    UNIQUE (requester_contact_hash, idempotency_key) with ON CONFLICT DO NOTHING
+--    inside rpc_create_support_ticket so concurrent retries never race or leak
+--    across requesters.
+-- 6. Consistent FK + immutability trigger:
+--    Both transaction_id (to public.transactions) and ticket_id (to
+--    public.support_tickets) use ON DELETE RESTRICT so FK actions never
+--    conflict with the identity-immutability trigger or silently wipe audit rows.
+-- 7. Identity-field immutability trigger protects application/service_role
+--    mutations and maintains updated_at / resolved_at consistency. Note:
+--    triggers and grants harden application access and do NOT claim absolute
+--    immutability against privileged PostgreSQL superusers or table owners.
 -- 8. Supabase service_role bypasses RLS; server-side Next.js API routes
 --    independently enforce buyer, seller, and AAL2 admin authorization.
 -- ============================================================================
@@ -31,7 +34,7 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   ticket_ref text NOT NULL UNIQUE
     CHECK (ticket_ref ~ '^SUP-[0-9]{8}-[0-9A-F]{4,8}$'),
-  idempotency_key text NULL UNIQUE
+  idempotency_key text NULL
     CHECK (idempotency_key IS NULL OR char_length(btrim(idempotency_key)) BETWEEN 8 AND 128),
   requester_role text NOT NULL
     CHECK (requester_role IN ('BUYER', 'SELLER')),
@@ -40,7 +43,7 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
     CHECK (char_length(btrim(requester_contact_hash)) BETWEEN 16 AND 128),
   requester_contact_masked text NOT NULL
     CHECK (char_length(btrim(requester_contact_masked)) BETWEEN 3 AND 160),
-  transaction_id uuid NULL REFERENCES public.transactions(id) ON DELETE SET NULL,
+  transaction_id uuid NULL REFERENCES public.transactions(id) ON DELETE RESTRICT,
   category text NOT NULL CHECK (
     category IN (
       'PAYMENT_HELP',
@@ -62,6 +65,7 @@ CREATE TABLE IF NOT EXISTS public.support_tickets (
   updated_at timestamptz NOT NULL DEFAULT now(),
   resolved_at timestamptz NULL,
   retention_delete_after timestamptz NULL,
+  CONSTRAINT uq_support_tickets_requester_idempotency UNIQUE (requester_contact_hash, idempotency_key),
   CONSTRAINT chk_support_tickets_resolved_at_consistency CHECK (
     (status IN ('RESOLVED', 'CLOSED') AND resolved_at IS NOT NULL)
     OR (status NOT IN ('RESOLVED', 'CLOSED') AND resolved_at IS NULL)
@@ -197,7 +201,7 @@ CREATE TRIGGER trg_support_tickets_guard
   FOR EACH ROW
   EXECUTE FUNCTION public.trg_support_tickets_guard_and_timestamps();
 
--- Atomic RPC: create support ticket + initial message in one transaction with idempotency_key protection
+-- Exclusive, Concurrency-Safe Atomic RPC: create ticket + initial message in one transaction
 CREATE OR REPLACE FUNCTION public.rpc_create_support_ticket(
   p_ticket_ref text,
   p_idempotency_key text,
@@ -227,21 +231,10 @@ SECURITY DEFINER
 SET search_path = public, pg_catalog
 AS $$
 DECLARE
-  v_existing public.support_tickets%ROWTYPE;
+  v_clean_contact_hash text := btrim(p_requester_contact_hash);
+  v_clean_idem text := NULLIF(btrim(COALESCE(p_idempotency_key, '')), '');
   v_ticket public.support_tickets%ROWTYPE;
 BEGIN
-  IF p_idempotency_key IS NOT NULL AND char_length(btrim(p_idempotency_key)) > 0 THEN
-    SELECT * INTO v_existing
-    FROM public.support_tickets t
-    WHERE t.idempotency_key = btrim(p_idempotency_key)
-    LIMIT 1;
-
-    IF FOUND THEN
-      RETURN QUERY SELECT v_existing.id, v_existing.ticket_ref, v_existing.status, v_existing.created_at, true;
-      RETURN;
-    END IF;
-  END IF;
-
   INSERT INTO public.support_tickets (
     ticket_ref,
     idempotency_key,
@@ -257,10 +250,10 @@ BEGIN
   )
   VALUES (
     btrim(p_ticket_ref),
-    NULLIF(btrim(COALESCE(p_idempotency_key, '')), ''),
+    v_clean_idem,
     p_requester_role,
     p_requester_user_id,
-    btrim(p_requester_contact_hash),
+    v_clean_contact_hash,
     btrim(p_requester_contact_masked),
     p_transaction_id,
     p_category,
@@ -268,7 +261,21 @@ BEGIN
     'OPEN',
     'NORMAL'
   )
+  ON CONFLICT (requester_contact_hash, idempotency_key) DO NOTHING
   RETURNING * INTO v_ticket;
+
+  IF NOT FOUND AND v_clean_idem IS NOT NULL THEN
+    SELECT * INTO v_ticket
+    FROM public.support_tickets t
+    WHERE t.requester_contact_hash = v_clean_contact_hash
+      AND t.idempotency_key = v_clean_idem
+    LIMIT 1;
+
+    IF FOUND THEN
+      RETURN QUERY SELECT v_ticket.id, v_ticket.ticket_ref, v_ticket.status, v_ticket.created_at, true;
+      RETURN;
+    END IF;
+  END IF;
 
   INSERT INTO public.support_ticket_messages (
     ticket_id,
@@ -304,11 +311,11 @@ ALTER TABLE public.support_tickets FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.support_ticket_messages ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.support_ticket_messages FORCE ROW LEVEL SECURITY;
 
--- Least-privilege grants (tables & functions)
+-- Least-privilege grants: force ALL ticket creation exclusively through rpc_create_support_ticket
 REVOKE ALL ON TABLE public.support_tickets FROM PUBLIC, anon, authenticated, service_role;
 REVOKE ALL ON TABLE public.support_ticket_messages FROM PUBLIC, anon, authenticated, service_role;
 
-GRANT SELECT, INSERT, UPDATE ON TABLE public.support_tickets TO service_role;
+GRANT SELECT, UPDATE ON TABLE public.support_tickets TO service_role;
 GRANT SELECT, INSERT ON TABLE public.support_ticket_messages TO service_role;
 
 REVOKE ALL ON FUNCTION public.trg_support_tickets_guard_and_timestamps() FROM PUBLIC, anon, authenticated, service_role;

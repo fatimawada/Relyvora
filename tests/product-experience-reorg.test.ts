@@ -89,7 +89,8 @@ async function runTests() {
       assert.equal(row.anon_sel, false, `anon denied on ${row.table_name}`);
       assert.equal(row.auth_sel, false, `authenticated denied on ${row.table_name}`);
       assert.equal(row.sr_sel, true);
-      assert.equal(row.sr_ins, true);
+      // support_tickets creation is exclusively via rpc_create_support_ticket (no direct INSERT on support_tickets)
+      assert.equal(row.sr_ins, row.table_name === 'support_ticket_messages');
       assert.equal(row.sr_upd, row.table_name === 'support_tickets');
       assert.equal(row.sr_del, false, `no DELETE on ${row.table_name}`);
       assert.equal(row.sr_trunc, false, `no TRUNCATE on ${row.table_name}`);
@@ -239,6 +240,7 @@ async function runTests() {
 
   await test('Refund destination panel is NOT shown for ordinary DISPUTED orders; shown ONLY when actual refund destination is required', () => {
     assert.equal(resolveOrderPresentation({ status: 'FUNDS_LOCKED', excess_amount: 0 }, 'BUYER').showRefundDestinationPanel, false);
+    assert.equal(resolveOrderPresentation({ status: 'PARTIALLY_FUNDED', amount_paid: 5000, excess_amount: 0 }, 'BUYER').showRefundDestinationPanel, false);
     assert.equal(resolveOrderPresentation({ status: 'DISPATCHED', excess_amount: 0 }, 'BUYER').showRefundDestinationPanel, false);
     assert.equal(resolveOrderPresentation({ status: 'DISPUTED', excess_amount: 0 }, 'BUYER').showRefundDestinationPanel, false);
     assert.equal(resolveOrderPresentation({ status: 'RELEASED', excess_amount: 0 }, 'BUYER').showRefundDestinationPanel, false);
@@ -279,6 +281,18 @@ async function runTests() {
       'BUYER'
     );
     assert.equal(pendingSplit.stateKey, 'SETTLEMENT_PROCESSING', 'Split must stay processing while refund leg is pending');
+
+    // Historical code_verified_at / review_hold must NEVER override a later confirmed settlement
+    const settledAfterReview = resolveOrderPresentation(
+      {
+        status: 'RELEASED',
+        code_verified_at: new Date(Date.now() - 86400000).toISOString(),
+        review_hold: true,
+        released_at: new Date().toISOString(),
+      },
+      'VENDOR'
+    );
+    assert.equal(settledAfterReview.stateKey, 'SELLER_PAID', 'Confirmed settlement must take precedence over historical review_hold/code_verified_at');
   });
 
   console.log('\n=== 3. Unconditional Buyer-Only Auth & Support Attachment Security ===');

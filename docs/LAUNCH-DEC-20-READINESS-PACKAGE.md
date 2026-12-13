@@ -1,85 +1,75 @@
-# RELYVORA NIGERIA — DECEMBER 20, 2026 LAUNCH READINESS & PRODUCTION RELEASE PACKAGE
+# RELYVORA NIGERIA — AUTHORITATIVE DEC 20, 2026 LAUNCH CHECKLIST & PRODUCTION RELEASE PACKAGE
 
-**Target Market Launch:** December 20, 2026  
-**Authoritative Staging Branch:** `release-candidate` (`https://staging.relyvora.com`, Supabase `bepvqjqjybhhpsfbblqk`)  
-**Production Branch (`main`):** Untouched until explicit Founder Go/No-Go approval (`eeb23a2` → Production `ng.relyvora.com`, Supabase `mxkoazidkhktqrnhrgyh`)
-
----
-
-## 1. Authoritative Launch Blocker Register
-
-### A. Launch-Blocking (Must Pass Before Real-Money Activation)
-| # | Blocker | Owner | Required Action |
-|---|---|---|---|
-| **B1** | **Staging & Production SQL Migration (`SUPPORT-TICKETS-MIGRATION.sql`)** | Founder (SQL Editor) | Execute reviewed transactional [SUPPORT-TICKETS-MIGRATION.sql](./SUPPORT-TICKETS-MIGRATION.sql) on Staging (`bepvqjqjybhhpsfbblqk`) first, verify live E2E support tickets + Admin Inbox, then include in Production cutover. |
-| **B2** | **Anchor Live Credentials & Written Safeguarding/Settlement Sign-off** | Founder + Anchor | Obtain live Anchor API keys (`ANCHOR_SECRET_KEY`, `ANCHOR_WEBHOOK_SECRET`, live FBO & revenue account IDs) and written confirmation of individual BVN KYC, dedicated virtual collection accounts, settlement/refund flows, and fees/limits. |
-| **B3** | **Meta WhatsApp Business Verification & Approved Templates** | Founder + Meta | Complete Meta Business Verification and obtain approval for all required utility/authentication WhatsApp templates (buyer OTP verification, private delivery release code, order funded/dispatched/cooling/dispute alerts). |
-| **B4** | **Section 7 Financial & Admin AAL2 Dispute Resolution E2E on Staging** | Engineering + Founder Admin AAL2 | Complete live Staging tests for: (1) normal scheduled `/api/cron/settle-cooling` cooling hold completion, (2) Admin AAL2 + step-up Full Buyer Refund, Partial Split Settlement, and Seller-Favour Dispute Resolution + ledger reconciliation, (3) failed/ambiguous refund transfer & concurrent dispute vs. settlement race. |
-| **B5** | **Legal Policy Review & Founder Sign-off** | Founder + Legal Counsel | Review and approve final Terms, Privacy Policy, Dispute Policy, and Prohibited Items Policy alignment (Section 3 below) before publishing any legal updates. |
-
-### B. Important (Target Before Dec 17 Feature Freeze, Non-Blocking for Waitlist/Pre-Launch)
-| # | Item | Status | Action |
-|---|---|---|---|
-| **I1** | **Live AI Provider API Key (`GEMINI_API_KEY` or `OPENAI_API_KEY`)** | Built & verified with grounded KB fallback | Add `GEMINI_API_KEY` (recommended: `gemini-2.5-flash`) + `RELYVORA_AI_MONTHLY_TOKEN_BUDGET` to Vercel Staging & Production env vars to enable live LLM synthesis (grounded knowledge fallback already operates cleanly without it). |
-| **I2** | **Supabase Pro Plan & Automated PITR / Storage Backup** | Staging API backup relocated & verified | Confirm Production Supabase plan supports daily backups/PITR + separate scheduled backup of private `relyvora-evidence` Storage bucket. |
-
-### C. Deferred Post-Launch (Explicitly Outside Dec 20 Scope)
-- Native iOS / Android apps; Corporate/CAC seller onboarding; International expansion; Autonomous AI financial actions; Broad visual redesigns; Non-essential analytics dashboards.
+**Company:** Relyvora Technologies Limited (`RC 9982218`)  
+**Target Market Entry:** December 20, 2026  
+**Staging Branch:** `release-candidate` (`https://staging.relyvora.com`, Supabase `bepvqjqjybhhpsfbblqk`)  
+**Production Branch (`main`):** Protected & untouched (`eeb23a2` → `ng.relyvora.com`, Supabase `mxkoazidkhktqrnhrgyh`)
 
 ---
 
-## 2. External Provider Readiness Assessment (Anchor & Meta)
+## 1. One Authoritative Launch Checklist (6 Standard Classifications)
 
-### Anchor (Payments, KYC & Settlement)
-| Area | Current Staging Status | Production Requirement & Exact Founder Action |
-|---|---|---|
-| **Credentials** | Sandbox key configured (`ANCHOR_SECRET_KEY`); 37 Nigerian states + FCT mapped and verified | Obtain live `ANCHOR_SECRET_KEY`, `ANCHOR_WEBHOOK_SECRET`, `ANCHOR_FBO_ACCOUNT_ID`, `ANCHOR_REVENUE_ACCOUNT_ID` from Anchor live dashboard. |
-| **Individual BVN KYC** | Implemented & verified in sandbox (`INDIVIDUAL` only, DOB/gender/address/state/BVN + NIP bank name match) | Confirm Anchor live individual KYC tier limits and written approval for live BVN verification + settlement account name enquiry. |
-| **Collection & Safeguarding** | Virtual NUBAN collection account per order + immutable `transaction_ledger` | Confirm written safeguarding/FBO account structure and webhook delivery SLA for incoming bank transfers (`payment.settled` / deposit webhooks). |
-| **Settlement & Refunds** | Two-phase payout + fee transfer legs, cooling hold, and refund destination verification implemented | Confirm live NIP outbound transfer limits, per-transfer fees, originating-account refund support, and reconciliation procedure for `AMBIGUOUS` / `REVERSED` transfers. |
+### Completed and Verified (on Staging `release-candidate`)
+- [x] **Authentication & Account Security:** 15-character password policy, 6-digit email OTP (600s expiry), 4 branded Resend templates, TOTP MFA + AAL2 enforcement, action-bound step-up verification, cookie + Bearer session revocation, Cloudflare Turnstile Managed mode.
+- [x] **Individual Seller BVN Onboarding:** Individual-only onboarding (`INDIVIDUAL`), verified 37-state Anchor mapping (`GET /api/v1/countries/NG/states`), NIP bank name enquiry & counterparty creation (incl. OPay `100004`, PalmPay `100033`), customer-friendly error handling.
+- [x] **17-State Role-Based Progressive Disclosure & Auth Separation:** Authoritative [lib/transactionPresentation.ts](../lib/transactionPresentation.ts) (separates `COOLING_HOLD` vs. `SECURITY_REVIEW`, never overrides later settlement with historical delivery confirmation, hides refund destination form during ordinary tracking, active partial payment, and ordinary disputes), role-differentiated Buyer vs. Seller financial summaries, unconditional `{ scope: 'buyer' }` on strictly buyer-only routes, clean buyer header, unified 7-item `SellerWorkspaceShell`.
+- [x] **Enhanced Order Agreement & Product Photographs:** Progressive seller builder (description, condition, up to 10 key-value specs, up to 5 validated JPEG/PNG/WebP photos isolated under `product-photos/{txId}/`, served via `/api/escrow/[id]/product-photo` with zero path leakage), frozen inside `pricing_snapshot.order_agreement`, rendered in Buyer Checkout, Order Tracking, and Admin Dispute Review.
+- [x] **Guided Multi-Step Dispute Flow & Support UI:** 5-step `GuidedDisputeModal`, persistent Support Ticket Drawer (`BuyerSupportModal`), AAL2 Admin Support Inbox (`/admin/support`), private 60s signed-URL support attachment endpoint (`/api/support/tickets/[id]/attachment`), and `support@relyvora.com` fallback.
+- [x] **Relyvora AI Assistant (Advisory & Read-Only):** Provider-agnostic adapter (`lib/ai/provider.ts` supporting Gemini / OpenAI / Anthropic + grounded knowledge fallback), PII/credential redaction (`lib/ai/guardrails.ts`), prompt-injection & financial-action refusal, distributed rate limits & monthly token budget, authorized read-only context, and preview-before-submit human escalation integrated into Seller Dashboard/Help, Order Tracking, and Support.
+- [x] **Communication & Financial Provider Architecture:** Provider-independent notification adapter (`lib/notifications.ts` supporting Meta WhatsApp + Termii transactional SMS contingency + Resend email) and [FINANCIAL-PROVIDER-ARCHITECTURE.md](./FINANCIAL-PROVIDER-ARCHITECTURE.md).
+- [x] **Relyvora Legal Centre:** `/legal` hub (`LegalDocumentShell.tsx`) organising all 7 required policy topics while preserving all existing public URLs (`/terms`, `/disputes`, `/privacy`, `/prohibited-items`) and approved contractual copy untouched.
+- [x] **Pre-Migration Staging Backups (Outside Repo):** Dec 10 API-level JSON snapshot (18 public tables, 22 SHA-256 checksums verified, 14 SQL schema/grant files) at `C:\Users\osina\Relyvora-Backups\staging-pre-support-migration-2026-12-10\` + actual binary backup of private `relyvora-evidence` storage objects with SHA-256 checksums at `C:\Users\osina\Relyvora-Backups\staging-storage-binaries-2026-12-13\`.
 
-### Meta WhatsApp Cloud API
-| Area | Current Staging Status | Production Requirement & Exact Founder Action |
-|---|---|---|
-| **Business Verification** | Sandbox restricted to `WHATSAPP_ALLOWED_RECIPIENTS` | Complete Meta Business Manager verification and attach live Nigerian sender number (`WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_WABA_ID`, permanent system-user `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_APP_SECRET`). |
-| **Approved Templates** | Defined in [WHATSAPP-TEMPLATES.md](./WHATSAPP-TEMPLATES.md) | Submit & confirm Meta approval for: (1) Buyer order access OTP, (2) Sensitive buyer action OTP (dispute / reissue / refund), (3) Private 6-digit delivery release code delivery, (4) Order funded / dispatched / cooling hold / dispute notifications. |
-| **No Silent Bypass** | Enforced server-side via `evaluateReleaseCodeWhatsappGateServer()` | Live real-money checkout remains gated until Meta templates and live Anchor credentials are active. |
+### Launch-Blocking (Must Complete Before Live Real-Money Activation)
+- [ ] **Execute Final Consolidated `docs/SUPPORT-TICKETS-MIGRATION.sql` on Staging (`bepvqjqjybhhpsfbblqk`)** — then run live E2E support ticket creation, idempotency, attachment signed-URL, cross-role isolation, and Admin AAL2 Inbox verification.
+- [ ] **Complete Remaining Section 15 Staging Financial Verification (Admin AAL2 + Scheduled Cron):** Genuine wall-clock cooling hold via `/api/cron/settle-cooling`, Admin AAL2 + step-up Full Buyer Refund, Partial Split Settlement (multi-leg confirmation), Seller-Favour Resolution, Failed/Ambiguous Refund Reconciliation, Concurrent Dispute vs. Settlement race, and full ledger reconciliation.
+- [ ] **Approved Financial Infrastructure & Live Credentials** (Anchor or approved alternative: VFD / Maplerad / Rubies MFB / Safe Haven MFB — written safeguarding/FBO architecture confirmation; never route customer funds through an ordinary company revenue account).
+- [ ] **Approved Messaging Channel for Buyer Verification & Release Codes** (Meta WhatsApp Business Verification + approved templates, OR founder-approved Termii transactional SMS DND sender registration as contingency).
+- [ ] **Legal Counsel & Founder Sign-Off on Final Launch Policies** (individual sellers, BVN KYC, 3% / ₦500 min fee, support retention, Relyvora AI redaction, actual confirmed banking custody wording).
+
+### Awaiting Founder Action (Consolidated Below)
+- See **Section 2 — One Consolidated Founder Action List** below.
+
+### Awaiting External Provider
+- **Anchor / Alternative MFB Partner:** Live API credentials, FBO safeguarding sign-off, NIP limits/fees, reversal webhook SLA.
+- **Meta WhatsApp Cloud API:** Business verification & template approvals (buyer OTP, private delivery release code, transaction alerts).
+- **Termii (Optional Contingency SMS):** Account KYC, Nigerian DND Sender ID registration, and API key if used alongside/ahead of Meta approval.
+
+### Deferred Until After Launch (Explicitly Outside Dec 20 Scope)
+- Native iOS/Android apps; Corporate/CAC seller onboarding; International expansion; Automotive/real estate/construction escrow; Milestone payments; Automatic release solely on delivery timeouts; Higher transaction limits; Tiered pricing changes; Advanced/autonomous AI agents or AI adjudication; Inventory management/storefront; Additional major redesigns.
 
 ---
 
-## 3. Legal & Compliance Policy Alignment Checklist (For Founder & Legal Counsel Review)
+## 2. One Consolidated Founder Action List
 
-> **Rule:** Do NOT silently publish or amend legal policies. Present to qualified Nigerian legal counsel and founder for explicit sign-off.
-
-- [ ] **Individual Sellers Only:** Terms & onboarding copy clearly state Relyvora Nigeria launches for individual sellers (18+); registered company/CAC onboarding is not yet available.
-- [ ] **BVN Identity Verification:** Privacy Policy accurately states BVN and legal identity data are transmitted directly to our regulated KYC/banking infrastructure provider for identity & bank-name verification and are **not** stored in Relyvora's application database.
-- [ ] **Protection Fee Structure:** Terms & Pricing explicitly state the **buyer-paid 3% protection fee with a ₦500 minimum**; sellers receive 100% of their agreed order amount upon confirmed delivery.
-- [ ] **Deadlines & Cooling Holds:** Terms clearly distinguish: (a) payment link expiry (applies only before payment), (b) dispatch deadlines (3 calendar days same-city / 7 calendar days interstate), (c) agreed delivery target, (d) release-code expiry (never auto-releases funds), (e) standard cooling hold vs. exceptional security review hold (no promised payout time during security review), and (f) 2 business days (Mon–Fri WAT) dispute response window.
-- [ ] **Refunds & Originating Account Preference:** Dispute & Refund Policy states originating payment account is preferred where supported, with verified alternative bank destination only when genuinely required (and clarifies WhatsApp OTP alone is not bank ownership proof).
-- [ ] **Support Tickets & Retention:** Privacy Policy covers persistent support tickets (`support_tickets`, `support_ticket_messages`), private attachment storage (`relyvora-evidence`), and controlled retention/deletion (`retention_delete_after`), and confirms general support tickets never freeze or release funds.
-- [ ] **Relyvora AI Data Handling:** Privacy Policy discloses that Relyvora AI is advisory and read-only, automatically redacts sensitive numbers/credentials (BVN, bank accounts, OTPs, release codes, emails, phones) prior to external AI processing, and never executes financial actions.
-- [ ] **Accurate Regulatory Disclosures:** Zero unverified claims of CBN licensing, deposit-taking status, or unconfirmed banking partnerships.
+| # | Exact Action Required | File / Dashboard / Provider | Why It Is Necessary | Blocks Launch? | How Completion Is Verified |
+|---|---|---|---| :---: |---|
+| **F1** | Execute final revised [SUPPORT-TICKETS-MIGRATION.sql](./SUPPORT-TICKETS-MIGRATION.sql) once in Staging SQL Editor | Staging Supabase (`bepvqjqjybhhpsfbblqk`) → SQL Editor | Activates transactional `support_tickets`, `support_ticket_messages`, `FORCE RLS`, and atomic `rpc_create_support_ticket` (requester-scoped idempotency + `ON DELETE RESTRICT`) | **Yes** | Live Staging E2E creates `SUP-...` ticket, verifies duplicate idempotency, private attachment 60s URL, cross-role `403`, and Admin AAL2 reply |
+| **F2** | Complete Admin AAL2 MFA sign-in on Staging so we can run live Admin Dispute Resolution E2E (Full Refund, Split, Seller-Favour) | `https://staging.relyvora.com/admin/security` & `/admin/disputes` | Verifies real AAL2 + step-up dispute adjudication & multi-leg ledger reconciliation without bypassing admin security | **Yes** | All 3 resolution outcomes & `transaction_ledger` balances verified on independent sandbox orders |
+| **F3** | Confirm approved live banking/safeguarding provider & supply live credentials | Anchor (or VFD / Maplerad / Rubies MFB / Safe Haven MFB) + Vercel Production Env | Mandatory compliance & technical gate before enabling real-money transfers (`NEXT_PUBLIC_PAYMENTS_MODE=live`) | **Yes** | Written FBO safeguarding confirmation + live credential smoke test |
+| **F4** | Complete Meta Business Verification + WhatsApp templates — OR approve & fund Termii transactional SMS (`TERMII_API_KEY`, `TERMII_SENDER_ID`, `TERMII_SMS_ENABLED=true`) | Meta Business Manager / Termii Dashboard | Required for live out-of-band buyer verification OTP and private 6-digit delivery release code delivery | **Yes** | Real-phone delivery test confirms masked logs & verified code receipt |
+| **F5** | Review & approve Legal Centre policy alignment with qualified legal counsel | `/legal`, `/terms`, `/disputes`, `/privacy`, `/prohibited-items` | Ensures contracts accurately match final approved banking custody, BVN KYC, 3%/₦500 fee, retention, and Relyvora AI privacy | **Yes** | Signed-off policy version recorded in `AUTHORITATIVE_POLICY_VERSIONS` |
+| **F6** | Add `GEMINI_API_KEY` (or `OPENAI_API_KEY`) to Vercel Staging & Production env vars | Vercel Project → Environment Variables | Upgrades Relyvora AI from grounded knowledge fallback to live Gemini 2.5 Flash synthesis (with server-side PII redaction & monthly token cap) | No (fallback works) | `POST /api/ai/assistant` returns `provider: "gemini"` and passes PII/guardrail checks |
+| **F7** | Confirm Supabase Pro + Vercel Pro subscriptions & take Production native PostgreSQL backup before cutover | Supabase Dashboard (`mxkoazidkhktqrnhrgyh`) & Vercel | Ensures daily automated DB backups/PITR, commercial hosting SLA, and full recovery coverage beyond API snapshots | **Yes** | Supabase daily backup enabled & verified before `main` promotion |
 
 ---
 
-## 4. Complete Production Release & Cutover Package
+## 3. Essential Launch Infrastructure Cost Estimate (Monthly — Reference Only, Zero Subscriptions Activated)
 
-### A. Database Migration Order (Production `mxkoazidkhktqrnhrgyh`)
-1. Confirm full native PostgreSQL backup via Supabase Dashboard before any DDL.
-2. Verify base schema + `AUTH-SECURITY-UPGRADE-MIGRATION.sql` + `PHASE-G1.5-RLS-v3.sql` + `PHASE-G2.5-ADMIN-RPC-v2.sql` + `PRE-LAUNCH-REMEDIATION-MIGRATION.sql` are applied.
-3. Apply founder-approved [SUPPORT-TICKETS-MIGRATION.sql](./SUPPORT-TICKETS-MIGRATION.sql) (transactional `BEGIN...COMMIT`, `FORCE RLS`, least-privilege grants, atomic `rpc_create_support_ticket`).
+| Service | Recommended Launch Tier | Estimated Monthly Cost (USD) | Notes |
+|---|---|---:|---|
+| **Supabase (Production DB, Auth, Storage)** | Pro Plan (1 project) | **$25 / mo** | Includes daily automated PostgreSQL backups, 8 GB DB, 100 GB Storage, 100k MAUs; PITR add-on optional ($100/mo) as volume grows. |
+| **Vercel (Next.js Hosting + Cron)** | Pro Plan (1 seat) | **$20 / mo** | Commercial usage rights, production cron (`/api/cron/settle-cooling`, `/api/cron/reconcile`), edge security. |
+| **Resend (Transactional Auth Email)** | Free (3k/mo) or Pro (50k/mo) | **$0 – $20 / mo** | Already configured for 4 branded auth templates; upgrade to $20/mo when monthly volume exceeds 3,000 emails. |
+| **Relyvora AI (`gemini-2.5-flash`)** | Pay-as-you-go (2M token cap) | **$1 – $10 / mo** | Bounded by `RELYVORA_AI_MONTHLY_TOKEN_BUDGET=2000000` & `maxOutputTokens=450` (~$1–$3/mo at typical early launch volume). |
+| **Messaging (Meta WhatsApp / Termii SMS)** | Usage-based | **$10 – $40 / mo** | Nigerian transactional SMS via Termii DND (~₦4–₦6/SMS) or Meta WhatsApp utility/auth conversation fees. |
+| **Cloudflare Turnstile** | Free Tier | **$0 / mo** | Up to 1M managed challenges/month included. |
+| **Estimated Essential Launch Total** | | **~$56 – $115 / mo** | Excludes per-transaction banking/NIP transfer fees charged by Anchor or alternative MFB partner. |
 
-### B. Environment Variables Checklist (Vercel Production — Never Commit Secrets)
-- **Supabase:** `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `BUYER_SESSION_SECRET`, `RELEASE_CODE_PEPPER`
-- **Auth & Anti-Abuse:** `NEXT_PUBLIC_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `ADMIN_USER_IDS`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `ALERT_EMAIL`
-- **Payments & Messaging:** `NEXT_PUBLIC_PAYMENTS_MODE` (`sandbox` until Go-Live; `live` only after B1–B5 pass), `ANCHOR_SECRET_KEY`, `ANCHOR_WEBHOOK_SECRET`, `ANCHOR_FBO_ACCOUNT_ID`, `ANCHOR_REVENUE_ACCOUNT_ID`, `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_WABA_ID`, `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_APP_SECRET`, `WHATSAPP_WEBHOOK_VERIFY_TOKEN`, `WHATSAPP_PHONE_PEPPER`
-- **Relyvora AI (Server-Side Only):** `RELYVORA_AI_ENABLED=true`, `RELYVORA_AI_PROVIDER=gemini` (or `openai`/`anthropic`), `RELYVORA_AI_MODEL=gemini-2.5-flash`, `GEMINI_API_KEY` (server-side only), `RELYVORA_AI_MAX_OUTPUT_TOKENS=450`, `RELYVORA_AI_MONTHLY_TOKEN_BUDGET=2000000`
-- **Scheduled Jobs:** `CRON_SECRET` (secures `/api/cron/settle-cooling` & `/api/cron/reconcile`)
+---
 
-### C. Auth, Monitoring, Kill Switches & Rollback
-- **Supabase Auth (Production):** Minimum password length `15`, Email OTP length `6`, OTP expiry `600s`, Secure password change enabled, Secure email change enabled, Cloudflare Turnstile CAPTCHA enabled, all 4 branded Resend email templates configured.
-- **Incident Kill Switches:** `system_settings` switches (`checkout_enabled`, `payouts_enabled`, `vendor_allowlist_mode`) + `RELYVORA_AI_ENABLED=false` env kill switch.
-- **Backups:** Daily Supabase PostgreSQL backup + separate scheduled export of private `relyvora-evidence` Storage bucket + outside-repo Staging checkpoint verified at `C:\Users\osina\Relyvora-Backups\staging-pre-support-migration-2026-12-10\`.
-- **Rollback:** Instant Vercel deployment rollback to prior immutable release (`eeb23a2`), plus `checkout_enabled=false` / `payouts_enabled=false` kill switches if an incident occurs mid-cutover.
-- **Safe-Mode Fallback (If Anchor or Meta Not Ready by Dec 20):** Keep `NEXT_PUBLIC_PAYMENTS_MODE=sandbox` / `checkout_enabled=false` with accurate pre-launch seller waitlist & onboarding messaging; never misrepresent disabled payment operations as active live escrow.
-- **Production Smoke-Test Plan (Post-Cutover):** (1) `/api/health` returns `200`, (2) seller sign-in + Turnstile + AAL2 MFA check, (3) `/admin/disputes` & `/admin/support` enforce AAL2, (4) Relyvora AI drawer responds & redacts PII, (5) support ticket submission + admin reply works without touching escrow state, (6) controlled low-value live pilot order (if B1–B5 all approved).
+## 4. Production Cutover, Kill Switches & Safe-Mode Fallback
+
+- **Incident Kill Switches:** `system_settings` (`checkout_enabled`, `payouts_enabled`, `vendor_allowlist_mode`) + `RELYVORA_AI_ENABLED=false` env toggle.
+- **Rollback Procedure:** Instant Vercel rollback to `eeb23a2` + disable `checkout_enabled`/`payouts_enabled` if an incident occurs.
+- **Dec 20 Safe-Mode Fallback:** If F3 (banking) or F4 (messaging) is still pending on Dec 20, launch the public brand experience, Legal Centre, Relyvora AI, and Founding Merchants Programme / waitlist while keeping real-money payment operations explicitly disabled (`NEXT_PUBLIC_PAYMENTS_MODE=sandbox` / `checkout_enabled=false`) and accurately labelled.
