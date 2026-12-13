@@ -121,6 +121,16 @@ export async function GET(request: NextRequest) {
         payouts_enabled: payoutsEnabled,
         vendor_allowlist_mode: allowlistMode,
       },
+      ...(process.env.VERCEL_ENV !== 'production'
+        ? {
+            deployment: {
+              vercelEnv: process.env.VERCEL_ENV || null,
+              gitCommitSha: process.env.VERCEL_GIT_COMMIT_SHA || null,
+              gitCommitRef: process.env.VERCEL_GIT_COMMIT_REF || null,
+              deploymentId: process.env.VERCEL_DEPLOYMENT_ID || null,
+            },
+          }
+        : {}),
     },
     { status: healthy ? 200 : 503 }
   );
