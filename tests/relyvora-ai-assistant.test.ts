@@ -11,7 +11,7 @@ import {
   detectForbiddenFinancialActionRequest,
 } from '../lib/ai/guardrails';
 import { retrieveRelevantKnowledge } from '../lib/ai/knowledge';
-import { generateAiAssistantReply } from '../lib/ai/provider';
+import { DEFAULT_GEMINI_MODEL, generateAiAssistantReply, resolveConfiguredProvider } from '../lib/ai/provider';
 import {
   sanitizeOrderAgreementInput,
   extractPublicOrderAgreement,
@@ -171,27 +171,122 @@ async function main() {
 
     const guestArts = retrieveRelevantKnowledge('Do buyers need a buyer account or buyer dashboard or wallet?');
     assert.ok(guestArts.some((a) => a.id === 'market-availability-and-guest-buyers'));
-    assert.match(guestArts[0].details, /guest users/i);
-    assert.match(guestArts[0].details, /NOT currently available/i);
+    assert.match(guestArts[0].details, /guest buyers/i);
+    assert.match(guestArts[0].details, /pre-launch/i);
+    assert.match(guestArts[0].details, /NOT commercially active/i);
   });
 
-  await test('Provider outage (HTTP 503) and quota exhaustion (HTTP 429) fall back cleanly to grounded knowledge', async () => {
+  await test('Gemini 3.5 Flash-Lite adapter sends thinkingConfig, disables external search tools, filters thoughts & accounts provider tokens', async () => {
+    assert.equal(DEFAULT_GEMINI_MODEL, 'gemini-3.5-flash-lite');
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevPref = process.env.RELYVORA_AI_PROVIDER;
+    const prevModel = process.env.RELYVORA_AI_MODEL;
+    const origFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'AIzaSyFakeTestKeyForAdapterCheck123456';
+    process.env.RELYVORA_AI_PROVIDER = 'gemini';
+    delete process.env.RELYVORA_AI_MODEL;
+
+    let capturedUrl = '';
+    let capturedBody: any = null;
+    try {
+      const resolved = resolveConfiguredProvider();
+      assert.equal(resolved.provider, 'gemini');
+      assert.equal(resolved.model, 'gemini-3.5-flash-lite');
+
+      globalThis.fetch = (async (url: any, init: any) => {
+        capturedUrl = String(url);
+        capturedBody = JSON.parse(String(init?.body || '{}'));
+        return new Response(
+          JSON.stringify({
+            candidates: [
+              {
+                content: {
+                  parts: [
+                    { thought: true, text: 'INTERNAL_REASONING_MUST_NOT_LEAK' },
+                    { text: 'The buyer pays a 3% protection fee with a ₦500 minimum.' },
+                  ],
+                },
+              },
+            ],
+            usageMetadata: {
+              promptTokenCount: 120,
+              candidatesTokenCount: 25,
+              thoughtsTokenCount: 15,
+              totalTokenCount: 160,
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as any;
+
+      const out = await generateAiAssistantReply({
+        userMessage: 'Who pays the protection fee?',
+        history: [],
+        contextSummary: '',
+        maxOutputTokens: 300,
+      });
+
+      assert.match(capturedUrl, /\/models\/gemini-3\.5-flash-lite:generateContent\?/);
+      assert.deepEqual(capturedBody?.generationConfig?.thinkingConfig, {
+        thinkingLevel: 'minimal',
+        includeThoughts: false,
+      });
+      assert.equal(capturedBody?.tools, undefined, 'External search grounding / paid tools must be disabled');
+      assert.equal(out.provider, 'gemini');
+      assert.equal(out.model, 'gemini-3.5-flash-lite');
+      assert.equal(out.usedFallback, false);
+      assert.doesNotMatch(out.reply, /INTERNAL_REASONING_MUST_NOT_LEAK/);
+      assert.match(out.reply, /₦500/);
+      assert.deepEqual(out.tokenUsage, {
+        promptTokens: 120,
+        outputTokens: 25,
+        thoughtTokens: 15,
+        totalTokens: 160,
+        source: 'provider',
+      });
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevPref === undefined) delete process.env.RELYVORA_AI_PROVIDER;
+      else process.env.RELYVORA_AI_PROVIDER = prevPref;
+      if (prevModel === undefined) delete process.env.RELYVORA_AI_MODEL;
+      else process.env.RELYVORA_AI_MODEL = prevModel;
+    }
+  });
+
+  await test('Provider outage (503), quota exhaustion (429), insufficient credits (402) & timeout (AbortError) fall back cleanly', async () => {
     const prevGemini = process.env.GEMINI_API_KEY;
     const prevPref = process.env.RELYVORA_AI_PROVIDER;
     const origFetch = globalThis.fetch;
     process.env.GEMINI_API_KEY = 'AIzaSyFakeTestKeyForFallbackOnly123456';
     process.env.RELYVORA_AI_PROVIDER = 'gemini';
     try {
-      for (const status of [429, 503]) {
-        globalThis.fetch = (async () => new Response('quota/outage', { status })) as any;
+      const scenarios: Array<{ label: string; expectedReason: string; fn: () => Promise<Response> }> = [
+        { label: '402', expectedReason: 'insufficient_credits', fn: async () => new Response('no credits', { status: 402 }) },
+        { label: '429', expectedReason: 'quota_exhausted', fn: async () => new Response('rate limit', { status: 429 }) },
+        { label: '503', expectedReason: 'provider_outage', fn: async () => new Response('outage', { status: 503 }) },
+        {
+          label: 'timeout',
+          expectedReason: 'provider_timeout',
+          fn: async () => {
+            const err = new Error('The operation was aborted');
+            err.name = 'AbortError';
+            throw err;
+          },
+        },
+      ];
+      for (const s of scenarios) {
+        globalThis.fetch = s.fn as any;
         const out = await generateAiAssistantReply({
           userMessage: 'How does the 6-digit delivery release code work?',
           history: [],
           contextSummary: '',
           maxOutputTokens: 300,
         });
-        assert.equal(out.provider, 'knowledge_fallback');
+        assert.equal(out.provider, 'knowledge_fallback', `Scenario ${s.label} must fall back`);
         assert.equal(out.usedFallback, true);
+        assert.equal(out.fallbackReason, s.expectedReason);
         assert.match(out.reply, /6-digit delivery release code/i);
       }
     } finally {

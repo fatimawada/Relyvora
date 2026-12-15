@@ -14,6 +14,16 @@ import { verifyVendorOnboardingSession } from '@/lib/vendorAuth';
 import { resolveOrderPresentation } from '@/lib/transactionPresentation';
 import { formatNaira } from '@/lib/pricing';
 import { formatShortOrderRef, formatWatDateTime } from '@/lib/dateFormat';
+import { redactSensitiveInput } from '@/lib/ai/guardrails';
+
+function minimizeItemLabel(raw: unknown): string {
+  const str = typeof raw === 'string' ? raw.trim() : '';
+  if (!str) return 'Protected Order';
+  const { sanitized, redactedTypes } = redactSensitiveInput(str);
+  // If the item title contained any sensitive numbers/emails/phones, replace with generic label
+  if (redactedTypes.length > 0 || !sanitized) return 'Protected Order';
+  return sanitized.slice(0, 60);
+}
 
 export interface AuthorizedAiContext {
   actorRole: 'BUYER' | 'SELLER' | 'GUEST';
@@ -48,12 +58,11 @@ export async function resolveAuthorizedAiContext(
         const pres = resolveOrderPresentation(tx as any, 'BUYER');
         const shortRef = formatShortOrderRef(tx.id);
         const lines = [
-          `Verified Buyer Order Summary (${shortRef}):`,
-          `- Item: ${tx.item_name || 'Protected Order'}`,
+          `Verified Buyer Order Summary (Minimized):`,
+          `- Item: ${minimizeItemLabel(tx.item_name)}`,
           `- Current Stage: ${pres.statusLabel} — ${pres.primaryHeading}`,
           `- Order Amount: ${formatNaira(Number(tx.item_price || 0) + Number(tx.delivery_fee || 0))}, Protection Fee: ${formatNaira(Number(tx.protection_fee || 0))}, Total: ${formatNaira(Number(tx.total_amount || 0))}`,
           ...(tx.dispatch_deadline_at ? [`- Dispatch Deadline: ${formatWatDateTime(tx.dispatch_deadline_at)}`] : []),
-          ...(tx.dispatched_at ? [`- Dispatched At: ${formatWatDateTime(tx.dispatched_at)}`] : []),
           ...(pres.hasExcessPayment ? [`- Excess Payment Flagged: ${formatNaira(Number(tx.excess_amount || 0))}`] : []),
           `- Next Step: ${pres.nextStepHint}`,
         ];
@@ -93,12 +102,11 @@ export async function resolveAuthorizedAiContext(
             const shortRef = formatShortOrderRef(tx.id);
             const agreedSeller = Number(tx.item_price || 0) + Number(tx.delivery_fee || 0);
             const lines = [
-              `Authorized Seller Order Summary (${shortRef}):`,
-              `- Item: ${tx.item_name || 'Protected Order'}`,
+              `Authorized Seller Order Summary (Minimized):`,
+              `- Item: ${minimizeItemLabel(tx.item_name)}`,
               `- Current Stage: ${pres.statusLabel} — ${pres.primaryHeading}`,
               `- Agreed Seller Amount: ${formatNaira(agreedSeller)} (Buyer-paid protection fee: ${formatNaira(Number(tx.protection_fee || 0))})`,
               ...(tx.dispatch_deadline_at ? [`- Dispatch Deadline: ${formatWatDateTime(tx.dispatch_deadline_at)}`] : []),
-              ...(tx.dispatched_at ? [`- Dispatched At: ${formatWatDateTime(tx.dispatched_at)}`] : []),
               `- Next Step: ${pres.nextStepHint}`,
             ];
             return {

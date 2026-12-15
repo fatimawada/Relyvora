@@ -25,15 +25,26 @@ export interface AiCompletionRequest {
   maxOutputTokens: number;
 }
 
+export interface AiTokenUsage {
+  promptTokens: number;
+  outputTokens: number;
+  thoughtTokens: number;
+  totalTokens: number;
+  source: 'provider' | 'estimated';
+}
+
 export interface AiCompletionResult {
   reply: string;
   provider: AiProviderName;
   model: string;
   usedFallback: boolean;
+  fallbackReason?: string;
   estimatedTokens: number;
+  tokenUsage: AiTokenUsage;
   suggestedEscalation: boolean;
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const PROVIDER_TIMEOUT_MS = 14_000;
 
 export function resolveConfiguredProvider(): { provider: AiProviderName; model: string; apiKey: string | null } {
@@ -45,7 +56,7 @@ export function resolveConfiguredProvider(): { provider: AiProviderName; model: 
   const anthropicKey = (process.env.ANTHROPIC_API_KEY || '').trim();
 
   if (pref === 'gemini' || (pref === 'auto' && geminiKey)) {
-    if (geminiKey) return { provider: 'gemini', model: customModel || 'gemini-2.5-flash', apiKey: geminiKey };
+    if (geminiKey) return { provider: 'gemini', model: customModel || DEFAULT_GEMINI_MODEL, apiKey: geminiKey };
   }
   if (pref === 'openai' || (pref === 'auto' && openaiKey)) {
     if (openaiKey) return { provider: 'openai', model: customModel || 'gpt-4o-mini', apiKey: openaiKey };
@@ -57,7 +68,11 @@ export function resolveConfiguredProvider(): { provider: AiProviderName; model: 
   return { provider: 'knowledge_fallback', model: 'grounded-kb-v1', apiKey: null };
 }
 
-function buildGroundedFallbackReply(userMessage: string, contextSummary: string): AiCompletionResult {
+export function buildGroundedFallbackReply(
+  userMessage: string,
+  contextSummary: string,
+  fallbackReason?: string
+): AiCompletionResult {
   const articles = retrieveRelevantKnowledge(userMessage, 2);
   const lines: string[] = [];
 
@@ -86,14 +101,32 @@ function buildGroundedFallbackReply(userMessage: string, contextSummary: string)
   );
 
   const reply = lines.join('\n');
+  const est = Math.ceil((userMessage.length + reply.length) / 4);
   return {
     reply,
     provider: 'knowledge_fallback',
     model: 'grounded-kb-v1',
     usedFallback: true,
-    estimatedTokens: Math.ceil((userMessage.length + reply.length) / 4),
+    ...(fallbackReason ? { fallbackReason } : {}),
+    estimatedTokens: est,
+    tokenUsage: {
+      promptTokens: Math.ceil(userMessage.length / 4),
+      outputTokens: Math.ceil(reply.length / 4),
+      thoughtTokens: 0,
+      totalTokens: est,
+      source: 'estimated',
+    },
     suggestedEscalation: true,
   };
+}
+
+function classifyProviderError(err: any): string {
+  if (err?.name === 'AbortError') return 'provider_timeout';
+  const msg = String(err?.message || '');
+  if (/HTTP 402\b/.test(msg)) return 'insufficient_credits';
+  if (/HTTP 429\b/.test(msg)) return 'quota_exhausted';
+  if (/HTTP 5\d\d\b/.test(msg)) return 'provider_outage';
+  return 'provider_error';
 }
 
 async function callGemini(
@@ -103,7 +136,7 @@ async function callGemini(
   history: AiChatTurn[],
   userMessage: string,
   maxOutputTokens: number
-): Promise<{ text: string; tokens: number }> {
+): Promise<{ text: string; usage: AiTokenUsage }> {
   const contents = [
     ...history.map((h) => ({
       role: h.role === 'assistant' ? 'model' : 'user',
@@ -111,6 +144,21 @@ async function callGemini(
     })),
     { role: 'user', parts: [{ text: userMessage }] },
   ];
+
+  // Explicitly disable external search grounding / paid tools (no `tools` field).
+  // Use Gemini 3.5 minimal thinking with includeThoughts: false for fast, predictable cost and clean multi-turn history.
+  const payload = {
+    systemInstruction: { parts: [{ text: systemText }] },
+    contents,
+    generationConfig: {
+      maxOutputTokens,
+      temperature: 0.2,
+      thinkingConfig: {
+        thinkingLevel: 'minimal',
+        includeThoughts: false,
+      },
+    },
+  };
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), PROVIDER_TIMEOUT_MS);
@@ -121,23 +169,49 @@ async function callGemini(
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: systemText }] },
-          contents,
-          generationConfig: {
-            maxOutputTokens,
-            temperature: 0.2,
-          },
-        }),
+        body: JSON.stringify(payload),
       }
     );
     if (!res.ok) throw new Error(`Gemini HTTP ${res.status}`);
     const json = await res.json();
-    const text =
-      json?.candidates?.[0]?.content?.parts?.map((p: any) => p?.text || '').join('').trim() || '';
-    const tokens = Number(json?.usageMetadata?.totalTokenCount) || Math.ceil((userMessage.length + text.length) / 4);
+    const parts: any[] = Array.isArray(json?.candidates?.[0]?.content?.parts)
+      ? json.candidates[0].content.parts
+      : [];
+    // Never leak internal reasoning/thought parts to customers
+    const text = parts
+      .filter((p) => !p?.thought && typeof p?.text === 'string')
+      .map((p) => p.text)
+      .join('')
+      .trim();
+
     if (!text) throw new Error('Gemini returned empty completion');
-    return { text, tokens };
+
+    const meta = json?.usageMetadata;
+    const promptTokens = Number(meta?.promptTokenCount) || 0;
+    const outputTokens = Number(meta?.candidatesTokenCount) || 0;
+    const thoughtTokens = Number(meta?.thoughtsTokenCount) || 0;
+    const reportedTotal = Number(meta?.totalTokenCount) || promptTokens + outputTokens + thoughtTokens;
+    const hasProviderUsage = reportedTotal > 0;
+    const fallbackTotal = Math.ceil((userMessage.length + text.length) / 4);
+
+    return {
+      text,
+      usage: hasProviderUsage
+        ? {
+            promptTokens,
+            outputTokens,
+            thoughtTokens,
+            totalTokens: reportedTotal,
+            source: 'provider',
+          }
+        : {
+            promptTokens: Math.ceil(userMessage.length / 4),
+            outputTokens: Math.ceil(text.length / 4),
+            thoughtTokens: 0,
+            totalTokens: fallbackTotal,
+            source: 'estimated',
+          },
+    };
   } finally {
     clearTimeout(timer);
   }
@@ -248,26 +322,34 @@ export async function generateAiAssistantReply(req: AiCompletionRequest): Promis
   ].join('\n');
 
   try {
-    let out: { text: string; tokens: number };
+    let text = '';
+    let usage: AiTokenUsage;
     if (resolved.provider === 'gemini') {
-      out = await callGemini(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      const out = await callGemini(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      text = out.text;
+      usage = out.usage;
     } else if (resolved.provider === 'openai') {
-      out = await callOpenAi(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      const out = await callOpenAi(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      text = out.text;
+      usage = { promptTokens: 0, outputTokens: 0, thoughtTokens: 0, totalTokens: out.tokens, source: 'provider' };
     } else {
-      out = await callAnthropic(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      const out = await callAnthropic(resolved.apiKey, resolved.model, systemText, req.history, req.userMessage, req.maxOutputTokens);
+      text = out.text;
+      usage = { promptTokens: 0, outputTokens: 0, thoughtTokens: 0, totalTokens: out.tokens, source: 'provider' };
     }
 
-    const suggestEsc = /support|dispute|human|ticket|review|escalate/i.test(out.text);
+    const suggestEsc = /support|dispute|human|ticket|review|escalate/i.test(text);
     return {
-      reply: out.text,
+      reply: text,
       provider: resolved.provider,
       model: resolved.model,
       usedFallback: false,
-      estimatedTokens: out.tokens,
+      estimatedTokens: usage.totalTokens,
+      tokenUsage: usage,
       suggestedEscalation: suggestEsc,
     };
-  } catch {
-    // Graceful, grounded fallback if external AI provider fails or times out
-    return buildGroundedFallbackReply(req.userMessage, req.contextSummary);
+  } catch (err: any) {
+    // Graceful, grounded fallback on timeout, quota exhaustion (429), insufficient credits (402), or outage (5xx)
+    return buildGroundedFallbackReply(req.userMessage, req.contextSummary, classifyProviderError(err));
   }
 }

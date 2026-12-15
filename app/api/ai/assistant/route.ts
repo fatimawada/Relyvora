@@ -10,8 +10,58 @@ import {
   redactSensitiveInput,
 } from '@/lib/ai/guardrails';
 import { resolveAuthorizedAiContext } from '@/lib/ai/context';
-import { generateAiAssistantReply, type AiChatTurn } from '@/lib/ai/provider';
+import { buildGroundedFallbackReply, generateAiAssistantReply, type AiChatTurn } from '@/lib/ai/provider';
 import { logInfo, logError } from '@/lib/logger';
+
+/**
+ * Concurrency-safe Compare-And-Swap (CAS) monthly token accounting on `system_settings`.
+ * Prevents lost updates under parallel requests without requiring a new SQL migration.
+ */
+async function recordMonthlyAiTokensCas(
+  supabase: ReturnType<typeof getServiceSupabase>,
+  monthKey: string,
+  tokensToAdd: number,
+  maxRetries = 4
+): Promise<void> {
+  if (tokensToAdd <= 0) return;
+  for (let attempt = 0; attempt < maxRetries; attempt++) {
+    const { data: existing } = await supabase
+      .from('system_settings')
+      .select('value')
+      .eq('key', monthKey)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+    if (!existing) {
+      const { error: insertErr } = await supabase.from('system_settings').insert({
+        key: monthKey,
+        value: { tokens: tokensToAdd, version: 1, updated_at: nowIso },
+      });
+      if (!insertErr) return;
+      // Another concurrent worker inserted first — retry CAS update
+      continue;
+    }
+
+    const prevTokens = Number(existing.value?.tokens || 0);
+    const prevVersion = Number(existing.value?.version || 0);
+    const nextValue = {
+      tokens: prevTokens + tokensToAdd,
+      version: prevVersion + 1,
+      updated_at: nowIso,
+    };
+
+    const query = supabase
+      .from('system_settings')
+      .update({ value: nextValue })
+      .eq('key', monthKey)
+      .eq('value->>tokens', String(prevTokens));
+
+    const { data: updated, error: updErr } = await query.select('key');
+    if (!updErr && Array.isArray(updated) && updated.length > 0) {
+      return;
+    }
+  }
+}
 
 /**
  * POST /api/ai/assistant
@@ -78,7 +128,7 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Monthly spend / token budget guardrail (tracked safely in system_settings or fallback counter)
+    // Monthly spend / token budget guardrail — degrades cleanly to zero-cost grounded fallback when exhausted
     const monthKey = `ai_tokens_${new Date().toISOString().slice(0, 7)}`;
     const { data: monthSetting } = await supabase
       .from('system_settings')
@@ -86,16 +136,7 @@ export async function POST(request: NextRequest) {
       .eq('key', monthKey)
       .maybeSingle();
     const usedThisMonth = Number(monthSetting?.value?.tokens || 0);
-    if (usedThisMonth >= budget.monthlyTokenBudget) {
-      return NextResponse.json(
-        {
-          success: false,
-          code: 'AI_BUDGET_EXCEEDED',
-          error: 'Relyvora AI is temporarily at capacity. Please open a human support ticket below or email support@relyvora.com.',
-        },
-        { status: 503 }
-      );
-    }
+    const budgetExhausted = usedThisMonth >= budget.monthlyTokenBudget;
 
     // Redact sensitive PII/credentials BEFORE any prompt evaluation or provider transmission
     const { sanitized: cleanMessage, redactedTypes } = redactSensitiveInput(rawMessage);
@@ -138,30 +179,23 @@ export async function POST(request: NextRequest) {
       }))
       .filter((t: AiChatTurn) => t.content.length > 0);
 
-    const completion = await generateAiAssistantReply({
-      userMessage: cleanMessage,
-      history: cleanHistory,
-      contextSummary: authCtx.contextSummary,
-      maxOutputTokens: budget.maxOutputTokens,
-    });
+    const completion = budgetExhausted
+      ? buildGroundedFallbackReply(cleanMessage, authCtx.contextSummary, 'monthly_budget_exhausted')
+      : await generateAiAssistantReply({
+          userMessage: cleanMessage,
+          history: cleanHistory,
+          contextSummary: authCtx.contextSummary,
+          maxOutputTokens: budget.maxOutputTokens,
+        });
 
     const securityPrefix =
       redactedTypes.length > 0
         ? 'Note: For your security, sensitive numbers or credentials were automatically redacted before processing. Never share BVNs, passwords, OTPs, release codes, or full bank account numbers in chat.\n\n'
         : '';
 
-    // Record monthly token usage best-effort (never blocks response)
-    if (!completion.usedFallback && completion.estimatedTokens > 0) {
-      await supabase
-        .from('system_settings')
-        .upsert(
-          {
-            key: monthKey,
-            value: { tokens: usedThisMonth + completion.estimatedTokens, updated_at: new Date().toISOString() },
-          },
-          { onConflict: 'key' }
-        )
-        .then(() => {}, () => {});
+    // Record actual provider-reported token usage using CAS (never blocks customer reply)
+    if (!completion.usedFallback && completion.tokenUsage.totalTokens > 0) {
+      await recordMonthlyAiTokensCas(supabase, monthKey, completion.tokenUsage.totalTokens).catch(() => {});
     }
 
     logInfo('ai_assistant_usage', {
@@ -169,7 +203,8 @@ export async function POST(request: NextRequest) {
       provider: completion.provider,
       model: completion.model,
       usedFallback: completion.usedFallback,
-      estimatedTokens: completion.estimatedTokens,
+      fallbackReason: completion.fallbackReason || null,
+      tokenUsage: completion.tokenUsage,
       redacted: redactedTypes.length > 0,
     });
 
