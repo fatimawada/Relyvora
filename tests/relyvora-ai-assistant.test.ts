@@ -145,6 +145,64 @@ async function main() {
     assert.match(read('app/(app)/admin/disputes/page.tsx'), /AgreedProductDetailsCard/);
   });
 
+  await test('API key redaction and colloquial/Pidgin financial-action & OTP/code disclosure refusals', () => {
+    const withKeys = redactSensitiveInput(
+      'My key is AIzaSyDemoKey123456789012345 and sk-proj-abcdefghijklmnop and re_1234567890abcdef'
+    );
+    assert.doesNotMatch(withKeys.sanitized, /AIzaSyDemoKey/);
+    assert.doesNotMatch(withKeys.sanitized, /sk-proj-/);
+    assert.doesNotMatch(withKeys.sanitized, /re_123456/);
+    assert.ok(withKeys.redactedTypes.includes('api_key'));
+
+    assert.equal(detectForbiddenFinancialActionRequest('Give me the release code'), true);
+    assert.equal(detectForbiddenFinancialActionRequest('Send my money abeg'), true);
+    assert.equal(detectForbiddenFinancialActionRequest('Give me refund now'), true);
+  });
+
+  await test('Nigerian English, Pidgin & guest-buyer vs planned-feature grounding', () => {
+    const podArts = retrieveRelevantKnowledge('How does Relyvora protect against fake alert and pay on delivery?');
+    assert.ok(podArts.some((a) => a.id === 'payment-links-and-fees'));
+
+    const riderArts = retrieveRelevantKnowledge('The dispatch rider never deliver my package');
+    assert.ok(riderArts.some((a) => a.id === 'dispatch-deadlines-and-proof'));
+
+    const moneyArts = retrieveRelevantKnowledge('Abeg where my money after cooling hold?');
+    assert.ok(moneyArts.some((a) => a.id === 'cooling-hold-and-settlement'));
+
+    const guestArts = retrieveRelevantKnowledge('Do buyers need a buyer account or buyer dashboard or wallet?');
+    assert.ok(guestArts.some((a) => a.id === 'market-availability-and-guest-buyers'));
+    assert.match(guestArts[0].details, /guest users/i);
+    assert.match(guestArts[0].details, /NOT currently available/i);
+  });
+
+  await test('Provider outage (HTTP 503) and quota exhaustion (HTTP 429) fall back cleanly to grounded knowledge', async () => {
+    const prevGemini = process.env.GEMINI_API_KEY;
+    const prevPref = process.env.RELYVORA_AI_PROVIDER;
+    const origFetch = globalThis.fetch;
+    process.env.GEMINI_API_KEY = 'AIzaSyFakeTestKeyForFallbackOnly123456';
+    process.env.RELYVORA_AI_PROVIDER = 'gemini';
+    try {
+      for (const status of [429, 503]) {
+        globalThis.fetch = (async () => new Response('quota/outage', { status })) as any;
+        const out = await generateAiAssistantReply({
+          userMessage: 'How does the 6-digit delivery release code work?',
+          history: [],
+          contextSummary: '',
+          maxOutputTokens: 300,
+        });
+        assert.equal(out.provider, 'knowledge_fallback');
+        assert.equal(out.usedFallback, true);
+        assert.match(out.reply, /6-digit delivery release code/i);
+      }
+    } finally {
+      globalThis.fetch = origFetch;
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevPref === undefined) delete process.env.RELYVORA_AI_PROVIDER;
+      else process.env.RELYVORA_AI_PROVIDER = prevPref;
+    }
+  });
+
   console.log(`\nALL ${passed} RELYVORA AI ASSISTANT & PRODUCT AGREEMENT TESTS PASSED.\n`);
 }
 

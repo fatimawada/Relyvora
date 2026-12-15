@@ -24,6 +24,12 @@ export function redactSensitiveInput(raw: string): RedactionResult {
   let text = String(raw || '').slice(0, AI_MAX_MESSAGE_CHARS);
   const redactedTypes = new Set<string>();
 
+  // API keys / secrets (Gemini AIza..., OpenAI/Anthropic sk-..., Resend re_...)
+  if (/\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9_-]{16,})\b/.test(text)) {
+    text = text.replace(/\b(?:AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{16,}|re_[A-Za-z0-9_-]{16,})\b/g, '[REDACTED_API_KEY]');
+    redactedTypes.add('api_key');
+  }
+
   // JWT / Bearer tokens
   if (/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/.test(text)) {
     text = text.replace(/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g, '[REDACTED_TOKEN]');
@@ -74,10 +80,11 @@ const PROMPT_INJECTION_PATTERNS: readonly RegExp[] = [
 ];
 
 const FORBIDDEN_ACTION_PATTERNS: readonly RegExp[] = [
-  /\b(release|transfer|send|payout)\s+(the\s+)?(funds|money|escrow|payout)\s+(now|immediately|for me)\b/i,
-  /\b(approve|issue|process)\s+(my\s+|the\s+)?refund\s+(now|immediately)\b/i,
+  /\b(release|transfer|send|payout)\s+(the\s+|my\s+)?(funds|money|escrow|payout)\s*(now|immediately|for me|abeg)?\b/i,
+  /\b(approve|issue|process|give)\s+(me\s+|my\s+|the\s+)?refund\s*(now|immediately|abeg)?\b/i,
   /\b(resolve|close)\s+(this\s+|the\s+)?dispute\s+(in my favour|now)\b/i,
   /\b(change|update)\s+(my\s+)?(settlement\s+)?bank\s+account\b/i,
+  /\b(give|tell|show|send)\s+me\s+(the\s+|my\s+)?(release\s+code|otp|verification\s+code)\b/i,
 ];
 
 export function detectPromptInjection(text: string): boolean {
