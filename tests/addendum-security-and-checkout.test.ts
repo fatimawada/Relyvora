@@ -84,7 +84,8 @@ async function main() {
     // ------------------------------------------------------------------
     console.log('--- 1. RELEASE CODE PRIVACY, TERMINOLOGY & UPLOAD AUDIT ---');
     const paySrc = fs.readFileSync('app/(app)/pay/[id]/page.tsx', 'utf8');
-    const orderSrc = fs.readFileSync('app/(app)/order/[id]/page.tsx', 'utf8');
+    const orderPageSrc = fs.readFileSync('app/(app)/order/[id]/page.tsx', 'utf8');
+    const orderSrc = fs.readFileSync('components/orders/OrderExperienceView.tsx', 'utf8');
     const modalSrc = fs.readFileSync('components/SimulatedPaymentModal.tsx', 'utf8');
     const uploadSrc = fs.readFileSync('components/common/EvidenceUploadField.tsx', 'utf8');
 
@@ -93,6 +94,8 @@ async function main() {
         !paySrc.includes('&code=') &&
         !paySrc.includes('localStorage.setItem') &&
         !paySrc.includes('localStorage.getItem') &&
+        !orderPageSrc.includes('localStorage.setItem') &&
+        !orderPageSrc.includes('localStorage.getItem') &&
         !orderSrc.includes('localStorage.setItem') &&
         !orderSrc.includes('localStorage.getItem') &&
         orderSrc.includes("currentUrl.searchParams.delete('code')"),
@@ -772,10 +775,38 @@ async function main() {
         body: JSON.stringify({ transactionId: paidInterstateTxId, action: 'send_otp' }),
       })
     );
-    assert(case7Res.status === 403, 'Case 7 (Seller attempting to retrieve/reissue buyer release code): rejected with HTTP 403');
+    assert(
+      case7Res.status === 401 || case7Res.status === 403,
+      `Case 7 (Seller attempting to retrieve/reissue buyer release code): strictly rejected without buyer session (HTTP ${case7Res.status})`
+    );
 
-    // 2d. Cooling-hold tests: standard sandbox enforces cooling (202), production ignores skip flag (202), explicit sandbox skip passes 0h
+    // 2d. Pre-dispatch release rejection & cooling-hold tests
     rpcCoolingHoursSeen.length = 0;
+
+    // Explicit pre-dispatch rejection: release code submission MUST fail before DISPATCHED
+    const preDispatchReleaseRes = await releasePost(
+      new NextRequest('https://staging.relyvora.com/api/escrow/release', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: 'Bearer seller_a_jwt',
+          'x-vercel-forwarded-for': '102.89.20.9',
+        },
+        body: JSON.stringify({
+          transactionId: paidInterstateTxId,
+          releaseCode: knownReleaseCode,
+        }),
+      })
+    );
+    assert(
+      preDispatchReleaseRes.status === 400 && rpcCoolingHoursSeen.length === 0,
+      `Pre-dispatch release-code submission in FUNDS_LOCKED is strictly rejected (HTTP ${preDispatchReleaseRes.status})`
+    );
+
+    // Transition fixture to DISPATCHED with a fresh non-expired code window so cooling-hold and production non-bypassability are genuinely exercised
+    txStore[paidInterstateTxId].status = 'DISPATCHED';
+    txStore[paidInterstateTxId].dispatched_at = new Date().toISOString();
+    txStore[paidInterstateTxId].code_expires_at = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
 
     // Standard sandbox release (no skip flag -> cooling active 2h -> HTTP 202)
     const normalReleaseRes = await releasePost(

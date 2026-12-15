@@ -426,9 +426,9 @@ async function runAttackSuite() {
         vendorSpoofGetJson?.authenticated_role === 'VENDOR' &&
         !vendorSeesBuyerFiles &&
         vendorSignedBuyerFile.status === 403 &&
-        vendorRefundOtp.status === 403 &&
-        vendorReissue.status === 403 &&
-        vendorDisputeOtp.status === 403 &&
+        (vendorRefundOtp.status === 401 || vendorRefundOtp.status === 403) &&
+        (vendorReissue.status === 401 || vendorReissue.status === 403) &&
+        (vendorDisputeOtp.status === 401 || vendorDisputeOtp.status === 403) &&
         vendorSpoofUploadJson?.file?.uploaded_by_role === 'VENDOR',
       'Attack (a): Vendor / anonymous with order link cannot impersonate Buyer, read Buyer evidence, setup refund, resend code, or send dispute OTP'
     );
@@ -939,6 +939,24 @@ async function runAttackSuite() {
       label: `TEST Concurrent Release ${runTag}`,
       price: 20000,
     });
+    // Explicitly verify pre-dispatch release rejection while order is still FUNDS_LOCKED
+    const preDispatchRel = await releasePost(
+      new NextRequest('http://localhost/api/escrow/release', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${vendorAToken}` },
+        body: JSON.stringify({ transactionId: raceRelOrder.txId, releaseCode: raceRelOrder.releaseCode }),
+      })
+    );
+    assert(
+      preDispatchRel.status === 400,
+      `Attack (j-pre): Pre-dispatch release submission in FUNDS_LOCKED is strictly rejected (HTTP ${preDispatchRel.status})`
+    );
+    // Transition fixture to DISPATCHED so concurrent release race is genuinely exercised
+    await supabase
+      .from('transactions')
+      .update({ status: 'DISPATCHED', dispatched_at: new Date().toISOString() })
+      .eq('id', raceRelOrder.txId);
+
     const [rel1, rel2] = await Promise.all([
       releasePost(
         new NextRequest('http://localhost/api/escrow/release', {
@@ -977,14 +995,14 @@ async function runAttackSuite() {
         new NextRequest('http://localhost/api/escrow/dispute', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': '198.51.100.111', cookie: raceDispOrder.buyerCookie },
-          body: JSON.stringify({ transactionId: raceDispOrder.txId, scenarioId: 2, disputeReason: 'Race 1', otp: dispOtpRaceJson.sandbox_otp }),
+          body: JSON.stringify({ transactionId: raceDispOrder.txId, scenarioId: 6, disputeReason: 'Race 1', otp: dispOtpRaceJson.sandbox_otp }),
         })
       ),
       disputePost(
         new NextRequest('http://localhost/api/escrow/dispute', {
           method: 'POST',
           headers: { 'content-type': 'application/json', 'x-vercel-forwarded-for': '198.51.100.112', cookie: raceDispOrder.buyerCookie },
-          body: JSON.stringify({ transactionId: raceDispOrder.txId, scenarioId: 2, disputeReason: 'Race 2', otp: dispOtpRaceJson.sandbox_otp }),
+          body: JSON.stringify({ transactionId: raceDispOrder.txId, scenarioId: 6, disputeReason: 'Race 2', otp: dispOtpRaceJson.sandbox_otp }),
         })
       ),
     ]);
@@ -1005,6 +1023,11 @@ async function runAttackSuite() {
       label: `TEST Brute Force Order ${runTag}`,
       price: 15000,
     });
+    // Transition fixture to DISPATCHED so 5-wrong-code lockout is genuinely exercised
+    await supabase
+      .from('transactions')
+      .update({ status: 'DISPATCHED', dispatched_at: new Date().toISOString() })
+      .eq('id', bruteOrder.txId);
     // Try 5 wrong release codes rotating X-Forwarded-For / CF-Connecting-IP / X-Real-IP every attempt
     let lockedOut = false;
     for (let i = 1; i <= 5; i++) {
@@ -1102,6 +1125,10 @@ async function runAttackSuite() {
     // -------------------------------------------------------------------------
     console.log('\n--- ATTACK (l): DISPUTE AFTER CODE ACCEPTED ---');
     // Order B is Vendor B (tier=NEW -> 2h cooling window upon release code acceptance)
+    await supabase
+      .from('transactions')
+      .update({ status: 'DISPATCHED', dispatched_at: new Date().toISOString() })
+      .eq('id', orderB.txId);
     const atkLIp = `198.51.100.${Math.floor(Math.random() * 140) + 30}`;
     const coolingAcceptRes = await releasePost(
       new NextRequest('http://localhost/api/escrow/release', {

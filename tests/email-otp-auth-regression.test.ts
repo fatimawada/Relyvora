@@ -309,10 +309,10 @@ async function main() {
     assert(
       onboardingSrc.includes('OTP_RESEND_COOLDOWN_SECONDS') &&
         onboardingSrc.includes('resendCooldownSeconds > 0') &&
-        orderPageSrc.includes('isNonExistentAccountOtpError') &&
-        orderPageSrc.includes('vendorResendCooldown > 0') &&
+        !orderPageSrc.includes('vendorResendCooldown') &&
+        !orderPageSrc.includes('Seller Account') &&
         !/console\.(log|info|warn|error).*otp/i.test(onboardingSrc),
-      'VendorOnboardingFlow and /order/[id] seller sign-in enforce 60s resend cooldown, anti-enumeration, and zero plaintext OTP logging'
+      'VendorOnboardingFlow enforces 60s resend cooldown and zero plaintext OTP logging, while /order/[id] strictly excludes seller OTP sign-in'
     );
 
     const verifiedRoute = decideNgEntryDestination({
